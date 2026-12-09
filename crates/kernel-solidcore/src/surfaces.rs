@@ -330,6 +330,20 @@ pub fn morph_surface(
     Body::from_record(record)
 }
 
+/// `target` bent round an axis as `options` say, through [`solidcore_ops::bend::bend_body`].
+pub fn bend_body(target: &Body, options: &solidcore_ops::bend::BendOptions) -> Result<Body> {
+    if crate::watch::cancelled() {
+        return Err(crate::watch::cancelled_error("bend"));
+    }
+    target.require_brep("Bend")?;
+    let record = crate::guard("Bend", || {
+        // Closed: the result becomes a record here and SolidCraft checks the feature's body itself
+        solidcore_ops::bend::bend_body(target.record(), options, solidcore_ops::Contract::Closed)
+            .map_err(|e| KernelError::Failed(format!("Bend: {e}")))
+    })?;
+    Body::from_record(record)
+}
+
 /// `body` with the history `h` over operands of `counts` faces and edges when its order is the
 /// record's, else with none.
 fn with_history(body: Body, same_order: bool, h: History, counts: &[(usize, usize)]) -> Result<Body> {

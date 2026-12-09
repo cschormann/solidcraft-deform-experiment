@@ -691,6 +691,13 @@ surface_morph
     Scale factor = smorph.scale (Unitless)
     Tolerance = smorph.tolerance (Length)
   expressions: smorph.scale, smorph.tolerance
+bend_body
+  inputs:
+    Angle = bend.angle (Angle)
+    Offset = bend.offset (Length)
+    Radius = bend.radius (Length)
+    Tolerance = bend.tolerance (Length)
+  expressions: bend.angle, bend.offset, bend.radius, bend.tolerance, 0, 0, 0
 unstitch
 reverse_normal
 surface_untrim

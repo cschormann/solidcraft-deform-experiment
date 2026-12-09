@@ -4134,6 +4134,23 @@ pub enum FeatureKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_original: bool,
     },
+    /// Bend bodies round an axis (`body.bend`), keeping lengths on the neutral plane `plane`: it
+    /// wraps onto the cylinder of radius `radius` about an axis along `axis` (projected into the
+    /// plane) on the side of the plane's normal (the other side with `flip`). The line through
+    /// the plane's origin along the axis stays put. Material on the far side of the plane from
+    /// the axis stretches, on the near side shrinks; faces and edges are refitted within
+    /// `tolerance`.
+    BendBody {
+        bodies: Vec<BodyName>,
+        plane: PlaneRef,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flip: bool,
+        axis: AxisRef,
+        #[walk(length = "Radius")]
+        radius: Expr,
+        #[walk(length = "Tolerance")]
+        tolerance: Expr,
+    },
     /// A surface body trimmed by a plane, a complete bounded sheet (`tool_body`), a face of a
     /// body (`tool`, its surface extended), or sketch curves swept onto it (`curves`). A sheet
     /// keeps the connected region of `keep`; a plane or face keeps its side. With `keep_more`,
@@ -5819,6 +5836,7 @@ impl FeatureKind {
             FeatureKind::SurfaceFair { .. } => "FairFeature",
             FeatureKind::SurfaceRebuild { .. } => "RebuildFeature",
             FeatureKind::SurfaceMorph { .. } => "MorphFeature",
+            FeatureKind::BendBody { .. } => "BendBodyFeature",
             FeatureKind::Stitch { .. } => "StitchFeature",
             FeatureKind::Thicken { .. } => "ThickenFeature",
             FeatureKind::SurfaceTrim { .. } => "TrimFeature",
@@ -5939,6 +5957,7 @@ impl FeatureKind {
             FeatureKind::SurfaceFair { .. } => "surface_fair",
             FeatureKind::SurfaceRebuild { .. } => "surface_rebuild",
             FeatureKind::SurfaceMorph { .. } => "surface_morph",
+            FeatureKind::BendBody { .. } => "bend_body",
             FeatureKind::SurfaceTrim { .. } => "surface_trim",
             FeatureKind::SurfaceFillet { .. } => "surface_fillet",
             FeatureKind::SurfaceChamfer { .. } => "surface_chamfer",
@@ -6173,6 +6192,7 @@ impl FeatureKind {
             FeatureKind::SurfaceFair { .. } => DefaultFeatureKind::Fair,
             FeatureKind::SurfaceRebuild { .. } => DefaultFeatureKind::Rebuild,
             FeatureKind::SurfaceMorph { .. } => DefaultFeatureKind::Morph,
+            FeatureKind::BendBody { .. } => DefaultFeatureKind::Bend,
             FeatureKind::Stitch { .. } => DefaultFeatureKind::Stitch,
             FeatureKind::Thicken { .. } => DefaultFeatureKind::Thicken,
             FeatureKind::SurfaceTrim { .. } => DefaultFeatureKind::Trim,
@@ -6330,6 +6350,7 @@ define_default_feature_kinds!(
     Fair => ("Fair", "feature_name.Fair", Some("cmd.surface_fair")),
     Rebuild => ("Rebuild", "feature_name.Rebuild", Some("cmd.surface_rebuild")),
     Morph => ("Morph", "feature_name.Morph", Some("cmd.surface.morph")),
+    Bend => ("Bend", "feature_name.Bend", Some("cmd.body.bend")),
     Stitch => ("Stitch", "feature_name.Stitch", Some("cmd.surface_stitch")),
     Thicken => ("Thicken", "feature_name.Thicken", Some("cmd.surface_thicken")),
     Trim => ("Trim", "feature_name.Trim", Some("ui.trim")),

@@ -36,6 +36,7 @@ pub mod assembly_stability;
 mod bend_notes;
 mod board_import;
 mod board_layers;
+mod body_bend;
 mod bom;
 pub(crate) mod browser;
 pub use browser::camera_of as named_view_camera;
@@ -912,6 +913,7 @@ fn gather_command_specs() -> Vec<&'static CommandSpec> {
     v.extend(surface::COMMANDS.iter());
     v.extend(surface_match::COMMANDS.iter());
     v.extend(surface_morph::COMMANDS.iter());
+    v.extend(body_bend::COMMANDS.iter());
     v.extend(surface_offset_curve::COMMANDS.iter());
     v.extend(sketch_modify::COMMANDS.iter());
     v.extend(sketch_project::COMMANDS.iter());

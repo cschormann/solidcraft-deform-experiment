@@ -1191,6 +1191,67 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             stays_a_surface(st, *stays_surface);
             Ok(())
         }
+        FeatureKind::BendBody { bodies, plane, flip, axis, radius, tolerance } => {
+            let r = val(vals, radius, Kind::Length)?;
+            let tol = val(vals, tolerance, Kind::Length)?;
+            if !(r.is_finite() && r > 0.0) {
+                return Err(DocError::Invalid("Bend: the radius must be above zero".into()));
+            }
+            if !(tol.is_finite() && tol > 0.0) {
+                return Err(DocError::Invalid("Bend: the tolerance must be above zero".into()));
+            }
+            if bodies.is_empty() {
+                return Err(DocError::Invalid("Bend: no bodies to bend".into()));
+            }
+            // The plane and the axis, in the feature's component frame.
+            let pl = doc.resolve_plane_in(vals, plane, 0, f.component, Some(st))?;
+            let axis_dir = match axis {
+                crate::AxisRef::World { axis } => match axis.to_ascii_uppercase().as_str() {
+                    "X" => Vec3::X,
+                    "Y" => Vec3::Y,
+                    "Z" => Vec3::Z,
+                    other => return Err(DocError::Unknown(format!("axis `{other}`"))),
+                },
+                crate::AxisRef::Line { dir, .. } => dir.0,
+                crate::AxisRef::Model { geo } => {
+                    let state = super::axis_state(doc, st, f.component, axis)?;
+                    crate::construct::model_axis_in(Some(doc), &state, geo, f.component)?.1
+                }
+                crate::AxisRef::Construction { name } => construction_axis_in(Some(doc), st, name.as_ref(), f.component)?.1,
+                crate::AxisRef::SketchLine { .. } | crate::AxisRef::SketchAxis { .. } => {
+                    return Err(DocError::Invalid(
+                        "Bend: the axis must be a world axis, a construction axis, an edge of the model or a direction".into(),
+                    ));
+                }
+            };
+            let normal = if *flip { -pl.normal() } else { pl.normal() };
+            let comp_world = doc.component_transform(f.component);
+            for name in bodies {
+                let i = st.bodies.iter().position(|b| &b.name == name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
+                let Some(mb) = st.bodies.get(i).cloned() else {
+                    return Err(DocError::Invalid("body".into()));
+                };
+                // The plane and axis in the body's own frame.
+                let m = doc.component_transform(doc.model_body_component(&mb));
+                let body_world = doc.model_body_offset(&mb).map(|o| crate::mat_mul(&m, o)).unwrap_or(m);
+                let inv = crate::mat_inverse(&body_world).ok_or_else(|| DocError::Invalid("Bend: the body's placement cannot be inverted".into()))?;
+                let to_body_point = |p: Vec3| crate::apply_point(&inv, crate::apply_point(&comp_world, p));
+                let to_body_vec = |v: Vec3| crate::apply_vector(&inv, crate::apply_vector(&comp_world, v));
+                let (o, n, a) = (to_body_point(pl.origin), to_body_vec(normal), to_body_vec(axis_dir));
+                let opts = kernel::services::bend::BendOptions {
+                    origin: [o.x, o.y, o.z],
+                    normal: [n.x, n.y, n.z],
+                    axis: [a.x, a.y, a.z],
+                    radius: r,
+                    tolerance: tol,
+                };
+                let bent = kernel::bend_body(&mb.body, &opts)?;
+                if let Some(slot) = st.bodies.get_mut(i) {
+                    *slot = ModelBody { sheet: mb.sheet, component: mb.component, ..ModelBody::new(mb.name, bent, mb.feature) };
+                }
+            }
+            Ok(())
+        }
         FeatureKind::SurfaceMidsurface {
             body,
             faces,

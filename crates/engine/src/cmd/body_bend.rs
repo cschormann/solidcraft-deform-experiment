@@ -1,0 +1,117 @@
+//! `body.bend`: bend bodies round an axis, keeping lengths on a neutral plane.
+
+use serde_json::Value;
+use solidcraft_doc::{AxisRef, BodyName, Expr, FeatureKind};
+
+use super::CommandSpec;
+use super::features::{add_feature, axis_param, mirror_plane};
+use crate::params::{bad, bool_, expr, string_list};
+use crate::schema::body_bend::BendBodyParams;
+use crate::schema::features::FeatureResult;
+use crate::schema::{TypedContract, output_schema_for};
+use crate::{Result, Session};
+
+const CONTRACT: TypedContract<BendBodyParams> = TypedContract::new();
+
+pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.bend", "Bend Body", crate::checked!("body.bend", bend_body))
+    .begins_edit()
+    .contract(&CONTRACT)
+    .output(output_schema_for::<FeatureResult>)
+    .params(
+        "bodies: [body names]; plane: XY|XZ|YZ, a construction plane, {origin, normal} or {face: [x,y,z]} (the neutral plane: its lengths are kept, and it bends towards its normal); flip?: bool (bend towards the other side); axis: X|Y|Z, a construction axis, {origin?, dir} or {edge: [x,y,z]} (the bend axis direction, along the plane); radius: length or expr (the neutral plane's radius); tolerance?: length or expr (default 0.001 mm)",
+    )];
+
+fn bend_body(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "body.bend";
+    let bodies = string_list(cmd, p, "bodies")?;
+    if bodies.is_empty() {
+        return Err(bad(cmd, "`bodies` must name at least one body"));
+    }
+    if bodies.len() > 1024 {
+        return Err(bad(cmd, "too many bodies"));
+    }
+    for b in &bodies {
+        if s.model.state().body(b).is_none() {
+            return Err(bad(cmd, format!("no body `{b}`")));
+        }
+    }
+    let plane = mirror_plane(s, p, cmd)?;
+    if p.get("plane").is_some_and(|v| v.get("face").is_some()) {
+        super::sketch::face::capture_positions(s, &plane)?;
+    }
+    // No sketch: a name is a construction axis or nothing (never a sketch line).
+    let axis = axis_param(s, 0, p, cmd)?;
+    if matches!(axis, AxisRef::SketchLine { .. } | AxisRef::SketchAxis { .. }) {
+        return Err(bad(cmd, "`axis` must be X, Y, Z, a construction axis, {origin, dir} or {edge: [x,y,z]}"));
+    }
+    let radius = expr(p, "radius").ok_or_else(|| bad(cmd, "`radius` is required"))?;
+    let tolerance = expr(p, "tolerance").unwrap_or_else(|| Expr::from("0.001 mm"));
+    let flip = bool_(p, "flip").unwrap_or(false);
+    add_feature(s, p, FeatureKind::BendBody { bodies: bodies.into_iter().map(BodyName::from).collect(), plane, flip, axis, radius, tolerance })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Session;
+    use serde_json::{Value, json};
+
+    fn run(s: &mut Session, c: &str, p: Value) -> Value {
+        s.execute(c, &p).unwrap_or_else(|e| panic!("{c}: {e}"))
+    }
+
+    /// A 20 x 1.2 x 8 plate on the neutral plane y = 0, bent towards +y round Z at radius `R`:
+    /// each slice keeps its length on the neutral plane and lies between radii `R` and `R + 1.2`,
+    /// so the volume is `20 * 8 * 1.2 * (1 + 1.2 / 2R)` (Pappus: the mean radius over the neutral
+    /// one). It follows a radius parameter, and undo takes the bend away.
+    #[test]
+    fn body_bend_wraps_a_plate_and_follows_its_radius() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        let vol = |r: f64| 20.0 * 8.0 * 1.2 * (1.0 + 1.2 / (2.0 * r));
+        run(&mut s, "parameters.add", json!({"name": "R", "expression": "30 mm"}));
+        run(&mut s, "solid.box", json!({"corner": [0, -1.2, -4], "length": 20, "width": 1.2, "height": 8, "body_name": "Plate"}));
+        run(
+            &mut s,
+            "body.bend",
+            json!({"bodies": ["Plate"], "plane": {"origin": [0, 0, 0], "normal": [0, 1, 0]}, "axis": "Z", "radius": "R", "tolerance": 0.001, "name": "Bend1"}),
+        );
+        let m = solidcraft_kernel::measure(&s.model.state().body("Plate").unwrap().body).unwrap();
+        // Each fit is within a quarter of the tolerance over about 360 mm² of faces.
+        assert!((m.volume - vol(30.0)).abs() < 0.1, "volume {} vs {}", m.volume, vol(30.0));
+        // The far end (20 mm along the neutral plane) turns phi = 2/3 rad: the inside face rises to
+        // R (1 - cos phi), the outside reaches out to (R + 1.2) sin phi.
+        let phi = 20.0_f64 / 30.0;
+        assert!((m.bbox.max.y - 30.0 * (1.0 - phi.cos())).abs() < 0.01, "{:?}", m.bbox);
+        assert!(m.bbox.min.x.abs() < 1e-6 && (m.bbox.max.x - 31.2 * phi.sin()).abs() < 0.01, "{:?}", m.bbox);
+
+        run(&mut s, "parameters.change", json!({"name": "R", "expression": "45 mm"}));
+        let m = solidcraft_kernel::measure(&s.model.state().body("Plate").unwrap().body).unwrap();
+        assert!((m.volume - vol(45.0)).abs() < 0.1, "volume {} vs {}", m.volume, vol(45.0));
+
+        run(&mut s, "edit.undo", json!({}));
+        run(&mut s, "edit.undo", json!({}));
+        let m = solidcraft_kernel::measure(&s.model.state().body("Plate").unwrap().body).unwrap();
+        assert!((m.volume - 192.0).abs() < 1e-6 && m.bbox.max.y.abs() < 1e-9, "{:?}", m.bbox);
+    }
+
+    #[test]
+    fn body_bend_refuses_bad_params() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "solid.box", json!({"corner": [0, -1, -4], "length": 20, "width": 1, "height": 8, "body_name": "Plate"}));
+        let plane = json!({"origin": [0, 0, 0], "normal": [0, 1, 0]});
+        for p in [
+            json!({"bodies": [], "plane": plane, "axis": "Z", "radius": 30}),
+            json!({"bodies": ["Nope"], "plane": plane, "axis": "Z", "radius": 30}),
+            json!({"bodies": ["Plate"], "plane": plane, "axis": "Z"}),
+            // the axis square to the plane
+            json!({"bodies": ["Plate"], "plane": plane, "axis": "Y", "radius": 30}),
+            // tighter than the part (it lies 1 mm on the far side, so flipped it is 1 mm towards the axis)
+            json!({"bodies": ["Plate"], "plane": plane, "flip": true, "axis": "Z", "radius": 0.5}),
+            // a full turn: 20 mm at radius 3 is more than 2 pi 3
+            json!({"bodies": ["Plate"], "plane": plane, "axis": "Z", "radius": 3}),
+            json!({"bodies": ["Plate"], "plane": plane, "axis": "Z", "radius": -5}),
+        ] {
+            assert!(s.execute("body.bend", &p).is_err(), "accepted {p}");
+            assert!(s.model.state().body("Plate").is_some());
+        }
+    }
+}

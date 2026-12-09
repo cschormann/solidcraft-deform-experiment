@@ -53,6 +53,18 @@ fn held_one(
     held_as(&[body], what, check, |k, held| ask(k, *held.first()?), |made| adopt::made_from(made, body))
 }
 
+/// `target` bent round an axis as `options` say ([`adapter::bend_body`]).
+///
+/// # Errors
+/// The run was cancelled, or the kernel's refusal (a bend tighter than the part, a part a full
+/// turn long, a fit it cannot certify within the tolerance).
+pub fn bend_body(target: &Body, options: &adapter::services::bend::BendOptions) -> Result<Body> {
+    if adapter::watch::cancelled() {
+        return Err(adapter::watch::cancelled_error("bend"));
+    }
+    crate::held_kernel::reran("bend", || adapter::bend_body(target, options))
+}
+
 /// Morph `target` by mapping `base`'s face `base_face` onto `control`'s face `control_face`
 /// ([`adapter::morph_surface`]).
 ///

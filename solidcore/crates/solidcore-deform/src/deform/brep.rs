@@ -610,10 +610,14 @@ fn refit_surface(
 
     let mut nu: usize = 5;
     let mut nv: usize = 5;
+    // Fit each span between the source's knot lines of continuity C1 or less (a rational
+    // circle's quarter points, a full-multiplicity knot) on its own: one smooth fit across
+    // such a line cannot follow its kink, however many samples it takes.
+    let (ubreaks, vbreaks) = surface_breaks(k, surface, (u0, u1), (v0, v1))?;
 
     loop {
-        let us = uniform_params(u0, u1, nu);
-        let vs = uniform_params(v0, v1, nv);
+        let (us, joined_u) = piece_params(u0, u1, &ubreaks, nu)?;
+        let (vs, joined_v) = piece_params(v0, v1, &vbreaks, nv)?;
         let mut grid: Vec<Vec<Vec3>> = Vec::new();
         for &u in &us {
             let mut row = Vec::new();
@@ -626,11 +630,23 @@ fn refit_surface(
 
         let deg_u = 3usize.min(nu.saturating_sub(1));
         let deg_v = 3usize.min(nv.saturating_sub(1));
-        let knu_vec = interp_knot_vector(&us, deg_u)?;
-        let knv_vec = interp_knot_vector(&vs, deg_v)?;
-        let knu = KnotVector::from_slice(&knu_vec)?;
-        let knv = KnotVector::from_slice(&knv_vec)?;
-        let nurb = interp_given_knots(&grid, &us, &vs, &knu, &knv, deg_u, deg_v)?;
+        let nurb = if (joined_u.is_some() || joined_v.is_some()) && deg_u == 3 && deg_v == 3 {
+            let ku = match joined_u {
+                Some(kv) => kv,
+                None => interp_knot_vector(&us, 3)?,
+            };
+            let kv = match joined_v {
+                Some(kv) => kv,
+                None => interp_knot_vector(&vs, 3)?,
+            };
+            pieced_interp(&grid, &us, &vs, nu, nv, ku, kv)?
+        } else {
+            let knu_vec = interp_knot_vector(&us, deg_u)?;
+            let knv_vec = interp_knot_vector(&vs, deg_v)?;
+            let knu = KnotVector::from_slice(&knu_vec)?;
+            let knv = KnotVector::from_slice(&knv_vec)?;
+            interp_given_knots(&grid, &us, &vs, &knu, &knv, deg_u, deg_v)?
+        };
         let bsurf = BSplineSurface::from_nurb(nurb, false);
         let candidate = Surface::new(SurfaceKind::BSpline(bsurf));
 
@@ -664,6 +680,146 @@ fn refit_surface(
             }
         }
     }
+}
+
+/// The interior knots of `knots` (degree `deg`) strictly inside `(a, b)` whose multiplicity
+/// leaves continuity C1 or less: where a smooth fit must be cut.
+fn kink_knots(knots: &[f64], deg: usize, (a, b): (f64, f64)) -> Vec<f64> {
+    let need = deg.saturating_sub(1).max(1);
+    let span = (b - a).abs().max(f64::MIN_POSITIVE);
+    let mut out: Vec<f64> = Vec::new();
+    let mut i = 0;
+    while let Some(&t) = knots.get(i) {
+        let mut m = 1;
+        while knots
+            .get(i + m)
+            .is_some_and(|&u| (u - t).abs() <= 1e-12 * span)
+        {
+            m += 1;
+        }
+        if m >= need && t > a + 1e-9 * span && t < b - 1e-9 * span {
+            out.push(t);
+        }
+        i += m;
+    }
+    out
+}
+
+/// The knot lines of `surface` inside the domain `ud` x `vd` where it is C1 or less
+/// ([`kink_knots`]); none for a surface with no B-spline form.
+fn surface_breaks(
+    k: &Kernel,
+    surface: &Surface,
+    ud: (f64, f64),
+    vd: (f64, f64),
+) -> Result<(Vec<f64>, Vec<f64>)> {
+    use crate::blend::fillet_section::station::{as_b_spline, Nurbs};
+    let Some(form) = as_b_spline(k, surface)? else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let Ok(n) = Nurbs::of(&form) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    Ok((kink_knots(&n.u, n.p, ud), kink_knots(&n.v, n.q, vd)))
+}
+
+/// Bicubic interpolation of `grid` patch by patch: pieces of `cu` x `cv` samples sharing their
+/// end samples, each interpolated on its own (the banded interpolation refuses interior knots of
+/// full multiplicity), their nets joined. Neighbours interpolate the same boundary samples, so
+/// their shared boundary control points agree. `ku`, `kv`: the joined knot vectors
+/// ([`piece_params`]).
+fn pieced_interp(
+    grid: &[Vec<Vec3>],
+    us: &[f64],
+    vs: &[f64],
+    cu: usize,
+    cv: usize,
+    ku: Vec<f64>,
+    kv: Vec<f64>,
+) -> Result<crate::nurbs::srf_basic::Surface> {
+    use crate::nurbs::math::CPoint;
+    let bad = || SolidError::invalid_input(OP, "pieced surface interpolation");
+    let (su, sv) = (
+        cu.checked_sub(1).ok_or_else(bad)?,
+        cv.checked_sub(1).ok_or_else(bad)?,
+    );
+    let (nu, nv) = (
+        us.len().checked_sub(1).ok_or_else(bad)?,
+        vs.len().checked_sub(1).ok_or_else(bad)?,
+    );
+    if su == 0 || sv == 0 || nu % su != 0 || nv % sv != 0 {
+        return Err(bad());
+    }
+    let (pu, pv) = (nu / su, nv / sv);
+    let mut net = vec![vec![CPoint::default(); vs.len()]; us.len()];
+    for i in 0..pu {
+        for j in 0..pv {
+            let (ri, cj) = (i * su, j * sv);
+            let sub: Vec<Vec<Vec3>> = (ri..=ri + su)
+                .map(|a| {
+                    grid.get(a)
+                        .and_then(|row| row.get(cj..=cj + sv))
+                        .map(<[Vec3]>::to_vec)
+                        .ok_or_else(bad)
+                })
+                .collect::<Result<_>>()?;
+            let pus = us.get(ri..=ri + su).ok_or_else(bad)?;
+            let pvs = vs.get(cj..=cj + sv).ok_or_else(bad)?;
+            let (kva, kvb) = (interp_knot_vector(pus, 3)?, interp_knot_vector(pvs, 3)?);
+            let (ka, kb) = (KnotVector::from_slice(&kva)?, KnotVector::from_slice(&kvb)?);
+            let patch = interp_given_knots(&sub, pus, pvs, &ka, &kb, 3, 3)?;
+            for a in 0..=su {
+                for b in 0..=sv {
+                    let c = patch.cpt(a, b)?;
+                    *net.get_mut(ri + a)
+                        .and_then(|row| row.get_mut(cj + b))
+                        .ok_or_else(bad)? = c;
+                }
+            }
+        }
+    }
+    crate::nurbs::srf_basic::Surface::new(net, 3, 3, ku, kv)
+}
+
+/// `count` uniform samples in each piece of `[a, b]` cut at `breaks` (shared ends once) and,
+/// when it is cut, the cubic interpolation knots of the pieces joined with full multiplicity at
+/// the cuts.
+fn piece_params(
+    a: f64,
+    b: f64,
+    breaks: &[f64],
+    count: usize,
+) -> Result<(Vec<f64>, Option<Vec<f64>>)> {
+    if breaks.is_empty() {
+        return Ok((uniform_params(a, b, count), None));
+    }
+    let deg = 3usize.min(count.saturating_sub(1));
+    let mut ends = vec![a];
+    ends.extend_from_slice(breaks);
+    ends.push(b);
+    let pieces = ends.len().saturating_sub(1);
+    let mut params: Vec<f64> = Vec::new();
+    let mut knots: Vec<f64> = Vec::new();
+    for (i, w) in ends.windows(2).enumerate() {
+        let &[s, e] = w else { continue };
+        let ps = uniform_params(s, e, count);
+        let kv = interp_knot_vector(&ps, deg)?;
+        let inner = kv
+            .get(deg + 1..kv.len().saturating_sub(deg + 1))
+            .unwrap_or(&[]);
+        if i == 0 {
+            params.extend_from_slice(&ps);
+            knots.extend(std::iter::repeat_n(s, deg + 1));
+        } else {
+            params.extend_from_slice(ps.get(1..).unwrap_or(&[]));
+            knots.extend(std::iter::repeat_n(s, deg));
+        }
+        knots.extend_from_slice(inner);
+        if i + 1 == pieces {
+            knots.extend(std::iter::repeat_n(e, deg + 1));
+        }
+    }
+    Ok((params, Some(knots)))
 }
 
 enum CertOutcome {
@@ -979,8 +1135,13 @@ fn refit_curve(
     }
 
     let mut nt: usize = 9;
+    // Cut the fit at the source's knots of continuity C1 or less, as for surfaces.
+    let tbreaks = match curve.b_spline_base().map(NurbsCurve::of) {
+        Some(Ok(nc)) => kink_knots(&nc.u, nc.p, (t0, t1)),
+        _ => Vec::new(),
+    };
     loop {
-        let ts = uniform_params(t0, t1, nt);
+        let (ts, joined) = piece_params(t0, t1, &tbreaks, nt)?;
         let mut pts: Vec<Vec3> = Vec::new();
         for (idx, &t) in ts.iter().enumerate() {
             if idx == 0 {
@@ -1000,11 +1161,30 @@ fn refit_curve(
         }
 
         let deg = 3usize.min(nt.saturating_sub(1));
-        let uk = interp_knot_vector(&ts, deg)?;
-        let knt = KnotVector::from_slice(&uk)?;
-        let cm = calc_matrix(&knt, deg, &ts, MatrixEnds::None)?;
-        let cpts = cpts_with_matrix(&pts, deg, &cm)?;
-        let nurb = NurbCurve::new(cpts, deg, uk)?;
+        let nurb = if let (Some(uk), 3) = (joined, deg) {
+            // Pieces of `nt` samples sharing their ends, each interpolated on its own, joined.
+            let bad = || SolidError::invalid_input(OP, "pieced curve interpolation");
+            let step = nt.checked_sub(1).filter(|&s| s > 0).ok_or_else(bad)?;
+            let mut cpts = Vec::new();
+            let mut i0 = 0;
+            while i0 + step < ts.len() {
+                let pts_i = pts.get(i0..=i0 + step).ok_or_else(bad)?;
+                let ts_i = ts.get(i0..=i0 + step).ok_or_else(bad)?;
+                let uk_i = interp_knot_vector(ts_i, 3)?;
+                let cm = calc_matrix(&KnotVector::from_slice(&uk_i)?, 3, ts_i, MatrixEnds::None)?;
+                let c = cpts_with_matrix(pts_i, 3, &cm)?;
+                let skip = usize::from(i0 > 0);
+                cpts.extend(c.get(skip..).unwrap_or(&[]).iter().copied());
+                i0 += step;
+            }
+            NurbCurve::new(cpts, 3, uk)?
+        } else {
+            let uk = interp_knot_vector(&ts, deg)?;
+            let knt = KnotVector::from_slice(&uk)?;
+            let cm = calc_matrix(&knt, deg, &ts, MatrixEnds::None)?;
+            let cpts = cpts_with_matrix(&pts, deg, &cm)?;
+            NurbCurve::new(cpts, deg, uk)?
+        };
         let bcrv = BSplineCurve::from_nurb(nurb, 3, false);
         let candidate = Curve::new(CurveKind::BSpline(bcrv));
 
@@ -1277,8 +1457,12 @@ fn enclose_edge_trim_gap(
     let srf_dom = surface.natural_uv_domain_with_nurb(k)?;
     let (su0, su1) = (srf_dom.u_min(), srf_dom.u_max());
     let (sv0, sv1) = (srf_dom.v_min(), srf_dom.v_max());
-    let pad_u = 1e-10 * ((su1 - su0).abs() + 1.0);
-    let pad_v = 1e-10 * ((sv1 - sv0).abs() + 1.0);
+    // A span's enclosure may overhang the refitted domain by a sliver (a trim ending on the
+    // domain's edge, enclosed with rounding): up to a millionth of the domain, the part
+    // outside is clamped and its overhang added to the bound (`clamp_dom`), so the bound stays
+    // sound.
+    let pad_u = 1e-6 * ((su1 - su0).abs() + 1.0);
+    let pad_v = 1e-6 * ((sv1 - sv0).abs() + 1.0);
     let clamp_dom = |iv: Ivl, lo: f64, hi: f64, pad: f64| -> Option<(Ivl, f64)> {
         if iv.lo < lo - pad || iv.hi > hi + pad {
             return None;

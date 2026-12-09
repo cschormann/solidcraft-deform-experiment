@@ -9,9 +9,11 @@
 //! and UV trim curve with rounded interval enclosures, and rebuilding region topology.
 //!
 //! Currently implemented space maps:
+//! - [`bend_map::BendMap`]: bends space round an axis, keeping lengths on a neutral plane.
 //! - [`surface_map::SurfaceToSurfaceMap`]: morphs geometry relative to a base surface onto
 //!   a target surface.
 
+pub mod bend_map;
 pub mod brep;
 pub mod surface_map;
 
@@ -19,6 +21,7 @@ use crate::error::Result;
 use crate::kernel::Kernel;
 use crate::math::Point3;
 
+pub use bend_map::{bend_brep, check_turn, BendMap};
 pub use brep::{deform_brep, deform_brep_by_surface, DeformOptions};
 pub use surface_map::{
     is_valid_direction, MapMode, ProjectionMode, SurfaceToSurfaceMap, SurfaceToSurfaceOptions,

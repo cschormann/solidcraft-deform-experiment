@@ -397,6 +397,11 @@ pub(super) fn fixtures() -> Vec<(&'static str, Value)> {
                 "control": "B", "control_face": o, "projection": {"kind": "direction", "dir": [1.0, 0.0, 0.0]},
                 "scale": "smorph.scale", "tolerance": "smorph.tolerance"}),
         ),
+        (
+            "bend_body",
+            json!({"type": "bend_body", "bodies": ["B"], "plane": plane("bend"), "axis": {"type": "model", "geo": {"type": "edge", "at": o}},
+                "radius": "bend.radius", "tolerance": "bend.tolerance"}),
+        ),
         ("unstitch", json!({"type": "unstitch", "body": "B"})),
         ("reverse_normal", json!({"type": "reverse_normal", "body": "B"})),
         ("surface_untrim", json!({"type": "surface_untrim", "face": {"body": "B", "point": o}, "holes": [o], "outer": true})),
