@@ -18,7 +18,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.bend", "Bend Body
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(
-        "bodies: [body names]; plane: XY|XZ|YZ, a construction plane, {origin, normal} or {face: [x,y,z]} (the neutral plane: its lengths are kept, and it bends towards its normal); flip?: bool (bend towards the other side); axis: X|Y|Z, a construction axis, {origin?, dir} or {edge: [x,y,z]} (the bend axis direction, along the plane); radius: length or expr (the neutral plane's radius); tolerance?: length or expr (default 0.001 mm)",
+        "bodies: [body names]; plane: XY|XZ|YZ, a construction plane, {origin, normal} or {face: [x,y,z]} (the neutral plane: its lengths are kept, and it bends towards its normal); flip?: bool (bend towards the other side); axis: X|Y|Z, a construction axis, {origin?, dir} or {edge: [x,y,z]} (the bend axis direction, along the plane); radius: length or expr (the neutral plane's radius); tolerance?: length or expr (default 0.005 mm)",
     )];
 
 fn bend_body(s: &mut Session, p: &Value) -> Result<Value> {
@@ -45,7 +45,7 @@ fn bend_body(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`axis` must be X, Y, Z, a construction axis, {origin, dir} or {edge: [x,y,z]}"));
     }
     let radius = expr(p, "radius").ok_or_else(|| bad(cmd, "`radius` is required"))?;
-    let tolerance = expr(p, "tolerance").unwrap_or_else(|| Expr::from("0.001 mm"));
+    let tolerance = expr(p, "tolerance").unwrap_or_else(|| Expr::from("0.005 mm"));
     let flip = bool_(p, "flip").unwrap_or(false);
     add_feature(s, p, FeatureKind::BendBody { bodies: bodies.into_iter().map(BodyName::from).collect(), plane, flip, axis, radius, tolerance })
 }
@@ -99,18 +99,28 @@ mod tests {
     /// certified when only that box was refitted; at 1e-4 the outer side's certificate ran out of
     /// cells, then its trim's ran out of depth at the seam. Every slice lies `y` outside the
     /// neutral plane, so the volume is the flat one times the mean `(30 + y) / 30`, `1 + 2.5 / 30`;
-    /// the outside face (radius 35) reaches out to `35 sin(10 / 30)`.
+    /// the outside face (radius 35) reaches out to `35 sin(10 / 30)`. A bend given no tolerance
+    /// keeps the default, 0.005 mm, in its feature.
     #[test]
     fn body_bend_bends_a_sketched_washer_by_its_face() {
         let exact = std::f64::consts::PI * (100.0 - 6.25) * 5.0 * (1.0 + 2.5 / 30.0);
-        for tolerance in [0.001, 0.0001] {
+        for tolerance in [None, Some(0.001), Some(0.0001)] {
             let mut s = Session::new(solidcraft_doc::Document::new("test"));
             run(&mut s, "sketch.create", json!({"plane": "XZ"}));
             run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 20}));
             run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 5}));
             run(&mut s, "sketch.finish", json!({}));
             run(&mut s, "solid.extrude", json!({"distance": 5, "body_name": "Washer"}));
-            run(&mut s, "body.bend", json!({"bodies": ["Washer"], "plane": {"face": [0, 0, 6]}, "axis": "Z", "radius": 30, "tolerance": tolerance}));
+            let mut bend = json!({"bodies": ["Washer"], "plane": {"face": [0, 0, 6]}, "axis": "Z", "radius": 30, "name": "Bend1"});
+            if let Some(t) = tolerance {
+                bend["tolerance"] = json!(t);
+            }
+            run(&mut s, "body.bend", bend);
+            if tolerance.is_none() {
+                let feature = run(&mut s, "timeline.inspect", json!({"feature": "Bend1"}));
+                assert_eq!(feature["definition"]["tolerance"], json!("0.005 mm"), "{feature}");
+            }
+            let tolerance = tolerance.unwrap_or(0.005);
             let m = solidcraft_kernel::measure(&s.model.state().body("Washer").unwrap().body).unwrap();
             assert!((m.volume - exact).abs() < 0.01, "at {tolerance}: volume {} vs {exact}", m.volume);
             let reach = 35.0 * (10.0_f64 / 30.0).sin();

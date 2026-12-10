@@ -24,7 +24,7 @@ pub struct BendBodyParams {
     pub axis: RevolveAxis,
     /// The radius the neutral plane is wrapped to.
     pub radius: LengthExpr,
-    /// Refitting tolerance (length, default `0.001 mm`).
+    /// Refitting tolerance (length, default `0.005 mm`).
     #[serde(default)]
     pub tolerance: Option<LengthExpr>,
     /// The feature's name in the timeline.
