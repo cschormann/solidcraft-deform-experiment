@@ -60,11 +60,21 @@ const MAX_SAMPLES: usize = 65;
 /// Maximum sub-cells inspected while certifying one surface fit.
 const MAX_CERT_SURFACE_CELLS: usize = 65_536;
 
+/// The surface certificate's cell budget for each cell it starts from, when that is more than
+/// [`MAX_CERT_SURFACE_CELLS`] in all: room to quarter each cell four times over.
+const CERT_CELLS_PER_START_CELL: usize = 256;
+
 /// Maximum sub-intervals inspected while certifying one curve fit, boundary edge, or trim gap.
 const MAX_CERT_CURVE_SPANS: usize = 4_096;
 
 /// Maximum subdivision depth during interval certification.
 const MAX_CERT_DEPTH: usize = 10;
+
+/// Maximum bisection depth of a trim gap's certificate. Its first-order remainder halves with
+/// each bisection, and where the refitted edge and face are least alike in slope (at a trim's
+/// end, where both fits are loosest) a tight tolerance can need a few levels more than
+/// [`MAX_CERT_DEPTH`]; [`MAX_CERT_CURVE_SPANS`] still bounds the work.
+const MAX_CERT_TRIM_DEPTH: usize = 16;
 
 const IZ: Ivl = Ivl::new(0.0, 0.0);
 
@@ -581,20 +591,64 @@ fn check_boundary_edge_fixed(
     Ok(())
 }
 
+/// The part of a face's surface to refit: the box of its trims, grown by
+/// [`DOMAIN_MARGIN`] of its size on every side as far as the surface reaches, else the
+/// surface's whole domain.
+///
+/// A trim that touches the box (a circle's extreme points on a plane whose box is the
+/// circle's own) would leave the trim gap's certification no room: every enclosure of a span
+/// there overhangs the refitted surface, however small the span, and the gap cannot be
+/// bounded. The margin gives each enclosure room on the surface itself.
 fn face_uv_domain(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<Extent2d> {
     let domain = calculate_uv_domain_from_uv_trim_curves(k, b, f, true, false, false)?.domain;
-    let du = domain.u_max() - domain.u_min();
-    let dv = domain.v_max() - domain.v_min();
-    if du.is_finite() && dv.is_finite() && du > 1e-12 && dv > 1e-12 {
-        return Ok(domain);
-    }
     let surface = b
         .face(f)?
         .surface
         .as_ref()
         .ok_or_else(|| SolidError::invalid_input(OP, "face surface"))?;
-    surface.natural_uv_domain_with_nurb(k)
+    let natural = surface.natural_uv_domain_with_nurb(k)?;
+    let du = domain.u_max() - domain.u_min();
+    let dv = domain.v_max() - domain.v_min();
+    if !(du.is_finite() && dv.is_finite() && du > 1e-12 && dv > 1e-12) {
+        return Ok(natural);
+    }
+    let grow = |lo: f64, hi: f64, span: f64, n_lo: f64, n_hi: f64| {
+        let m = DOMAIN_MARGIN * span;
+        let lo = if n_lo.is_finite() {
+            (lo - m).max(n_lo.min(lo))
+        } else {
+            lo - m
+        };
+        let hi = if n_hi.is_finite() {
+            (hi + m).min(n_hi.max(hi))
+        } else {
+            hi + m
+        };
+        (lo, hi)
+    };
+    let (u0, u1) = grow(
+        domain.u_min(),
+        domain.u_max(),
+        du,
+        natural.u_min(),
+        natural.u_max(),
+    );
+    let (v0, v1) = grow(
+        domain.v_min(),
+        domain.v_max(),
+        dv,
+        natural.v_min(),
+        natural.v_max(),
+    );
+    Ok(Extent2d::from_bounds(u0, v0, u1, v1))
 }
+
+/// How far [`face_uv_domain`] grows a face's trim box on each side, as a share of its size:
+/// room for the trim certificate's enclosures, while the refit stays close to the face. A
+/// thousandth was enough for every case tried; a hundredth changed a torus face's refit of a
+/// real link enough that its trim certificate met a point of its trim just outside the
+/// surface's own domain and gave up.
+const DOMAIN_MARGIN: f64 = 0.001;
 
 fn refit_surface(
     k: &Kernel,
@@ -857,11 +911,14 @@ fn certify_surface_fit(
     let mut worst = 0.0_f64;
     let mut inspected: usize = 0;
     let mut any_uncertified = false;
+    // A finer fit starts from more cells, so its budget grows with them: under a fixed cap,
+    // refining a fit that is already within `tol` only exhausts the cap sooner.
+    let cap = MAX_CERT_SURFACE_CELLS.max(work.len().saturating_mul(CERT_CELLS_PER_START_CELL));
 
     while let Some((ua, ub, va, vb, depth)) = work.pop() {
         k.check_cancelled(OP)?;
         inspected += 1;
-        if inspected > MAX_CERT_SURFACE_CELLS {
+        if inspected > cap {
             any_uncertified = true;
             break;
         }
@@ -1542,7 +1599,7 @@ fn enclose_edge_trim_gap(
             worst = worst.max(bound);
             continue;
         }
-        if depth >= MAX_CERT_DEPTH {
+        if depth >= MAX_CERT_TRIM_DEPTH {
             return Ok(bound);
         }
         work.push((sa, sm, depth + 1));

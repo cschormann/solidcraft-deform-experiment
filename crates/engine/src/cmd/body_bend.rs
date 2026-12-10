@@ -93,6 +93,31 @@ mod tests {
         assert!((m.volume - 192.0).abs() < 1e-6 && m.bbox.max.y.abs() < 1e-9, "{:?}", m.bbox);
     }
 
+    /// A washer from a sketch (circles of diameter 20 and 5 on XZ, extruded 5 mm to +y), bent
+    /// from its sketch-plane face towards -y round Z at radius 30. The sketch's plane faces are
+    /// trimmed by circles that reach the edges of their trims' box, and their trims could not be
+    /// certified when only that box was refitted; at 1e-4 the outer side's certificate ran out of
+    /// cells, then its trim's ran out of depth at the seam. Every slice lies `y` outside the
+    /// neutral plane, so the volume is the flat one times the mean `(30 + y) / 30`, `1 + 2.5 / 30`;
+    /// the outside face (radius 35) reaches out to `35 sin(10 / 30)`.
+    #[test]
+    fn body_bend_bends_a_sketched_washer_by_its_face() {
+        let exact = std::f64::consts::PI * (100.0 - 6.25) * 5.0 * (1.0 + 2.5 / 30.0);
+        for tolerance in [0.001, 0.0001] {
+            let mut s = Session::new(solidcraft_doc::Document::new("test"));
+            run(&mut s, "sketch.create", json!({"plane": "XZ"}));
+            run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 20}));
+            run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 5}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"distance": 5, "body_name": "Washer"}));
+            run(&mut s, "body.bend", json!({"bodies": ["Washer"], "plane": {"face": [0, 0, 6]}, "axis": "Z", "radius": 30, "tolerance": tolerance}));
+            let m = solidcraft_kernel::measure(&s.model.state().body("Washer").unwrap().body).unwrap();
+            assert!((m.volume - exact).abs() < 0.01, "at {tolerance}: volume {} vs {exact}", m.volume);
+            let reach = 35.0 * (10.0_f64 / 30.0).sin();
+            assert!((m.bbox.max.x - reach).abs() < 0.01 && (m.bbox.min.x + reach).abs() < 0.01, "at {tolerance}: {:?}", m.bbox);
+        }
+    }
+
     #[test]
     fn body_bend_refuses_bad_params() {
         let mut s = Session::new(solidcraft_doc::Document::new("test"));
