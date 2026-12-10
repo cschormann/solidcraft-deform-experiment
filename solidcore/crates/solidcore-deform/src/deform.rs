@@ -100,4 +100,27 @@ pub trait SpaceMap {
         let _ = (k, p_box);
         Ok(None)
     }
+
+    /// The exact image of `surface` over `domain` (a face's parameter box), as one of the
+    /// kernel's own surfaces, where the map knows one: a bend takes a plane parallel to its
+    /// neutral plane to a cylinder about its axis. The image may be parameterized its own way
+    /// ([`brep::deform_brep`] projects the face's trims onto it again), but it must hold every
+    /// `Φ(P)` for `P` on `surface` over `domain`, with its normal where `Φ` takes the surface's.
+    /// Such a face needs no refit and no fit certificate: its edges are still refitted and
+    /// certified, and the trims projected onto it are checked against them.
+    ///
+    /// Returns `Ok(None)` (the default) where the map knows no exact image.
+    ///
+    /// # Errors
+    ///
+    /// Propagates kernel cancellation and underlying geometry evaluation errors.
+    fn exact_surface(
+        &self,
+        k: &Kernel,
+        surface: &crate::surface::surface::p2::Surface,
+        domain: &crate::geom::extent2d::Extent2d,
+    ) -> Result<Option<crate::surface::surface::p2::Surface>> {
+        let _ = (k, surface, domain);
+        Ok(None)
+    }
 }

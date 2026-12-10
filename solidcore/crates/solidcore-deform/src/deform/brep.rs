@@ -215,11 +215,34 @@ fn face_forward(b: &Brep, f: FaceId) -> Result<bool> {
 /// adjacent faces, a fit cannot be certified within `tolerance` inside the sample budget, a
 /// rebuilt trim curve gap exceeds the certified bound, or a closed solid collapses/inverts to
 /// non-positive volume.
+///
+/// A face whose exact image the map gives ([`SpaceMap::exact_surface`]) takes that image instead
+/// of a refit. Should anything after refuse such a body, the deformation is made again with
+/// every face refitted, so an exact image never makes a deformation fail that refitting makes.
 pub fn deform_brep(
     k: &mut Kernel,
     brep: &Brep,
     map: &dyn SpaceMap,
     options: &DeformOptions,
+) -> Result<Brep> {
+    let mut used_exact = false;
+    match deform_brep_with(k, brep, map, options, true, &mut used_exact) {
+        Err(e) if used_exact && !e.is_cancelled() => {
+            deform_brep_with(k, brep, map, options, false, &mut used_exact)
+        }
+        result => result,
+    }
+}
+
+/// [`deform_brep`], taking the map's exact face images when `exact` (and saying in
+/// `used_exact` whether it took any).
+fn deform_brep_with(
+    k: &mut Kernel,
+    brep: &Brep,
+    map: &dyn SpaceMap,
+    options: &DeformOptions,
+    exact: bool,
+    used_exact: &mut bool,
 ) -> Result<Brep> {
     if !options.tolerance.is_finite() || options.tolerance <= 0.0 {
         return Err(SolidError::invalid_input(
@@ -342,6 +365,15 @@ pub fn deform_brep(
             .surface
             .as_ref()
             .ok_or_else(|| SolidError::invalid_input(OP, "face surface"))?;
+        if exact {
+            if let Some(image) = map.exact_surface(k, surface, &domain)? {
+                // Exact: no fit error for the trims' certificate to allow for.
+                mapped_surfaces.insert(f, image);
+                surface_bounds.insert(f, 0.0);
+                *used_exact = true;
+                continue;
+            }
+        }
         let (refitted, bound) = refit_surface(k, surface, &domain, map, fit_tol)?;
         mapped_surfaces.insert(f, refitted);
         surface_bounds.insert(f, bound);
