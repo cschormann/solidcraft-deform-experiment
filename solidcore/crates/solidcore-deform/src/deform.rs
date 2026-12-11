@@ -15,6 +15,7 @@
 
 pub mod bend_map;
 pub mod brep;
+mod straight;
 pub mod surface_map;
 
 use crate::error::Result;

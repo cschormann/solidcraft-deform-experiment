@@ -23,8 +23,6 @@ use crate::kernel::Kernel;
 use crate::math::{det, Point3, Vec3};
 use crate::nurbs::b_spline_surface::p1::SurfParamType;
 use crate::nurbs::knots::Side;
-use crate::surface::cone::Cone;
-use crate::surface::plane::Plane;
 use crate::surface::surface::p2::Surface;
 
 const OP: &str = "deform::bend";
@@ -60,11 +58,6 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
-}
-
-/// Component `i` of `v`, NaN past its end (which every comparison refuses).
-fn comp(v: [f64; 3], i: usize) -> f64 {
-    v.get(i).copied().unwrap_or(f64::NAN)
 }
 
 fn pair(i: Ivl) -> (f64, f64) {
@@ -327,9 +320,9 @@ impl SpaceMap for BendMap {
         Ok(Some((j, h)))
     }
 
-    /// A flat face that keeps one local coordinate ([`BendMap::exact_image`]): its exact image,
-    /// a cylinder about the axis or a plane. Anything this route
-    /// cannot do (but a stop the caller asked for) leaves the face to the refit.
+    /// A face the same all along the bend, or square to it ([`BendMap::exact_image`]): its
+    /// exact image, a surface of revolution about the axis or the face turned. Anything this
+    /// route cannot do (but a stop the caller asked for) leaves the face to the refit.
     fn exact_surface(
         &self,
         k: &Kernel,
@@ -363,207 +356,301 @@ impl SpaceMap for BendMap {
     }
 }
 
-/// Samples per side of the grids the exact route reads a face and checks its image on.
+/// Samples per side of the grid the exact route checks an image on.
 const EXACT_SAMPLES: u32 = 6;
 
+/// How a face's points name their place on its image ([`BendMap::exact_image`]).
+enum ImageParams {
+    /// The image is the face's surface moved rigidly: the same parameters.
+    Same,
+    /// A surface of revolution: the angle `s / R` (degrees) and the section's parameter,
+    /// which is the face's `u` (or `v`), or the distance along a line from a point.
+    Revolved(Section),
+}
+
+/// Where a face's point lies along its section ([`ImageParams::Revolved`]).
+enum Section {
+    U,
+    V,
+    Along { from: [f64; 3], dir: [f64; 3] },
+}
+
 impl BendMap {
-    /// The exact image of `surface` over `domain` when the surface keeps one local coordinate
-    /// there: at a constant depth `d` (parallel to the neutral plane) it wraps onto the cylinder
-    /// of radius `R - d` about the axis; at a constant `w` (square to the axis) it stays in its
-    /// plane; at a constant `s` (square to the part) it turns into the plane through the axis
-    /// at angle `s / R`. The image is made as that cylinder or plane, sized to the bent face,
-    /// and taken only when every sample of it keeps the invariant (the radius, `w`, or the
-    /// plane), its normal points where the map takes the face's, and it covers the bent
-    /// samples of the face in angle, radius and `w`.
+    /// The exact image of `surface` over `domain`, by the two things a bend does exactly. It
+    /// turns every slice square to `t` rigidly about the axis, by `s / R`, so:
+    ///
+    /// 1. a face that is the same all along `t` (an extrusion along it: a flat face parallel to
+    ///    `t`, a hole or a sketched profile along it) sweeps its cross-section round the axis:
+    ///    its image is the surface of revolution of that section, taken in the slice `s = 0`
+    ///    (which the bend leaves where it is);
+    /// 2. a flat face square to `t` lies in one slice and turns with it.
+    ///
+    /// Nothing else has an exact image of a standard kind. The image is taken only when, at a
+    /// grid of the face's points, it holds the bent point and its normal points where the
+    /// bend takes the face's.
     fn exact_image(
         &self,
         k: &Kernel,
         surface: &Surface,
         domain: &Extent2d,
     ) -> Result<Option<Surface>> {
-        let n_s = f64::from(EXACT_SAMPLES);
-        let grid = |i: u32, j: u32| (f64::from(i) / n_s, f64::from(j) / n_s);
-        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        let mut bent = Vec::new();
-        for i in 0..=EXACT_SAMPLES {
-            for j in 0..=EXACT_SAMPLES {
-                let (si, tj) = grid(i, j);
-                let p = surface.evaluate_point(k, domain.evaluate(si, tj))?;
-                let l = self.local([p.x, p.y, p.z]);
-                for ((lc, hc), v) in lo.iter_mut().zip(hi.iter_mut()).zip(l) {
-                    *lc = lc.min(v);
-                    *hc = hc.max(v);
-                }
-                bent.push(self.map_point(k, p)?);
-            }
-        }
-        if !lo.iter().chain(hi.iter()).all(|v| v.is_finite()) {
-            return Ok(None);
-        }
+        use crate::surface::surface::p2::SurfaceKind;
+
+        let t = self.col(0);
         let r = self.radius;
-        let reach = lo.iter().chain(hi.iter()).fold(r, |m, v| m.max(v.abs()));
-        let eps = 1e-9 * (1.0 + reach);
-        let Some(kept) = (0..3).find(|&c| comp(hi, c) - comp(lo, c) <= eps) else {
-            return Ok(None);
-        };
-        let value = 0.5 * (comp(lo, kept) + comp(hi, kept));
-        // The far side of the axis has no image (`rho <= 0`): the map refuses it elsewhere.
-        if hi[1] >= r {
-            return Ok(None);
-        }
-        // Where the map takes the face's normal, in local components (t, n, a).
-        let normal =
-            surface.evaluate_normal(k, domain.evaluate(0.5, 0.5), Side::Left, Side::Left)?;
-        let normal = self.local_vector([normal.x, normal.y, normal.z]);
-        if comp(normal, kept).abs().is_nan() || comp(normal, kept).abs() < 0.5 * norm(normal) {
-            return Ok(None);
-        }
-
-        let (o, t, n, a) = (self.origin, self.col(0), self.col(1), self.col(2));
-        let centre = [o[0] + r * n[0], o[1] + r * n[1], o[2] + r * n[2]];
-        // The radial direction at angle `f` (from `-n` towards `t`) and its turn.
-        let radial = |f: f64| combine(&[(-det::cos(f), n), (det::sin(f), t)]);
-        let turn = |f: f64| combine(&[(det::sin(f), n), (det::cos(f), t)]);
-        let at = |offsets: &[(f64, [f64; 3])]| {
-            let d = combine(offsets);
-            Point3::new(centre[0] + d[0], centre[1] + d[1], centre[2] + d[2])
-        };
-        let vec = |v: [f64; 3]| Vec3::new(v[0], v[1], v[2]);
-        let (phi0, phi1) = (lo[0] / r, hi[0] / r);
-        let (rho0, rho1) = (r - hi[1], r - lo[1]);
-        let (w0, w1) = (lo[2], hi[2]);
-        let sign = comp(normal, kept).signum();
-        let mut frame = Axis2Placement::default();
-        let mut extent = Extent2d::default();
-        let (mut image, expected): (Surface, [f64; 3]) = match kept {
-            1 => {
-                if phi1 - phi0 >= std::f64::consts::TAU {
-                    return Ok(None);
-                }
-                frame.set_canonical(at(&[(w0, a)]), vec(radial(phi0)), vec(turn(phi0)))?;
-                let mut cylinder = Cone::create_canonical_cylinder(k, &frame, r - value)?;
-                extent.set_min_max_coords(0.0, 0.0, (phi1 - phi0).to_degrees(), w1 - w0)?;
-                cylinder.adjust_step_uv_domain(k, &extent)?;
-                // A face whose normal pointed to the axis (+n) still does: inwards.
-                let mid = 0.5 * (phi0 + phi1);
-                (cylinder.into(), scale(-sign, radial(mid)))
+        if let SurfaceKind::Plane(plane) = surface.kind() {
+            let z = plane.position().z_axis();
+            let normal = [z.x, z.y, z.z];
+            let along = dot(normal, t) / norm(normal).max(f64::MIN_POSITIVE);
+            if along.abs() >= 1.0 - 1e-12 {
+                // 2. A slice square to t: turned by s / R about the axis, rigidly.
+                let o = plane.position().origin();
+                let s = self.local([o.x, o.y, o.z])[0];
+                let mut image = surface.clone();
+                image.transform(k, &self.slice_turn(s)?, None)?;
+                return self.checked(k, surface, domain, image, &ImageParams::Same);
             }
-            2 => {
-                // The bent face lies in the annular sector; its box in (radial(0), turn(0)).
-                let mut angles = vec![phi0, phi1];
-                for q in [-1.0, 0.0, 1.0, 2.0] {
-                    let f = q * std::f64::consts::FRAC_PI_2;
-                    if f > phi0 && f < phi1 {
-                        angles.push(f);
-                    }
-                }
-                let (mut xl, mut xh, mut yl, mut yh) = (
-                    f64::INFINITY,
-                    f64::NEG_INFINITY,
-                    f64::INFINITY,
-                    f64::NEG_INFINITY,
-                );
-                for f in angles {
-                    let (sf, cf) = (det::sin(f), det::cos(f));
-                    for rho in [rho0, rho1] {
-                        xl = xl.min(rho * cf);
-                        xh = xh.max(rho * cf);
-                        yl = yl.min(rho * sf);
-                        yh = yh.max(rho * sf);
-                    }
-                }
-                frame.set_canonical(
-                    at(&[(value, a), (xl, radial(0.0)), (yl, turn(0.0))]),
-                    vec(radial(0.0)),
-                    vec(turn(0.0)),
-                )?;
-                let mut plane = Plane::create_canonical(&frame)?;
-                extent.set_min_max_coords(0.0, 0.0, xh - xl, yh - yl)?;
-                plane.adjust_step_uv_domain(&extent)?;
-                (plane.into(), scale(sign, a))
-            }
-            _ => {
-                let phi = value / r;
-                frame.set_canonical(
-                    at(&[(rho0, radial(phi)), (w0, a)]),
-                    vec(radial(phi)),
-                    vec(a),
-                )?;
-                let mut plane = Plane::create_canonical(&frame)?;
-                extent.set_min_max_coords(0.0, 0.0, rho1 - rho0, w1 - w0)?;
-                plane.adjust_step_uv_domain(&extent)?;
-                (plane.into(), scale(sign, turn(phi)))
-            }
-        };
-        let image_domain = image.natural_uv_domain_with_nurb(k)?;
-        let centre_normal =
-            image.evaluate_normal(k, image_domain.evaluate(0.5, 0.5), Side::Left, Side::Left)?;
-        if dot(
-            [centre_normal.x, centre_normal.y, centre_normal.z],
-            expected,
-        ) < 0.0
-        {
-            image.reverse(k, SurfParamType::U)?;
-        }
-
-        // Check the image: every sample keeps the invariant with its normal where the map takes
-        // the face's, and its samples span the bent face's in angle, radius and `w`.
-        let image_domain = image.natural_uv_domain_with_nurb(k)?;
-        let phi = value / r;
-        let (mut span_lo, mut span_hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for i in 0..=EXACT_SAMPLES {
-            for j in 0..=EXACT_SAMPLES {
-                let (si, tj) = grid(i, j);
-                let uv = image_domain.evaluate(si, tj);
-                let q = image.evaluate_point(k, uv)?;
-                let [s, d, w] = self.local([q.x, q.y, q.z]);
-                let rho = r - d;
-                let qn = image.evaluate_normal(k, uv, Side::Left, Side::Left)?;
-                let qn = self.local_vector([qn.x, qn.y, qn.z]);
-                let (off, towards) = match kept {
-                    1 => ((det::hypot(s, rho) - (r - value)).abs(), [-s, rho, 0.0]),
-                    2 => ((w - value).abs(), [0.0, 0.0, 1.0]),
-                    _ => (
-                        (s * det::cos(phi) - rho * det::sin(phi)).abs(),
-                        [det::cos(phi), det::sin(phi), 0.0],
-                    ),
-                };
-                let along = dot(qn, towards);
-                if !(off <= eps
-                    && along.abs() >= 0.5 * norm(qn) * norm(towards)
-                    && along.signum() == sign)
-                {
-                    return Ok(None);
-                }
-                let c = self.bend_coordinates(q);
-                for ((lm, hm), v) in span_lo.iter_mut().zip(span_hi.iter_mut()).zip(c) {
-                    *lm = lm.min(v);
-                    *hm = hm.max(v);
-                }
-            }
-        }
-        for p in bent {
-            let c = self.bend_coordinates(p);
-            // The angle's slack is a length `eps` at the face's largest radius.
-            let slack = [eps / rho0.max(eps), eps, eps];
-            let outside = c
-                .into_iter()
-                .zip(slack)
-                .zip(span_lo.into_iter().zip(span_hi))
-                .any(|((v, e), (l, h))| v < l - e || v > h + e);
-            if outside {
+            if along.abs() > 1e-12 {
                 return Ok(None);
             }
+            // 1. A plane along t: its section is a line in the slice s = 0.
+            let dir =
+                unit(cross(normal, t)).ok_or_else(|| SolidError::invalid_input(OP, "plane"))?;
+            let o = plane.position().origin();
+            let s0 = self.local([o.x, o.y, o.z])[0];
+            let from = combine(&[(1.0, [o.x, o.y, o.z]), (-s0, t)]);
+            let (mut g_lo, mut g_hi, mut s_lo, mut s_hi) = (
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            );
+            for (fu, fv) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                let p = surface.evaluate_point(k, domain.evaluate(fu, fv))?;
+                let p = [p.x, p.y, p.z];
+                let g = dot(combine(&[(1.0, p), (-1.0, from)]), dir);
+                let s = self.local(p)[0];
+                (g_lo, g_hi, s_lo, s_hi) = (g_lo.min(g), g_hi.max(g), s_lo.min(s), s_hi.max(s));
+            }
+            let pad = 1e-3 * (g_hi - g_lo) + 1e-9;
+            let (g_lo, g_hi) = (g_lo - pad, g_hi + pad);
+            let ends = [
+                combine(&[(1.0, from), (g_lo, dir)]),
+                combine(&[(1.0, from), (g_hi, dir)]),
+            ];
+            if ends.iter().any(|e| self.local(*e)[1] >= r) {
+                return Ok(None);
+            }
+            let line = section_line(ends, (g_lo, g_hi))?;
+            let Some(image) = self.revolved(k, line, (s_lo, s_hi))? else {
+                return Ok(None);
+            };
+            let params = ImageParams::Revolved(Section::Along { from, dir });
+            return self.checked(k, surface, domain, image, &params);
         }
-        Ok(Some(image))
+
+        // 1. A surface running straight along t, the same all along it: its first line of
+        // control points, slid along t into the slice s = 0, is its section.
+        for form in crate::deform::straight::straight_forms(k, surface)? {
+            let floor = 1e-9 * (1.0 + form.size());
+            let (off, along) = form.against(t);
+            if !(off <= floor && along > floor && form.spread() <= floor) {
+                continue;
+            }
+            let (mut s_lo, mut s_hi, mut d_hi) =
+                (f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            let mut section = Vec::new();
+            for (i, c) in form.rows[0].iter().enumerate() {
+                let w = c.w;
+                let p = [c.x / w, c.y / w, c.z / w];
+                let [s, d, _] = self.local(p);
+                let s1 = s + form.deltas.get(i).map_or(0.0, |dl| dot(*dl, t));
+                (s_lo, s_hi, d_hi) = (s_lo.min(s).min(s1), s_hi.max(s).max(s1), d_hi.max(d));
+                let q = combine(&[(1.0, p), (-s, t)]);
+                section.push(crate::nurbs::math::CPoint {
+                    x: q[0] * w,
+                    y: q[1] * w,
+                    z: q[2] * w,
+                    w,
+                });
+            }
+            if d_hi.is_nan() || d_hi >= r {
+                return Ok(None);
+            }
+            let nurb = crate::nurbs::crv_basic::Curve::new(section, form.deg, form.knots.clone())?;
+            let curve =
+                crate::curve::curve::p2::Curve::new(crate::curve::curve::p2::CurveKind::BSpline(
+                    crate::nurbs::b_spline_curve::BSplineCurve::from_nurb(nurb, 3, false),
+                ));
+            let Some(image) = self.revolved(k, curve, (s_lo, s_hi))? else {
+                return Ok(None);
+            };
+            let by = if form.along_v { Section::U } else { Section::V };
+            return self.checked(k, surface, domain, image, &ImageParams::Revolved(by));
+        }
+        Ok(None)
     }
 
-    /// The angle about the axis (from `-n` towards `t`), the distance from the axis and the
-    /// `w` of the bent point `p`.
-    fn bend_coordinates(&self, p: Point3) -> [f64; 3] {
-        let [s, d, w] = self.local([p.x, p.y, p.z]);
+    /// The rigid turn of the slice at `s` about the axis by `s / R`, as a placement (the
+    /// world axes' images and the origin's).
+    fn slice_turn(&self, s: f64) -> Result<Axis2Placement> {
+        let phi = s / self.radius;
+        let t = self.col(0);
+        let at = combine(&[(1.0, self.origin), (s, t)]);
+        let bent = self.bend_local([s, 0.0, 0.0]);
+        let ex = self.turn_vector(phi, [1.0, 0.0, 0.0]);
+        let ey = self.turn_vector(phi, [0.0, 1.0, 0.0]);
+        let ez = self.turn_vector(phi, [0.0, 0.0, 1.0]);
+        // M(x) = Q x + b with M(at) = bent.
+        let q_at = combine(&[(at[0], ex), (at[1], ey), (at[2], ez)]);
+        let b = combine(&[(1.0, bent), (-1.0, q_at)]);
+        let mut place = Axis2Placement::default();
+        place.set_canonical(
+            Point3::new(b[0], b[1], b[2]),
+            Vec3::new(ex[0], ex[1], ex[2]),
+            Vec3::new(ey[0], ey[1], ey[2]),
+        )?;
+        Ok(place)
+    }
+
+    /// The world vector `v` turned about the axis by `phi` (from `n` towards `-t`, as a slice
+    /// turns: `t` goes to `sin phi n + cos phi t`).
+    fn turn_vector(&self, phi: f64, v: [f64; 3]) -> [f64; 3] {
+        let (t, n, a) = (self.col(0), self.col(1), self.col(2));
+        let [vs, vd, vw] = self.local_vector(v);
+        let (sn, cs) = (det::sin(phi), det::cos(phi));
+        combine(&[(vs * cs - vd * sn, t), (vs * sn + vd * cs, n), (vw, a)])
+    }
+
+    /// The bent point of local coordinates `l`.
+    fn bend_local(&self, [s, d, w]: [f64; 3]) -> [f64; 3] {
+        let (t, n, a) = (self.col(0), self.col(1), self.col(2));
         let rho = self.radius - d;
-        [det::atan2(s, rho), det::hypot(s, rho), w]
+        let phi = s / self.radius;
+        combine(&[
+            (1.0, self.origin),
+            (rho * det::sin(phi), t),
+            (self.radius - rho * det::cos(phi), n),
+            (w, a),
+        ])
+    }
+
+    /// The surface of revolution of `section` (in the slice `s = 0`) about the axis, over the
+    /// angles of `s` in `(s_lo, s_hi)` (grown a little); `None` for a full turn or more.
+    fn revolved(
+        &self,
+        k: &Kernel,
+        section: crate::curve::curve::p2::Curve,
+        (s_lo, s_hi): (f64, f64),
+    ) -> Result<Option<Surface>> {
+        use crate::surface::surf_of_revolution::SurfOfRevolution;
+        let r = self.radius;
+        let (n, a) = (self.col(1), self.col(2));
+        let pad = 1e-3 * (s_hi - s_lo) + 1e-9;
+        let (f_lo, f_hi) = ((s_lo - pad) / r, (s_hi + pad) / r);
+        if !(f_lo.is_finite() && f_hi.is_finite() && f_hi - f_lo < 0.999 * std::f64::consts::TAU) {
+            return Ok(None);
+        }
+        let centre = combine(&[(1.0, self.origin), (r, n)]);
+        let ivl = section.natural_interval();
+        let mut rev = SurfOfRevolution::create_canonical(
+            k,
+            section,
+            Point3::new(centre[0], centre[1], centre[2]),
+            Vec3::new(a[0], a[1], a[2]),
+            false,
+        )?;
+        let mut extent = Extent2d::default();
+        extent.set_min_max_coords(f_lo.to_degrees(), ivl.min(), f_hi.to_degrees(), ivl.max())?;
+        rev.adjust_step_uv_domain(k, &extent)?;
+        Ok(Some(rev.into()))
+    }
+
+    /// `image` when it is the bent face: at a grid of the face's points, the image (at the
+    /// point's place on it, `params`) holds the bent point and faces where the bend turns the
+    /// face's normal (by `s / R` about the axis: exact for both kinds of image). Turned over
+    /// once when it faces the other way throughout.
+    fn checked(
+        &self,
+        k: &Kernel,
+        surface: &Surface,
+        domain: &Extent2d,
+        mut image: Surface,
+        params: &ImageParams,
+    ) -> Result<Option<Surface>> {
+        let n_s = f64::from(EXACT_SAMPLES);
+        let mut samples = Vec::new();
+        let mut reach = self.radius;
+        for i in 0..=EXACT_SAMPLES {
+            for j in 0..=EXACT_SAMPLES {
+                let uv = domain.evaluate(f64::from(i) / n_s, f64::from(j) / n_s);
+                let p = surface.evaluate_point(k, uv)?;
+                let nrm = surface.evaluate_normal(k, uv, Side::Left, Side::Left)?;
+                let l = self.local([p.x, p.y, p.z]);
+                let bent = self.bend_local(l);
+                reach = l.iter().chain(&bent).fold(reach, |m, v| m.max(v.abs()));
+                let phi = l[0] / self.radius;
+                samples.push((
+                    uv,
+                    [p.x, p.y, p.z],
+                    bent,
+                    self.turn_vector(phi, [nrm.x, nrm.y, nrm.z]),
+                    phi,
+                ));
+            }
+        }
+        let eps = 1e-9 * (1.0 + reach);
+        // Where each sample lies on the image as built; turning the image over (U) mirrors
+        // its u, so the second attempt mirrors these.
+        let built = image.clone();
+        let u_span = built.natural_uv_domain_with_nurb(k)?;
+        let (u_lo, u_hi) = (u_span.u_min(), u_span.u_max());
+        for attempt in 0..2 {
+            let mut agree = 0usize;
+            let mut fits = true;
+            for (uv, p, bent, want, phi) in &samples {
+                let mut at = match params {
+                    ImageParams::Same => *uv,
+                    ImageParams::Revolved(section) => {
+                        let g = match section {
+                            Section::U => uv.x,
+                            Section::V => uv.y,
+                            Section::Along { from, dir } => {
+                                dot(combine(&[(1.0, *p), (-1.0, *from)]), *dir)
+                            }
+                        };
+                        built.convert_uv_from_step_to_nurbs(
+                            k,
+                            crate::geom::vector2d::Point2::new(phi.to_degrees(), g),
+                        )?
+                    }
+                };
+                if attempt > 0 {
+                    at.x = u_lo + u_hi - at.x;
+                }
+                let q = image.evaluate_point(k, at)?;
+                let gap = norm(combine(&[(1.0, [q.x, q.y, q.z]), (-1.0, *bent)]));
+                let qn = image.evaluate_normal(k, at, Side::Left, Side::Left)?;
+                let qn = [qn.x, qn.y, qn.z];
+                let along = dot(qn, *want);
+                if !(gap <= eps && along.abs() >= 0.5 * norm(qn) * norm(*want)) {
+                    fits = false;
+                    break;
+                }
+                agree += usize::from(along > 0.0);
+            }
+            if !fits {
+                return Ok(None);
+            }
+            if agree == samples.len() {
+                return Ok(Some(image));
+            }
+            if agree != 0 || attempt > 0 {
+                return Ok(None);
+            }
+            image.reverse(k, SurfParamType::U)?;
+        }
+        Ok(None)
     }
 
     /// The local components `(t, n, a)` of the world vector `v`.
@@ -576,12 +663,33 @@ impl BendMap {
     }
 }
 
-fn norm(v: [f64; 3]) -> f64 {
-    dot(v, v).sqrt()
+/// The straight section from `ends[0]` to `ends[1]`, parameterized by `range`.
+fn section_line(
+    ends: [[f64; 3]; 2],
+    (g_lo, g_hi): (f64, f64),
+) -> Result<crate::curve::curve::p2::Curve> {
+    use crate::nurbs::math::{CPoint, NOW};
+    let [e0, e1] = ends;
+    let point = |e: [f64; 3]| CPoint {
+        x: e[0],
+        y: e[1],
+        z: e[2],
+        w: NOW,
+    };
+    let nurb = crate::nurbs::crv_basic::Curve::new(
+        vec![point(e0), point(e1)],
+        1,
+        vec![g_lo, g_lo, g_hi, g_hi],
+    )?;
+    Ok(crate::curve::curve::p2::Curve::new(
+        crate::curve::curve::p2::CurveKind::BSpline(
+            crate::nurbs::b_spline_curve::BSplineCurve::from_nurb(nurb, 3, false),
+        ),
+    ))
 }
 
-fn scale(f: f64, v: [f64; 3]) -> [f64; 3] {
-    [f * v[0], f * v[1], f * v[2]]
+fn norm(v: [f64; 3]) -> f64 {
+    dot(v, v).sqrt()
 }
 
 /// The sum of the scaled vectors `terms`.
@@ -770,14 +878,15 @@ mod tests {
             faces: None,
         };
         let mut bent = bend_brep(&mut k, &plate, &m, &options).unwrap();
-        // The images are true cylinders and planes, and every point of the top and bottom faces is on the
-        // cylinders of radius 30 and 31.2 round the axis (x = 0, y = 30), and every point of the
-        // side faces stays at z = -4 or 4, far closer than a 0.005 mm refit would put them.
-        let (mut round, mut flat, mut cylinders, mut planes) = (0, 0, 0, 0);
+        // The four long faces are the same all along the bend: surfaces of revolution about the
+        // axis (x = 0, y = 30). Every point of the top and bottom faces is on the cylinders of
+        // radius 30 and 31.2 and every point of the side faces stays at z = -4 or 4, far closer
+        // than a 0.005 mm refit would put them; the two end faces turn as planes.
+        let (mut round, mut flat, mut revolved, mut planes) = (0, 0, 0, 0);
         for f in brep_faces(&bent, None).unwrap() {
             let surface = bent.face(f).unwrap().surface.clone().unwrap();
             match surface.kind() {
-                SurfaceKind::Cone(_) => cylinders += 1,
+                SurfaceKind::SurfOfRevolution(_) => revolved += 1,
                 SurfaceKind::Plane(_) => planes += 1,
                 _ => {}
             }
@@ -797,8 +906,106 @@ mod tests {
                 flat += 1;
             }
         }
-        assert_eq!((cylinders, planes, round, flat), (2, 4, 2, 2));
+        assert_eq!((revolved, planes, round, flat), (4, 2, 2, 2));
         let exact = 20.0 * 8.0 * 1.2 * (1.0 + 0.6 / 30.0);
+        let volume = brep_volume_default(&k, &mut bent, 1e-9).unwrap();
+        assert!((volume - exact).abs() < 1e-6, "volume {volume} vs {exact}");
+    }
+
+    /// A rod lying along the bend (along `t`) is the same all along it: its wall bends to the
+    /// surface of revolution of its circle about the axis (a torus), exactly. Bent back, every
+    /// point of the wall is on the rod to rounding, and the volume is exact.
+    #[test]
+    fn a_rod_along_the_bend_bends_to_a_torus() {
+        use crate::kernel::KernelOptions;
+        use crate::mass::integrator::properties::brep_volume_default;
+        use crate::primitive::api_primitives::create_cylinder_on;
+        use crate::surface::surface::p2::SurfaceKind;
+        use crate::topology::brep::p1::faces as brep_faces;
+
+        let mut k = Kernel::new(&KernelOptions::default());
+        // Axis along x from (0, -0.6, 0): radius 0.5, length 20.
+        let frame = Axis2Placement::new(
+            Point3::new(0.0, -0.6, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
+        let rod = create_cylinder_on(&mut k, &frame, 0.5, 20.0).unwrap();
+        let m = BendMap::new([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 30.0).unwrap();
+        let options = crate::deform::DeformOptions {
+            tolerance: 0.005,
+            faces: None,
+        };
+        let mut bent = bend_brep(&mut k, &rod, &m, &options).unwrap();
+        // Bent back: the axis is at (0, 30) along z and t = x, so y = R - rho, z = z.
+        let off_rod = |p: Point3| {
+            let rho = det::hypot(p.x, p.y - 30.0);
+            (det::hypot(30.0 - rho + 0.6, p.z) - 0.5).abs()
+        };
+        let mut walls = 0;
+        for f in brep_faces(&bent, None).unwrap() {
+            let surface = bent.face(f).unwrap().surface.clone().unwrap();
+            if !matches!(surface.kind(), SurfaceKind::SurfOfRevolution(_)) {
+                continue;
+            }
+            walls += 1;
+            let domain = surface.natural_uv_domain_with_nurb(&k).unwrap();
+            for i in 0..=8 {
+                for j in 0..=8 {
+                    let uv = domain.evaluate(f64::from(i) / 8.0, f64::from(j) / 8.0);
+                    let gap = off_rod(surface.evaluate_point(&k, uv).unwrap());
+                    assert!(gap < 1e-9, "the wall is {gap} off the rod");
+                }
+            }
+        }
+        assert_eq!(walls, 1);
+        let exact = std::f64::consts::PI * 0.25 * 20.0 * (1.0 + 0.6 / 30.0);
+        let volume = brep_volume_default(&k, &mut bent, 1e-9).unwrap();
+        assert!((volume - exact).abs() < 1e-6, "volume {volume} vs {exact}");
+    }
+
+    /// A plate turned 30 degrees about the bend's direction: its four long faces are slanted
+    /// planes along the bend, which bend exactly to cones (surfaces of revolution of slanted
+    /// lines), and its ends stay planes. The volume is exact.
+    #[test]
+    fn slanted_faces_along_the_bend_bend_to_cones() {
+        use crate::kernel::KernelOptions;
+        use crate::mass::integrator::properties::brep_volume_default;
+        use crate::primitive::api_primitives::create_box;
+        use crate::surface::surface::p2::SurfaceKind;
+        use crate::topology::brep::mirror::transform_matrix;
+        use crate::topology::brep::p1::faces as brep_faces;
+
+        let mut k = Kernel::new(&KernelOptions::default());
+        let mut plate = create_box(&mut k, Point3::new(0.0, -1.2, -4.0), 20.0, 1.2, 8.0).unwrap();
+        let (sn, cs) = (
+            det::sin(std::f64::consts::FRAC_PI_6),
+            det::cos(std::f64::consts::FRAC_PI_6),
+        );
+        let turn = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, cs, -sn, 0.0],
+            [0.0, sn, cs, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        transform_matrix(&mut k, &mut plate, &turn, false).unwrap();
+        let m = BendMap::new([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 30.0).unwrap();
+        let options = crate::deform::DeformOptions {
+            tolerance: 0.005,
+            faces: None,
+        };
+        let mut bent = bend_brep(&mut k, &plate, &m, &options).unwrap();
+        let (mut revolved, mut planes) = (0, 0);
+        for f in brep_faces(&bent, None).unwrap() {
+            match bent.face(f).unwrap().surface.as_ref().unwrap().kind() {
+                SurfaceKind::SurfOfRevolution(_) => revolved += 1,
+                SurfaceKind::Plane(_) => planes += 1,
+                _ => {}
+            }
+        }
+        assert_eq!((revolved, planes), (4, 2));
+        // The centre (10, -0.6, 0) turns to depth -0.6 cos 30 (z = 0 there either way).
+        let exact = 20.0 * 8.0 * 1.2 * (1.0 + 0.6 * cs / 30.0);
         let volume = brep_volume_default(&k, &mut bent, 1e-9).unwrap();
         assert!((volume - exact).abs() < 1e-6, "volume {volume} vs {exact}");
     }
@@ -841,7 +1048,10 @@ mod tests {
                     panic!("the wall's image is not a B-spline");
                 };
                 let degrees = (b.degree(SurfParamType::U), b.degree(SurfParamType::V));
-                assert!(degrees.0 == 1 || degrees.1 == 1, "not ruled: degrees {degrees:?}");
+                assert!(
+                    degrees.0 == 1 || degrees.1 == 1,
+                    "not ruled: degrees {degrees:?}"
+                );
                 let worst = gaps.iter().copied().fold(0.0, f64::max);
                 assert!(worst < 0.005, "the wall is {worst} off");
             }
