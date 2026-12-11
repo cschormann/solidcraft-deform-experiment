@@ -17,12 +17,12 @@
 use crate::blend::fillet_section::interval::{sin_cos_certified, Ivl};
 use crate::deform::{Box3, Hessian3, JetEnclosure, SecondJetEnclosure, SpaceMap};
 use crate::error::{Result, SolidError};
+use crate::geom::axis2_placement::Axis2Placement;
 use crate::geom::extent2d::Extent2d;
 use crate::kernel::Kernel;
-use crate::math::{Point3, Vec3};
-use crate::nurbs::knots::Side;
-use crate::geom::axis2_placement::Axis2Placement;
+use crate::math::{det, Point3, Vec3};
 use crate::nurbs::b_spline_surface::p1::SurfParamType;
+use crate::nurbs::knots::Side;
 use crate::surface::cone::Cone;
 use crate::surface::plane::Plane;
 use crate::surface::surface::p2::Surface;
@@ -60,6 +60,11 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
+}
+
+/// Component `i` of `v`, NaN past its end (which every comparison refuses).
+fn comp(v: [f64; 3], i: usize) -> f64 {
+    v.get(i).copied().unwrap_or(f64::NAN)
 }
 
 fn pair(i: Ivl) -> (f64, f64) {
@@ -119,8 +124,7 @@ impl BendMap {
 
     /// Column `c` of the frame (0 `t`, 1 `n`, 2 `a`).
     fn col(&self, c: usize) -> [f64; 3] {
-        let c = c.min(2);
-        [self.basis[0][c], self.basis[1][c], self.basis[2][c]]
+        self.basis.map(|row| row.get(c).copied().unwrap_or(0.0))
     }
 
     /// The local coordinates `(s, d, w)` of `p`.
@@ -146,11 +150,16 @@ impl BendMap {
         {
             return None;
         }
-        let q: [Ivl; 3] = [0, 1, 2].map(|i| Ivl::new(b[i].0, b[i].1) - Ivl::from(self.origin[i]));
+        let [(x0, x1), (y0, y1), (z0, z1)] = b;
+        let [ox, oy, oz] = self.origin;
+        let q = [
+            Ivl::new(x0, x1) - Ivl::from(ox),
+            Ivl::new(y0, y1) - Ivl::from(oy),
+            Ivl::new(z0, z1) - Ivl::from(oz),
+        ];
         Some([0, 1, 2].map(|c| {
-            q[0] * Ivl::from(self.basis[0][c])
-                + q[1] * Ivl::from(self.basis[1][c])
-                + q[2] * Ivl::from(self.basis[2][c])
+            let [b0, b1, b2] = self.col(c);
+            q[0] * Ivl::from(b0) + q[1] * Ivl::from(b1) + q[2] * Ivl::from(b2)
         }))
     }
 
@@ -163,11 +172,8 @@ impl BendMap {
 
     /// World vector of local components `v` (enclosed).
     fn world(&self, v: [Ivl; 3]) -> [Ivl; 3] {
-        [0, 1, 2].map(|i| {
-            v[0] * Ivl::from(self.basis[i][0])
-                + v[1] * Ivl::from(self.basis[i][1])
-                + v[2] * Ivl::from(self.basis[i][2])
-        })
+        self.basis
+            .map(|[b0, b1, b2]| v[0] * Ivl::from(b0) + v[1] * Ivl::from(b1) + v[2] * Ivl::from(b2))
     }
 
     /// The local Jacobian (rows: the image's `t`, `n`, `a` components; columns: `s`, `d`, `w`).
@@ -178,8 +184,16 @@ impl BendMap {
     }
 
     /// `B M Bᵀ`: a local matrix in world coordinates.
-    fn to_world(&self, m: &[[Ivl; 3]; 3]) -> [[Ivl; 3]; 3] {
-        let b = |i: usize, p: usize| Ivl::from(self.basis[i][p]);
+    fn in_world(&self, m: &[[Ivl; 3]; 3]) -> [[Ivl; 3]; 3] {
+        let b = |i: usize, p: usize| {
+            Ivl::from(
+                self.basis
+                    .get(i)
+                    .and_then(|row| row.get(p))
+                    .copied()
+                    .unwrap_or(0.0),
+            )
+        };
         [0, 1, 2].map(|i| {
             [0, 1, 2].map(|j| {
                 let mut acc = Ivl::from(0.0);
@@ -198,7 +212,7 @@ impl SpaceMap for BendMap {
     fn map_point(&self, _k: &Kernel, p: Point3) -> Result<Point3> {
         let [s, d, w] = self.local([p.x, p.y, p.z]);
         let rho = self.radius - d;
-        if !(rho > 0.0) {
+        if rho.is_nan() || rho <= 0.0 {
             return Err(SolidError::invalid_input(
                 OP,
                 "the bend is tighter than the part: some of it lies on or past the bend axis; \
@@ -206,13 +220,10 @@ impl SpaceMap for BendMap {
             ));
         }
         let phi = s / self.radius;
-        let local = [rho * phi.sin(), self.radius - rho * phi.cos(), w];
+        let local = [rho * det::sin(phi), self.radius - rho * det::cos(phi), w];
         let mut out = [0.0; 3];
-        for (i, o) in out.iter_mut().enumerate() {
-            *o = self.origin[i]
-                + local[0] * self.basis[i][0]
-                + local[1] * self.basis[i][1]
-                + local[2] * self.basis[i][2];
+        for ((o, origin), [b0, b1, b2]) in out.iter_mut().zip(self.origin).zip(self.basis) {
+            *o = origin + local[0] * b0 + local[1] * b1 + local[2] * b2;
         }
         if !out.iter().all(|c| c.is_finite()) {
             return Err(SolidError::invalid_input(
@@ -229,7 +240,13 @@ impl SpaceMap for BendMap {
         };
         let (s, c, rho) = self.parts(&x);
         let v = self.world([rho * s, Ivl::from(self.radius) - rho * c, x[2]]);
-        let out = [0, 1, 2].map(|i| pair(Ivl::from(self.origin[i]) + v[i]));
+        let [o0, o1, o2] = self.origin;
+        let [v0, v1, v2] = v;
+        let out = [
+            pair(Ivl::from(o0) + v0),
+            pair(Ivl::from(o1) + v1),
+            pair(Ivl::from(o2) + v2),
+        ];
         Ok(out
             .iter()
             .all(|(lo, hi)| lo.is_finite() && hi.is_finite())
@@ -242,7 +259,7 @@ impl SpaceMap for BendMap {
         };
         let (s, c, rho) = self.parts(&x);
         let j = self
-            .to_world(&self.local_jacobian(s, c, rho))
+            .in_world(&self.local_jacobian(s, c, rho))
             .map(|row| row.map(pair));
         if !j
             .iter()
@@ -274,7 +291,15 @@ impl SpaceMap for BendMap {
         ];
         let hn = [[rho * c / r2, z - s / r, z], [z - s / r, z, z], [z, z, z]];
         let hl = [ht, hn, [[z; 3]; 3]];
-        let b = |i: usize, p: usize| Ivl::from(self.basis[i][p]);
+        let b = |i: usize, p: usize| {
+            Ivl::from(
+                self.basis
+                    .get(i)
+                    .and_then(|row| row.get(p))
+                    .copied()
+                    .unwrap_or(0.0),
+            )
+        };
         let mut h: Hessian3 = [[[(0.0, 0.0); 3]; 3]; 3];
         for (i, hi) in h.iter_mut().enumerate() {
             for (jj, hij) in hi.iter_mut().enumerate() {
@@ -317,6 +342,24 @@ impl SpaceMap for BendMap {
             Ok(image) => Ok(image),
         }
     }
+
+    /// The neutral plane's normal `n`: for fixed `s` and `w` the image is affine in the depth
+    /// `d`. Its Jacobian, in the orthonormal frames `(t, n, a)` and `(turned t, turned n, a)`,
+    /// scales by `rho / R`, `1` and `1`, so `L = max(1, |rho| / R)` over the box's depths.
+    fn straight_direction(&self, k: &Kernel, p_box: Box3) -> Result<Option<([f64; 3], f64)>> {
+        k.check_cancelled(OP)?;
+        let n = self.col(1);
+        let (mut d_lo, mut d_hi) = (0.0_f64, 0.0_f64);
+        for (((lo, hi), ni), oi) in p_box.into_iter().zip(n).zip(self.origin) {
+            let (a, b) = (ni * (lo - oi), ni * (hi - oi));
+            d_lo += a.min(b);
+            d_hi += a.max(b);
+        }
+        let r = self.radius;
+        let rho = (r - d_lo).abs().max((r - d_hi).abs());
+        let lip = (rho / r).max(1.0) * (1.0 + 1e-9);
+        Ok((lip.is_finite() && d_lo.is_finite() && d_hi.is_finite()).then_some((n, lip)))
+    }
 }
 
 /// Samples per side of the grids the exact route reads a face and checks its image on.
@@ -331,7 +374,12 @@ impl BendMap {
     /// and taken only when every sample of it keeps the invariant (the radius, `w`, or the
     /// plane), its normal points where the map takes the face's, and it covers the bent
     /// samples of the face in angle, radius and `w`.
-    fn exact_image(&self, k: &Kernel, surface: &Surface, domain: &Extent2d) -> Result<Option<Surface>> {
+    fn exact_image(
+        &self,
+        k: &Kernel,
+        surface: &Surface,
+        domain: &Extent2d,
+    ) -> Result<Option<Surface>> {
         let n_s = f64::from(EXACT_SAMPLES);
         let grid = |i: u32, j: u32| (f64::from(i) / n_s, f64::from(j) / n_s);
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
@@ -341,9 +389,9 @@ impl BendMap {
                 let (si, tj) = grid(i, j);
                 let p = surface.evaluate_point(k, domain.evaluate(si, tj))?;
                 let l = self.local([p.x, p.y, p.z]);
-                for c in 0..3 {
-                    lo[c] = lo[c].min(l[c]);
-                    hi[c] = hi[c].max(l[c]);
+                for ((lc, hc), v) in lo.iter_mut().zip(hi.iter_mut()).zip(l) {
+                    *lc = lc.min(v);
+                    *hc = hc.max(v);
                 }
                 bent.push(self.map_point(k, p)?);
             }
@@ -354,26 +402,27 @@ impl BendMap {
         let r = self.radius;
         let reach = lo.iter().chain(hi.iter()).fold(r, |m, v| m.max(v.abs()));
         let eps = 1e-9 * (1.0 + reach);
-        let Some(kept) = (0..3).find(|&c| hi[c] - lo[c] <= eps) else {
+        let Some(kept) = (0..3).find(|&c| comp(hi, c) - comp(lo, c) <= eps) else {
             return Ok(None);
         };
-        let value = 0.5 * (lo[kept] + hi[kept]);
+        let value = 0.5 * (comp(lo, kept) + comp(hi, kept));
         // The far side of the axis has no image (`rho <= 0`): the map refuses it elsewhere.
         if hi[1] >= r {
             return Ok(None);
         }
         // Where the map takes the face's normal, in local components (t, n, a).
-        let normal = surface.evaluate_normal(k, domain.evaluate(0.5, 0.5), Side::Left, Side::Left)?;
+        let normal =
+            surface.evaluate_normal(k, domain.evaluate(0.5, 0.5), Side::Left, Side::Left)?;
         let normal = self.local_vector([normal.x, normal.y, normal.z]);
-        if normal[kept].abs() < 0.5 * norm(normal) {
+        if comp(normal, kept).abs().is_nan() || comp(normal, kept).abs() < 0.5 * norm(normal) {
             return Ok(None);
         }
 
         let (o, t, n, a) = (self.origin, self.col(0), self.col(1), self.col(2));
         let centre = [o[0] + r * n[0], o[1] + r * n[1], o[2] + r * n[2]];
         // The radial direction at angle `f` (from `-n` towards `t`) and its turn.
-        let radial = |f: f64| combine(&[(-f.cos(), n), (f.sin(), t)]);
-        let turn = |f: f64| combine(&[(f.sin(), n), (f.cos(), t)]);
+        let radial = |f: f64| combine(&[(-det::cos(f), n), (det::sin(f), t)]);
+        let turn = |f: f64| combine(&[(det::sin(f), n), (det::cos(f), t)]);
         let at = |offsets: &[(f64, [f64; 3])]| {
             let d = combine(offsets);
             Point3::new(centre[0] + d[0], centre[1] + d[1], centre[2] + d[2])
@@ -382,7 +431,7 @@ impl BendMap {
         let (phi0, phi1) = (lo[0] / r, hi[0] / r);
         let (rho0, rho1) = (r - hi[1], r - lo[1]);
         let (w0, w1) = (lo[2], hi[2]);
-        let sign = normal[kept].signum();
+        let sign = comp(normal, kept).signum();
         let mut frame = Axis2Placement::default();
         let mut extent = Extent2d::default();
         let (mut image, expected): (Surface, [f64; 3]) = match kept {
@@ -407,16 +456,26 @@ impl BendMap {
                         angles.push(f);
                     }
                 }
-                let (mut xl, mut xh, mut yl, mut yh) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+                let (mut xl, mut xh, mut yl, mut yh) = (
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                );
                 for f in angles {
+                    let (sf, cf) = (det::sin(f), det::cos(f));
                     for rho in [rho0, rho1] {
-                        xl = xl.min(rho * f.cos());
-                        xh = xh.max(rho * f.cos());
-                        yl = yl.min(rho * f.sin());
-                        yh = yh.max(rho * f.sin());
+                        xl = xl.min(rho * cf);
+                        xh = xh.max(rho * cf);
+                        yl = yl.min(rho * sf);
+                        yh = yh.max(rho * sf);
                     }
                 }
-                frame.set_canonical(at(&[(value, a), (xl, radial(0.0)), (yl, turn(0.0))]), vec(radial(0.0)), vec(turn(0.0)))?;
+                frame.set_canonical(
+                    at(&[(value, a), (xl, radial(0.0)), (yl, turn(0.0))]),
+                    vec(radial(0.0)),
+                    vec(turn(0.0)),
+                )?;
                 let mut plane = Plane::create_canonical(&frame)?;
                 extent.set_min_max_coords(0.0, 0.0, xh - xl, yh - yl)?;
                 plane.adjust_step_uv_domain(&extent)?;
@@ -424,7 +483,11 @@ impl BendMap {
             }
             _ => {
                 let phi = value / r;
-                frame.set_canonical(at(&[(rho0, radial(phi)), (w0, a)]), vec(radial(phi)), vec(a))?;
+                frame.set_canonical(
+                    at(&[(rho0, radial(phi)), (w0, a)]),
+                    vec(radial(phi)),
+                    vec(a),
+                )?;
                 let mut plane = Plane::create_canonical(&frame)?;
                 extent.set_min_max_coords(0.0, 0.0, rho1 - rho0, w1 - w0)?;
                 plane.adjust_step_uv_domain(&extent)?;
@@ -432,8 +495,13 @@ impl BendMap {
             }
         };
         let image_domain = image.natural_uv_domain_with_nurb(k)?;
-        let centre_normal = image.evaluate_normal(k, image_domain.evaluate(0.5, 0.5), Side::Left, Side::Left)?;
-        if dot([centre_normal.x, centre_normal.y, centre_normal.z], expected) < 0.0 {
+        let centre_normal =
+            image.evaluate_normal(k, image_domain.evaluate(0.5, 0.5), Side::Left, Side::Left)?;
+        if dot(
+            [centre_normal.x, centre_normal.y, centre_normal.z],
+            expected,
+        ) < 0.0
+        {
             image.reverse(k, SurfParamType::U)?;
         }
 
@@ -452,18 +520,24 @@ impl BendMap {
                 let qn = image.evaluate_normal(k, uv, Side::Left, Side::Left)?;
                 let qn = self.local_vector([qn.x, qn.y, qn.z]);
                 let (off, towards) = match kept {
-                    1 => ((s.hypot(rho) - (r - value)).abs(), [-s, rho, 0.0]),
+                    1 => ((det::hypot(s, rho) - (r - value)).abs(), [-s, rho, 0.0]),
                     2 => ((w - value).abs(), [0.0, 0.0, 1.0]),
-                    _ => ((s * phi.cos() - rho * phi.sin()).abs(), [phi.cos(), phi.sin(), 0.0]),
+                    _ => (
+                        (s * det::cos(phi) - rho * det::sin(phi)).abs(),
+                        [det::cos(phi), det::sin(phi), 0.0],
+                    ),
                 };
                 let along = dot(qn, towards);
-                if !(off <= eps && along.abs() >= 0.5 * norm(qn) * norm(towards) && along.signum() == sign) {
+                if !(off <= eps
+                    && along.abs() >= 0.5 * norm(qn) * norm(towards)
+                    && along.signum() == sign)
+                {
                     return Ok(None);
                 }
                 let c = self.bend_coordinates(q);
-                for m in 0..3 {
-                    span_lo[m] = span_lo[m].min(c[m]);
-                    span_hi[m] = span_hi[m].max(c[m]);
+                for ((lm, hm), v) in span_lo.iter_mut().zip(span_hi.iter_mut()).zip(c) {
+                    *lm = lm.min(v);
+                    *hm = hm.max(v);
                 }
             }
         }
@@ -471,7 +545,12 @@ impl BendMap {
             let c = self.bend_coordinates(p);
             // The angle's slack is a length `eps` at the face's largest radius.
             let slack = [eps / rho0.max(eps), eps, eps];
-            if (0..3).any(|m| c[m] < span_lo[m] - slack[m] || c[m] > span_hi[m] + slack[m]) {
+            let outside = c
+                .into_iter()
+                .zip(slack)
+                .zip(span_lo.into_iter().zip(span_hi))
+                .any(|((v, e), (l, h))| v < l - e || v > h + e);
+            if outside {
                 return Ok(None);
             }
         }
@@ -483,12 +562,16 @@ impl BendMap {
     fn bend_coordinates(&self, p: Point3) -> [f64; 3] {
         let [s, d, w] = self.local([p.x, p.y, p.z]);
         let rho = self.radius - d;
-        [s.atan2(rho), s.hypot(rho), w]
+        [det::atan2(s, rho), det::hypot(s, rho), w]
     }
 
     /// The local components `(t, n, a)` of the world vector `v`.
     fn local_vector(&self, v: [f64; 3]) -> [f64; 3] {
-        [dot(v, self.col(0)), dot(v, self.col(1)), dot(v, self.col(2))]
+        [
+            dot(v, self.col(0)),
+            dot(v, self.col(1)),
+            dot(v, self.col(2)),
+        ]
     }
 }
 
@@ -502,7 +585,9 @@ fn scale(f: f64, v: [f64; 3]) -> [f64; 3] {
 
 /// The sum of the scaled vectors `terms`.
 fn combine(terms: &[(f64, [f64; 3])]) -> [f64; 3] {
-    terms.iter().fold([0.0; 3], |acc, (f, v)| [acc[0] + f * v[0], acc[1] + f * v[1], acc[2] + f * v[2]])
+    terms.iter().fold([0.0; 3], |acc, (f, v)| {
+        [acc[0] + f * v[0], acc[1] + f * v[1], acc[2] + f * v[2]]
+    })
 }
 
 /// Refuses a part that would wrap onto itself: one whose `points` (its vertices) span a full turn
@@ -598,8 +683,10 @@ mod tests {
         // t = n x a = z x x = y
         let a = m.map_point(&k, Point3::new(1.0, 2.0, 3.0)).unwrap();
         let b = m.map_point(&k, Point3::new(1.0, 9.0, 3.0)).unwrap();
-        let chord = ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt();
-        assert!((chord - 2.0 * r * (7.0 / (2.0 * r)).sin()).abs() < 1e-12);
+        let chord =
+            ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z))
+                .sqrt();
+        assert!((chord - 2.0 * r * det::sin(7.0 / (2.0 * r))).abs() < 1e-12);
     }
 
     /// The box, Jacobian and Hessian enclosures contain the map, its central differences and its
@@ -698,8 +785,10 @@ mod tests {
                 .flat_map(|i| (0..=8).map(move |j| (f64::from(i) / 8.0, f64::from(j) / 8.0)))
                 .map(|(s, t)| surface.evaluate_point(&k, domain.evaluate(s, t)).unwrap())
                 .collect();
-            let on = |test: &dyn Fn(Point3) -> f64, value: f64| points.iter().all(|p| (test(*p) - value).abs() < 1e-9);
-            let rho = |p: Point3| p.x.hypot(p.y - 30.0);
+            let on = |test: &dyn Fn(Point3) -> f64, value: f64| {
+                points.iter().all(|p| (test(*p) - value).abs() < 1e-9)
+            };
+            let rho = |p: Point3| det::hypot(p.x, p.y - 30.0);
             if on(&rho, 30.0) || on(&rho, 31.2) {
                 round += 1;
             }
@@ -711,5 +800,61 @@ mod tests {
         let exact = 20.0 * 8.0 * 1.2 * (1.0 + 0.6 / 30.0);
         let volume = brep_volume_default(&k, &mut bent, 1e-9).unwrap();
         assert!((volume - exact).abs() < 1e-6, "volume {volume} vs {exact}");
+    }
+
+    /// A disc's round wall runs straight through the thickness, along the neutral plane's
+    /// normal, so it bends to the ruled surface between its two bent edges (straight in one
+    /// parameter): every point of it, bent back, lies on the wall within the fit tolerance.
+    #[test]
+    fn a_discs_round_wall_bends_to_a_ruled_surface() {
+        use crate::kernel::KernelOptions;
+        use crate::mass::integrator::properties::brep_volume_default;
+        use crate::primitive::api_primitives::create_cylinder;
+        use crate::surface::surface::p2::SurfaceKind;
+        use crate::topology::brep::p1::faces as brep_faces;
+
+        let mut k = Kernel::new(&KernelOptions::default());
+        let disc = create_cylinder(&mut k, Point3::new(10.0, 0.0, -1.2), 10.0, 1.2).unwrap();
+        let m = BendMap::new([0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], 30.0).unwrap();
+        let options = crate::deform::DeformOptions {
+            tolerance: 0.005,
+            faces: None,
+        };
+        let mut bent = bend_brep(&mut k, &disc, &m, &options).unwrap();
+        // Bent back: the axis is at (0, 0, 30) along y, t = -x, so a point's `phi` and `rho`
+        // give the original x = -R phi, y = w, z = R - rho.
+        let unbend = |p: Point3| {
+            let (qx, qz) = (p.x, p.z - 30.0);
+            let rho = det::hypot(qx, qz);
+            let phi = det::atan2(-qx, -qz);
+            (-30.0 * phi, p.y, 30.0 - rho)
+        };
+        let mut walls = 0;
+        for f in brep_faces(&bent, None).unwrap() {
+            let surface = bent.face(f).unwrap().surface.clone().unwrap();
+            let domain = surface.natural_uv_domain_with_nurb(&k).unwrap();
+            let gaps: Vec<f64> = (0..=12)
+                .flat_map(|i| (0..=12).map(move |j| (f64::from(i) / 12.0, f64::from(j) / 12.0)))
+                .map(|(s, t)| unbend(surface.evaluate_point(&k, domain.evaluate(s, t)).unwrap()))
+                .map(|(x, y, _)| (det::hypot(x - 10.0, y) - 10.0).abs())
+                .collect();
+            if gaps.iter().all(|g| *g < 0.5) {
+                walls += 1;
+                let SurfaceKind::BSpline(b) = surface.kind() else {
+                    panic!("the wall's image is not a B-spline");
+                };
+                let degrees = (b.degree(SurfParamType::U), b.degree(SurfParamType::V));
+                assert!(
+                    degrees.0 == 1 || degrees.1 == 1,
+                    "not ruled: degrees {degrees:?}"
+                );
+                let worst = gaps.iter().copied().fold(0.0, f64::max);
+                assert!(worst < 0.005, "the wall is {worst} off");
+            }
+        }
+        assert!(walls >= 1, "no wall found");
+        let exact = std::f64::consts::PI * 100.0 * 1.2 * (1.0 + 0.6 / 30.0);
+        let volume = brep_volume_default(&k, &mut bent, 1e-9).unwrap();
+        assert!((volume - exact).abs() < 0.05, "volume {volume} vs {exact}");
     }
 }

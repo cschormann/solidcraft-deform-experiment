@@ -123,4 +123,22 @@ pub trait SpaceMap {
         let _ = (k, surface, domain);
         Ok(None)
     }
+
+    /// A unit direction `c` the map keeps straight, with how far it stretches over `p_box`:
+    /// `(c, L)` such that `Φ(p + λ c) = Φ(p) + λ (Φ(p + c) - Φ(p))` for every point `p` and
+    /// every `λ` (a line along `c` goes to a line, evenly), and `|Φ(p) - Φ(q)| <= L |p - q|`
+    /// for `p`, `q` in `p_box`. A bend keeps its neutral plane's normal straight.
+    ///
+    /// A face ruled along `c` then goes to the ruled surface between its two bent edge lines
+    /// ([`brep::deform_brep`]), which needs only those two curves fitted and proved.
+    ///
+    /// Returns `Ok(None)` (the default) where the map keeps no direction straight.
+    ///
+    /// # Errors
+    ///
+    /// Propagates kernel cancellation.
+    fn straight_direction(&self, k: &Kernel, p_box: Box3) -> Result<Option<([f64; 3], f64)>> {
+        let _ = (k, p_box);
+        Ok(None)
+    }
 }

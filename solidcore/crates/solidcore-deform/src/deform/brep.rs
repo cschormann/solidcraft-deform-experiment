@@ -374,6 +374,11 @@ fn deform_brep_with(
                 continue;
             }
         }
+        if let Some((image, bound)) = ruled_image(k, surface, &domain, map, fit_tol)? {
+            mapped_surfaces.insert(f, image);
+            surface_bounds.insert(f, bound);
+            continue;
+        }
         let (refitted, bound) = refit_surface(k, surface, &domain, map, fit_tol)?;
         mapped_surfaces.insert(f, refitted);
         surface_bounds.insert(f, bound);
@@ -765,6 +770,222 @@ fn refit_surface(
                 ));
             }
         }
+    }
+}
+
+/// The image of a face ruled along a direction the map keeps straight
+/// ([`SpaceMap::straight_direction`]), such as a washer's round wall under a bend: the ruled
+/// surface between the fitted images of its two edge lines, `(1 - λ) F0 + λ F1`. Only the two
+/// lines are fitted and proved, which is far cheaper than proving a fit of the whole face.
+///
+/// The surface's B-spline form must be of degree 1 with one span in one parameter, its two lines
+/// of control points `P0`, `P1` of equal weights, so that `S = (1 - λ) C0 + λ C1` exactly, with
+/// `C0`, `C1` the lines' curves; and every `P1 - P0` must run along the kept direction but for
+/// at most `e`. The map takes `C0 + λ (C1 - C0)`'s part along that direction to
+/// `(1 - λ) Φ(C0) + λ Φ(C1)` exactly, so with the stretch bound `L` the image is within
+/// `max(eps0, eps1) + L (2 e + slack)` of `Φ(S)` (`slack`: the form's distance from an analytic
+/// surface). `None` for any other face, or where the two fits cannot share their knots.
+fn ruled_image(
+    k: &Kernel,
+    surface: &Surface,
+    domain: &Extent2d,
+    map: &dyn SpaceMap,
+    tol: f64,
+) -> Result<Option<(Surface, f64)>> {
+    use crate::blend::fillet_section::station::{as_b_spline, Nurbs};
+    use crate::deform::surface_map::analytic_nurb_slack;
+    use crate::nurbs::math::{CPoint, NOW};
+    use crate::surface::surface_cache::p3::definition_bound;
+
+    if definition_bound(surface) > 0.0 || surface.procedural_sweep().is_some() {
+        return Ok(None);
+    }
+    let Some(form) = as_b_spline(k, surface)? else {
+        return Ok(None);
+    };
+    let Ok(n) = Nurbs::of(&form) else {
+        return Ok(None);
+    };
+    let Some(slack) = analytic_nurb_slack(k, surface, &form)? else {
+        return Ok(None);
+    };
+    // The control point (homogeneous) at (i, j).
+    let cp = |i: usize, j: usize| -> Option<[f64; 4]> {
+        let at = (i * n.nv + j) * 4;
+        let c = n.pw.get(at..at + 4)?;
+        Some([*c.first()?, *c.get(1)?, *c.get(2)?, *c.get(3)?])
+    };
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for i in 0..n.nu {
+        for j in 0..n.nv {
+            let Some(c) = cp(i, j) else {
+                return Ok(None);
+            };
+            let [x, y, z, w] = c;
+            for ((l, h), v) in lo.iter_mut().zip(hi.iter_mut()).zip([x / w, y / w, z / w]) {
+                *l = l.min(v);
+                *h = h.max(v);
+            }
+        }
+    }
+    if !(lo.iter().chain(&hi).all(|x| x.is_finite())) {
+        return Ok(None);
+    }
+    let [x0, y0, z0] = lo;
+    let [x1, y1, z1] = hi;
+    let p_box: Box3 = [(x0, x1), (y0, y1), (z0, z1)];
+    let Some((dir, lip)) = map.straight_direction(k, p_box)? else {
+        return Ok(None);
+    };
+    let size = (x1 - x0).max(y1 - y0).max(z1 - z0);
+
+    // Try the straight parameter as v, then as u.
+    for along_v in [true, false] {
+        let (deg, count, lines, knots, straight_knots) = if along_v {
+            (n.p, n.nu, n.nv, &n.u, &n.v)
+        } else {
+            (n.q, n.nv, n.nu, &n.v, &n.u)
+        };
+        let straight_deg = if along_v { n.q } else { n.p };
+        if straight_deg != 1 || lines != 2 {
+            continue;
+        }
+        let at = |line: usize, i: usize| if along_v { cp(i, line) } else { cp(line, i) };
+        let mut rows: [Vec<CPoint>; 2] = [Vec::new(), Vec::new()];
+        let mut off = 0.0_f64;
+        let mut along = 0.0_f64;
+        let mut ok = true;
+        for i in 0..count {
+            let (Some(a), Some(b)) = (at(0, i), at(1, i)) else {
+                ok = false;
+                break;
+            };
+            if a[3] != b[3] || a[3].is_nan() || a[3] <= 0.0 {
+                ok = false;
+                break;
+            }
+            let delta = [
+                b[0] / b[3] - a[0] / a[3],
+                b[1] / b[3] - a[1] / a[3],
+                b[2] / b[3] - a[2] / a[3],
+            ];
+            let par = delta[0] * dir[0] + delta[1] * dir[1] + delta[2] * dir[2];
+            let perp = [
+                delta[0] - par * dir[0],
+                delta[1] - par * dir[1],
+                delta[2] - par * dir[2],
+            ];
+            off = off.max((perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2]).sqrt());
+            along = along.max(par.abs());
+            for (row, c) in rows.iter_mut().zip([a, b]) {
+                row.push(CPoint {
+                    x: c[0],
+                    y: c[1],
+                    z: c[2],
+                    w: c[3],
+                });
+            }
+        }
+        // Lines that are not along the kept direction (to rounding), or no wall at all.
+        let floor = 1e-9 * (1.0 + size);
+        if !ok || off.is_nan() || off > floor || along.is_nan() || along <= floor {
+            continue;
+        }
+        let extra = round_up(lip * (2.0 * off + slack));
+        let curve_tol = tol - extra;
+        if !(extra.is_finite() && curve_tol > 0.5 * tol) {
+            return Ok(None);
+        }
+        let interval = if along_v {
+            Extent1d::from_min_max(domain.u_min(), domain.u_max())
+        } else {
+            Extent1d::from_min_max(domain.v_min(), domain.v_max())
+        };
+        let [r0, r1] = rows;
+        let line_curve = |row: Vec<CPoint>| -> Result<Curve> {
+            let nurb = NurbCurve::new(row, deg, knots.clone())?;
+            Ok(Curve::new(CurveKind::BSpline(BSplineCurve::from_nurb(
+                nurb, 3, false,
+            ))))
+        };
+        let (c0, c1) = (line_curve(r0)?, line_curve(r1)?);
+        let fits = match ruled_line_fits(k, (&c0, &c1), interval, map, curve_tol) {
+            Err(e) if e.is_cancelled() => return Err(e),
+            Err(_) => return Ok(None),
+            Ok(f) => f,
+        };
+        let Some((f0, f1, bound)) = fits else {
+            return Ok(None);
+        };
+        // The ruled net: the fits' control points, the straight parameter's knots.
+        let (fdeg, fknots) = (f0.p, f0.u.clone());
+        let point = |pw: &[f64], i: usize| -> Option<CPoint> {
+            let c = pw.get(i * 4..i * 4 + 4)?;
+            let w = *c.get(3)?;
+            Some(CPoint {
+                x: *c.first()? / w,
+                y: *c.get(1)? / w,
+                z: *c.get(2)? / w,
+                w: NOW,
+            })
+        };
+        let mut line0 = Vec::new();
+        let mut line1 = Vec::new();
+        for i in 0..f0.n {
+            let (Some(a), Some(b)) = (point(&f0.pw, i), point(&f1.pw, i)) else {
+                return Ok(None);
+            };
+            line0.push(a);
+            line1.push(b);
+        }
+        let nurb = if along_v {
+            let net = line0
+                .into_iter()
+                .zip(line1)
+                .map(|(a, b)| vec![a, b])
+                .collect();
+            crate::nurbs::srf_basic::Surface::new(net, fdeg, 1, fknots, straight_knots.clone())?
+        } else {
+            crate::nurbs::srf_basic::Surface::new(
+                vec![line0, line1],
+                1,
+                fdeg,
+                straight_knots.clone(),
+                fknots,
+            )?
+        };
+        let image = Surface::new(SurfaceKind::BSpline(BSplineSurface::from_nurb(nurb, false)));
+        return Ok(Some((image, round_up(bound + extra))));
+    }
+    Ok(None)
+}
+
+/// The fits of two curves' images to `tol` on the same knots ([`ruled_image`]), with the larger
+/// proved bound; `None` where they cannot share their knots.
+fn ruled_line_fits(
+    k: &Kernel,
+    (c0, c1): (&Curve, &Curve),
+    interval: Extent1d,
+    map: &dyn SpaceMap,
+    tol: f64,
+) -> Result<Option<(NurbsCurve, NurbsCurve, f64)>> {
+    let mut nt = 9;
+    loop {
+        let (f0, b0, n0) = refit_curve_from(k, c0, interval, (None, None), map, tol, nt)?;
+        let (f1, b1, n1) = refit_curve_from(k, c1, interval, (None, None), map, tol, n0)?;
+        if n1 != n0 {
+            nt = n1;
+            continue;
+        }
+        let of = |c: &Curve| c.b_spline_base().and_then(|b| NurbsCurve::of(b).ok());
+        let (Some(a), Some(b)) = (of(&f0), of(&f1)) else {
+            return Ok(None);
+        };
+        if a.p != b.p || a.n != b.n || a.u != b.u {
+            return Ok(None);
+        }
+        return Ok(Some((a, b, b0.max(b1))));
     }
 }
 
@@ -1214,6 +1435,22 @@ fn refit_curve(
     map: &dyn SpaceMap,
     tol: f64,
 ) -> Result<(Curve, f64)> {
+    let ends = (start_pt, end_pt);
+    let (fit, bound, _) = refit_curve_from(k, curve, interval, ends, map, tol, 9)?;
+    Ok((fit, bound))
+}
+
+/// [`refit_curve`] from `nt_start` samples per piece, saying how many it took: fits of curves
+/// with the same knots that took the same count have the same knots.
+fn refit_curve_from(
+    k: &Kernel,
+    curve: &Curve,
+    interval: Extent1d,
+    (start_pt, end_pt): (Option<Point3>, Option<Point3>),
+    map: &dyn SpaceMap,
+    tol: f64,
+    nt_start: usize,
+) -> Result<(Curve, f64, usize)> {
     let t0 = interval.min();
     let t1 = interval.max();
     if !t0.is_finite() || !t1.is_finite() || (t1 - t0) <= 1e-12 {
@@ -1223,7 +1460,7 @@ fn refit_curve(
         ));
     }
 
-    let mut nt: usize = 9;
+    let mut nt: usize = nt_start.clamp(2, MAX_SAMPLES);
     // Cut the fit at the source's knots of continuity C1 or less, as for surfaces.
     let tbreaks = match curve.b_spline_base().map(NurbsCurve::of) {
         Some(Ok(nc)) => kink_knots(&nc.u, nc.p, (t0, t1)),
@@ -1278,7 +1515,7 @@ fn refit_curve(
         let candidate = Curve::new(CurveKind::BSpline(bcrv));
 
         match certify_curve_fit(k, curve, &candidate, &ts, map, tol)? {
-            CertOutcome::Certified(bound) => return Ok((candidate, bound)),
+            CertOutcome::Certified(bound) => return Ok((candidate, bound, nt)),
             CertOutcome::NeedsRefine { .. } => {
                 if nt >= MAX_SAMPLES {
                     return Err(SolidError::invalid_input(

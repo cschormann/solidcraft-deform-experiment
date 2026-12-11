@@ -1841,7 +1841,7 @@ fn min_positive_knot_span(knots: &[f64]) -> f64 {
     best
 }
 
-fn analytic_nurb_slack(
+pub(crate) fn analytic_nurb_slack(
     k: &Kernel,
     surf: &Surface,
     form: &crate::nurbs::b_spline_surface::BSplineSurface,
