@@ -392,6 +392,16 @@ fn deform_brep_with(
             continue;
         };
         let interval = topo_edge::interval(&out, e)?;
+        if exact {
+            if let Some((image, image_interval)) = map.exact_curve(k, curve, interval)? {
+                // Exact: the edge runs over the image's own interval, start to start.
+                topo_edge::set_interval(&mut out, e, &image_interval)?;
+                mapped_curves.insert(e, image);
+                edge_bounds.insert(e, 0.0);
+                *used_exact = true;
+                continue;
+            }
+        }
         let start_pt = topo_edge::start_vertex(&out, e)?.and_then(|v| {
             mapped_vertices
                 .get(&v)

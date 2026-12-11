@@ -125,6 +125,32 @@ pub trait SpaceMap {
         Ok(None)
     }
 
+    /// The exact image of an edge's `curve` over `interval`, as one of the kernel's own
+    /// curves, with the interval of the image that the edge then uses (start to start, end to
+    /// end), where the map knows one: a bend takes a line along the part to a circular arc.
+    /// Such an edge needs no refit and no fit certificate; the trims are still checked
+    /// against it.
+    ///
+    /// Returns `Ok(None)` (the default) where the map knows no exact image.
+    ///
+    /// # Errors
+    ///
+    /// Propagates kernel cancellation and underlying geometry evaluation errors.
+    fn exact_curve(
+        &self,
+        k: &Kernel,
+        curve: &crate::curve::curve::p2::Curve,
+        interval: crate::geom::extent1d::Extent1d,
+    ) -> Result<
+        Option<(
+            crate::curve::curve::p2::Curve,
+            crate::geom::extent1d::Extent1d,
+        )>,
+    > {
+        let _ = (k, curve, interval);
+        Ok(None)
+    }
+
     /// Unit directions the map keeps straight, with how far it stretches over `p_box`:
     /// `(cs, L)` such that, for each `c` in `cs`, `Φ(p + λ c) = Φ(p) + λ (Φ(p + c) - Φ(p))` for every point `p` and
     /// every `λ` (a line along `c` goes to a line, evenly), and `|Φ(p) - Φ(q)| <= L |p - q|`

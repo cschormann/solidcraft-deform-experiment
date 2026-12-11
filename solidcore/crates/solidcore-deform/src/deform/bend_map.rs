@@ -15,13 +15,17 @@
 //! orientation-preserving where `rho > 0` (its Jacobian determinant is `rho / R`).
 
 use crate::blend::fillet_section::interval::{sin_cos_certified, Ivl};
+use crate::curve::curve::p2::Curve;
+use crate::curve::ellipse::Ellipse;
 use crate::deform::{Box3, Hessian3, JetEnclosure, SecondJetEnclosure, SpaceMap};
 use crate::error::{Result, SolidError};
 use crate::geom::axis2_placement::Axis2Placement;
+use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::kernel::Kernel;
 use crate::math::{det, Point3, Vec3};
 use crate::nurbs::b_spline_surface::p1::SurfParamType;
+use crate::nurbs::curve_enclosure::NurbsCurve;
 use crate::nurbs::knots::Side;
 use crate::surface::surface::p2::Surface;
 
@@ -336,6 +340,21 @@ impl SpaceMap for BendMap {
         }
     }
 
+    /// An edge straight along the bend, or lying in one slice square to it
+    /// ([`BendMap::exact_edge`]): a circular arc about the axis, or the edge turned.
+    fn exact_curve(
+        &self,
+        k: &Kernel,
+        curve: &Curve,
+        interval: Extent1d,
+    ) -> Result<Option<(Curve, Extent1d)>> {
+        match self.exact_edge(k, curve, interval) {
+            Err(e) if e.is_cancelled() => Err(e),
+            Err(_) => Ok(None),
+            Ok(image) => Ok(image),
+        }
+    }
+
     /// The neutral plane's normal `n` and the axis `a`: for fixed `s` and `w` the image is
     /// affine in the depth `d`, and `w` only moves it along `a`. Its Jacobian, in the orthonormal frames `(t, n, a)` and `(turned t, turned n, a)`,
     /// scales by `rho / R`, `1` and `1`, so `L = max(1, |rho| / R)` over the box's depths.
@@ -478,10 +497,9 @@ impl BendMap {
                 return Ok(None);
             }
             let nurb = crate::nurbs::crv_basic::Curve::new(section, form.deg, form.knots.clone())?;
-            let curve =
-                crate::curve::curve::p2::Curve::new(crate::curve::curve::p2::CurveKind::BSpline(
-                    crate::nurbs::b_spline_curve::BSplineCurve::from_nurb(nurb, 3, false),
-                ));
+            let curve = Curve::new(crate::curve::curve::p2::CurveKind::BSpline(
+                crate::nurbs::b_spline_curve::BSplineCurve::from_nurb(nurb, 3, false),
+            ));
             let Some(image) = self.revolved(k, curve, (s_lo, s_hi))? else {
                 return Ok(None);
             };
@@ -489,6 +507,139 @@ impl BendMap {
             return self.checked(k, surface, domain, image, &ImageParams::Revolved(by));
         }
         Ok(None)
+    }
+
+    /// The exact image of an edge, by the same two things as [`BendMap::exact_image`]:
+    ///
+    /// 1. an edge running straight along `t` (its control points on one line along `t`, in
+    ///    strictly rising or falling order of `s`, so it runs along that line one way) goes
+    ///    round the axis on the circle of radius `R - d`: an arc, from the bent start to the
+    ///    bent end, over the circle's own interval;
+    /// 2. an edge lying in one slice square to `t` (its control points all at one `s`) turns
+    ///    with it, keeping its parameters.
+    ///
+    /// The image is taken only when it holds the bent points at a row of the edge's points.
+    fn exact_edge(
+        &self,
+        k: &Kernel,
+        curve: &Curve,
+        interval: Extent1d,
+    ) -> Result<Option<(Curve, Extent1d)>> {
+        let Some(base) = curve.b_spline_base() else {
+            return Ok(None);
+        };
+        let nc = NurbsCurve::of(base)?;
+        let r = self.radius;
+        let mut locals = Vec::new();
+        let mut reach = r;
+        for c in nc.pw.chunks_exact(4) {
+            let &[x, y, z, w] = c else {
+                return Ok(None);
+            };
+            if !(w.is_finite() && w > 0.0) {
+                return Ok(None);
+            }
+            let l = self.local([x / w, y / w, z / w]);
+            reach = l.iter().fold(reach, |m, v| m.max(v.abs()));
+            locals.push(l);
+        }
+        let Some(&[s0, d0, w0]) = locals.first() else {
+            return Ok(None);
+        };
+        let floor = 1e-9 * (1.0 + reach);
+        let eps = 1e-9 * (1.0 + 2.0 * reach);
+        let (t0, t1) = (interval.min(), interval.max());
+        if !(t0.is_finite() && t1.is_finite() && t1 > t0) {
+            return Ok(None);
+        }
+        let bent_at = |t: f64| -> Result<[f64; 3]> {
+            let p = curve.evaluate_point(k, t)?;
+            Ok(self.bend_local(self.local([p.x, p.y, p.z])))
+        };
+        let near = |q: Point3, want: [f64; 3]| {
+            norm(combine(&[(1.0, [q.x, q.y, q.z]), (-1.0, want)])) <= eps
+        };
+
+        // 2. In one slice: turned rigidly, same parameters.
+        if locals.iter().all(|l| (l[0] - s0).abs() <= floor) {
+            let mut image = curve.clone();
+            image.transform(k, &self.slice_turn(s0)?, None)?;
+            for j in 0..=EXACT_SAMPLES {
+                let t = t0 + (t1 - t0) * f64::from(j) / f64::from(EXACT_SAMPLES);
+                if !near(image.evaluate_point(k, t)?, bent_at(t)?) {
+                    return Ok(None);
+                }
+            }
+            return Ok(Some((image, interval)));
+        }
+
+        // 1. Straight along t, one way: an arc about the axis.
+        let on_line = locals
+            .iter()
+            .all(|l| (l[1] - d0).abs() <= floor && (l[2] - w0).abs() <= floor);
+        let steps: Vec<f64> = locals
+            .iter()
+            .zip(locals.iter().skip(1))
+            .map(|(a, b)| b[0] - a[0])
+            .collect();
+        let rising = steps.iter().all(|&ds| ds > floor);
+        let falling = steps.iter().all(|&ds| -ds > floor);
+        if !(on_line && (rising || falling)) {
+            return Ok(None);
+        }
+        let ends = [curve.evaluate_point(k, t0)?, curve.evaluate_point(k, t1)?];
+        let [[sa, d, w], [sb, ..]] = ends.map(|p| self.local([p.x, p.y, p.z]));
+        let rho = r - d;
+        let sweep = (sb - sa).abs() / r;
+        if !(rho.is_finite() && rho > floor && sweep > 0.0 && sweep < 0.999 * std::f64::consts::TAU)
+        {
+            return Ok(None);
+        }
+        let way = if sb > sa { 1.0 } else { -1.0 };
+        let phi0 = sa / r;
+        let x_axis = self.turn_vector(phi0, self.col(1)).map(|c| -c);
+        let y_axis = self.turn_vector(phi0, self.col(0)).map(|c| way * c);
+        let centre = combine(&[(1.0, self.origin), (r, self.col(1)), (w, self.col(2))]);
+        let mut place = Axis2Placement::default();
+        place.set_canonical(
+            Point3::new(centre[0], centre[1], centre[2]),
+            Vec3::new(x_axis[0], x_axis[1], x_axis[2]),
+            Vec3::new(y_axis[0], y_axis[1], y_axis[2]),
+        )?;
+        let arc = Ellipse::create_canonical_circle(
+            k,
+            &place,
+            rho,
+            Some(&Extent1d::from_min_max(0.0, sweep.to_degrees())),
+            None,
+        )?;
+        let image = Curve::from(arc);
+        let span = image.natural_interval();
+        let (u0, u1) = (span.min(), span.max());
+        if !(u0.is_finite() && u1.is_finite() && u1 > u0) {
+            return Ok(None);
+        }
+        if !(near(image.evaluate_point(k, u0)?, bent_at(t0)?)
+            && near(image.evaluate_point(k, u1)?, bent_at(t1)?))
+        {
+            return Ok(None);
+        }
+        // Every point of the arc on the circle, and every bent point of the edge on it.
+        let a = self.col(2);
+        let on_circle = |q: [f64; 3]| {
+            let rel = combine(&[(1.0, q), (-1.0, centre)]);
+            let up = dot(rel, a);
+            let radial = combine(&[(1.0, rel), (-up, a)]);
+            up.abs() <= eps && (norm(radial) - rho).abs() <= eps
+        };
+        for j in 0..=EXACT_SAMPLES {
+            let f = f64::from(j) / f64::from(EXACT_SAMPLES);
+            let q = image.evaluate_point(k, u0 + (u1 - u0) * f)?;
+            if !(on_circle([q.x, q.y, q.z]) && on_circle(bent_at(t0 + (t1 - t0) * f)?)) {
+                return Ok(None);
+            }
+        }
+        Ok(Some((image, span)))
     }
 
     /// The rigid turn of the slice at `s` about the axis by `s / R`, as a placement (the
@@ -540,7 +691,7 @@ impl BendMap {
     fn revolved(
         &self,
         k: &Kernel,
-        section: crate::curve::curve::p2::Curve,
+        section: Curve,
         (s_lo, s_hi): (f64, f64),
     ) -> Result<Option<Surface>> {
         use crate::surface::surf_of_revolution::SurfOfRevolution;
@@ -664,10 +815,7 @@ impl BendMap {
 }
 
 /// The straight section from `ends[0]` to `ends[1]`, parameterized by `range`.
-fn section_line(
-    ends: [[f64; 3]; 2],
-    (g_lo, g_hi): (f64, f64),
-) -> Result<crate::curve::curve::p2::Curve> {
+fn section_line(ends: [[f64; 3]; 2], (g_lo, g_hi): (f64, f64)) -> Result<Curve> {
     use crate::nurbs::math::{CPoint, NOW};
     let [e0, e1] = ends;
     let point = |e: [f64; 3]| CPoint {
@@ -681,11 +829,9 @@ fn section_line(
         1,
         vec![g_lo, g_lo, g_hi, g_hi],
     )?;
-    Ok(crate::curve::curve::p2::Curve::new(
-        crate::curve::curve::p2::CurveKind::BSpline(
-            crate::nurbs::b_spline_curve::BSplineCurve::from_nurb(nurb, 3, false),
-        ),
-    ))
+    Ok(Curve::new(crate::curve::curve::p2::CurveKind::BSpline(
+        crate::nurbs::b_spline_curve::BSplineCurve::from_nurb(nurb, 3, false),
+    )))
 }
 
 fn norm(v: [f64; 3]) -> f64 {
@@ -907,6 +1053,26 @@ mod tests {
             }
         }
         assert_eq!((revolved, planes, round, flat), (4, 2, 2, 2));
+        // The four long edges run along the bend: arcs of radius 30 and 31.2 about the axis.
+        // The eight end edges lie in the end slices and turn as lines.
+        let (mut arcs, mut lines) = (Vec::new(), 0);
+        for e in crate::topology::brep::p1::edges(&bent, None).unwrap() {
+            match crate::topology::edge::curve(&bent, e)
+                .unwrap()
+                .unwrap()
+                .kind()
+            {
+                crate::curve::curve::p2::CurveKind::Ellipse(c) => arcs.push(c.radius()),
+                crate::curve::curve::p2::CurveKind::Line(_) => lines += 1,
+                _ => {}
+            }
+        }
+        arcs.sort_by(f64::total_cmp);
+        assert_eq!(lines, 8);
+        assert_eq!(arcs.len(), 4);
+        for (got, want) in arcs.iter().zip([30.0, 30.0, 31.2, 31.2]) {
+            assert!((got - want).abs() < 1e-9, "arc radius {got} vs {want}");
+        }
         let exact = 20.0 * 8.0 * 1.2 * (1.0 + 0.6 / 30.0);
         let volume = brep_volume_default(&k, &mut bent, 1e-9).unwrap();
         assert!((volume - exact).abs() < 1e-6, "volume {volume} vs {exact}");
