@@ -774,7 +774,7 @@ fn refit_surface(
 }
 
 /// The image of a face ruled along a direction the map keeps straight
-/// ([`SpaceMap::straight_direction`]), such as a washer's round wall under a bend: the ruled
+/// ([`SpaceMap::straight_directions`]), such as a washer's round wall under a bend: the ruled
 /// surface between the fitted images of its two edge lines, `(1 - λ) F0 + λ F1`. Only the two
 /// lines are fitted and proved, which is far cheaper than proving a fit of the whole face.
 ///
@@ -835,128 +835,131 @@ fn ruled_image(
     let [x0, y0, z0] = lo;
     let [x1, y1, z1] = hi;
     let p_box: Box3 = [(x0, x1), (y0, y1), (z0, z1)];
-    let Some((dir, lip)) = map.straight_direction(k, p_box)? else {
+    let Some((dirs, lip)) = map.straight_directions(k, p_box)? else {
         return Ok(None);
     };
     let size = (x1 - x0).max(y1 - y0).max(z1 - z0);
 
-    // Try the straight parameter as v, then as u.
-    for along_v in [true, false] {
-        let (deg, count, lines, knots, straight_knots) = if along_v {
-            (n.p, n.nu, n.nv, &n.u, &n.v)
-        } else {
-            (n.q, n.nv, n.nu, &n.v, &n.u)
-        };
-        let straight_deg = if along_v { n.q } else { n.p };
-        if straight_deg != 1 || lines != 2 {
-            continue;
-        }
-        let at = |line: usize, i: usize| if along_v { cp(i, line) } else { cp(line, i) };
-        let mut rows: [Vec<CPoint>; 2] = [Vec::new(), Vec::new()];
-        let mut off = 0.0_f64;
-        let mut along = 0.0_f64;
-        let mut ok = true;
-        for i in 0..count {
-            let (Some(a), Some(b)) = (at(0, i), at(1, i)) else {
-                ok = false;
-                break;
+    // Try each kept direction, with the straight parameter as v, then as u.
+    for &dir in &dirs {
+        // Try the straight parameter as v, then as u.
+        for along_v in [true, false] {
+            let (deg, count, lines, knots, straight_knots) = if along_v {
+                (n.p, n.nu, n.nv, &n.u, &n.v)
+            } else {
+                (n.q, n.nv, n.nu, &n.v, &n.u)
             };
-            if a[3] != b[3] || a[3].is_nan() || a[3] <= 0.0 {
-                ok = false;
-                break;
+            let straight_deg = if along_v { n.q } else { n.p };
+            if straight_deg != 1 || lines != 2 {
+                continue;
             }
-            let delta = [
-                b[0] / b[3] - a[0] / a[3],
-                b[1] / b[3] - a[1] / a[3],
-                b[2] / b[3] - a[2] / a[3],
-            ];
-            let par = delta[0] * dir[0] + delta[1] * dir[1] + delta[2] * dir[2];
-            let perp = [
-                delta[0] - par * dir[0],
-                delta[1] - par * dir[1],
-                delta[2] - par * dir[2],
-            ];
-            off = off.max((perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2]).sqrt());
-            along = along.max(par.abs());
-            for (row, c) in rows.iter_mut().zip([a, b]) {
-                row.push(CPoint {
-                    x: c[0],
-                    y: c[1],
-                    z: c[2],
-                    w: c[3],
-                });
+            let at = |line: usize, i: usize| if along_v { cp(i, line) } else { cp(line, i) };
+            let mut rows: [Vec<CPoint>; 2] = [Vec::new(), Vec::new()];
+            let mut off = 0.0_f64;
+            let mut along = 0.0_f64;
+            let mut ok = true;
+            for i in 0..count {
+                let (Some(a), Some(b)) = (at(0, i), at(1, i)) else {
+                    ok = false;
+                    break;
+                };
+                if a[3] != b[3] || a[3].is_nan() || a[3] <= 0.0 {
+                    ok = false;
+                    break;
+                }
+                let delta = [
+                    b[0] / b[3] - a[0] / a[3],
+                    b[1] / b[3] - a[1] / a[3],
+                    b[2] / b[3] - a[2] / a[3],
+                ];
+                let par = delta[0] * dir[0] + delta[1] * dir[1] + delta[2] * dir[2];
+                let perp = [
+                    delta[0] - par * dir[0],
+                    delta[1] - par * dir[1],
+                    delta[2] - par * dir[2],
+                ];
+                off = off.max((perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2]).sqrt());
+                along = along.max(par.abs());
+                for (row, c) in rows.iter_mut().zip([a, b]) {
+                    row.push(CPoint {
+                        x: c[0],
+                        y: c[1],
+                        z: c[2],
+                        w: c[3],
+                    });
+                }
             }
-        }
-        // Lines that are not along the kept direction (to rounding), or no wall at all.
-        let floor = 1e-9 * (1.0 + size);
-        if !ok || off.is_nan() || off > floor || along.is_nan() || along <= floor {
-            continue;
-        }
-        let extra = round_up(lip * (2.0 * off + slack));
-        let curve_tol = tol - extra;
-        if !(extra.is_finite() && curve_tol > 0.5 * tol) {
-            return Ok(None);
-        }
-        let interval = if along_v {
-            Extent1d::from_min_max(domain.u_min(), domain.u_max())
-        } else {
-            Extent1d::from_min_max(domain.v_min(), domain.v_max())
-        };
-        let [r0, r1] = rows;
-        let line_curve = |row: Vec<CPoint>| -> Result<Curve> {
-            let nurb = NurbCurve::new(row, deg, knots.clone())?;
-            Ok(Curve::new(CurveKind::BSpline(BSplineCurve::from_nurb(
-                nurb, 3, false,
-            ))))
-        };
-        let (c0, c1) = (line_curve(r0)?, line_curve(r1)?);
-        let fits = match ruled_line_fits(k, (&c0, &c1), interval, map, curve_tol) {
-            Err(e) if e.is_cancelled() => return Err(e),
-            Err(_) => return Ok(None),
-            Ok(f) => f,
-        };
-        let Some((f0, f1, bound)) = fits else {
-            return Ok(None);
-        };
-        // The ruled net: the fits' control points, the straight parameter's knots.
-        let (fdeg, fknots) = (f0.p, f0.u.clone());
-        let point = |pw: &[f64], i: usize| -> Option<CPoint> {
-            let c = pw.get(i * 4..i * 4 + 4)?;
-            let w = *c.get(3)?;
-            Some(CPoint {
-                x: *c.first()? / w,
-                y: *c.get(1)? / w,
-                z: *c.get(2)? / w,
-                w: NOW,
-            })
-        };
-        let mut line0 = Vec::new();
-        let mut line1 = Vec::new();
-        for i in 0..f0.n {
-            let (Some(a), Some(b)) = (point(&f0.pw, i), point(&f1.pw, i)) else {
+            // Lines that are not along the kept direction (to rounding), or no wall at all.
+            let floor = 1e-9 * (1.0 + size);
+            if !ok || off.is_nan() || off > floor || along.is_nan() || along <= floor {
+                continue;
+            }
+            let extra = round_up(lip * (2.0 * off + slack));
+            let curve_tol = tol - extra;
+            if !(extra.is_finite() && curve_tol > 0.5 * tol) {
+                return Ok(None);
+            }
+            let interval = if along_v {
+                Extent1d::from_min_max(domain.u_min(), domain.u_max())
+            } else {
+                Extent1d::from_min_max(domain.v_min(), domain.v_max())
+            };
+            let [r0, r1] = rows;
+            let line_curve = |row: Vec<CPoint>| -> Result<Curve> {
+                let nurb = NurbCurve::new(row, deg, knots.clone())?;
+                Ok(Curve::new(CurveKind::BSpline(BSplineCurve::from_nurb(
+                    nurb, 3, false,
+                ))))
+            };
+            let (c0, c1) = (line_curve(r0)?, line_curve(r1)?);
+            let fits = match ruled_line_fits(k, (&c0, &c1), interval, map, curve_tol) {
+                Err(e) if e.is_cancelled() => return Err(e),
+                Err(_) => return Ok(None),
+                Ok(f) => f,
+            };
+            let Some((f0, f1, bound)) = fits else {
                 return Ok(None);
             };
-            line0.push(a);
-            line1.push(b);
+            // The ruled net: the fits' control points, the straight parameter's knots.
+            let (fdeg, fknots) = (f0.p, f0.u.clone());
+            let point = |pw: &[f64], i: usize| -> Option<CPoint> {
+                let c = pw.get(i * 4..i * 4 + 4)?;
+                let w = *c.get(3)?;
+                Some(CPoint {
+                    x: *c.first()? / w,
+                    y: *c.get(1)? / w,
+                    z: *c.get(2)? / w,
+                    w: NOW,
+                })
+            };
+            let mut line0 = Vec::new();
+            let mut line1 = Vec::new();
+            for i in 0..f0.n {
+                let (Some(a), Some(b)) = (point(&f0.pw, i), point(&f1.pw, i)) else {
+                    return Ok(None);
+                };
+                line0.push(a);
+                line1.push(b);
+            }
+            let nurb = if along_v {
+                let net = line0
+                    .into_iter()
+                    .zip(line1)
+                    .map(|(a, b)| vec![a, b])
+                    .collect();
+                crate::nurbs::srf_basic::Surface::new(net, fdeg, 1, fknots, straight_knots.clone())?
+            } else {
+                crate::nurbs::srf_basic::Surface::new(
+                    vec![line0, line1],
+                    1,
+                    fdeg,
+                    straight_knots.clone(),
+                    fknots,
+                )?
+            };
+            let image = Surface::new(SurfaceKind::BSpline(BSplineSurface::from_nurb(nurb, false)));
+            return Ok(Some((image, round_up(bound + extra))));
         }
-        let nurb = if along_v {
-            let net = line0
-                .into_iter()
-                .zip(line1)
-                .map(|(a, b)| vec![a, b])
-                .collect();
-            crate::nurbs::srf_basic::Surface::new(net, fdeg, 1, fknots, straight_knots.clone())?
-        } else {
-            crate::nurbs::srf_basic::Surface::new(
-                vec![line0, line1],
-                1,
-                fdeg,
-                straight_knots.clone(),
-                fknots,
-            )?
-        };
-        let image = Surface::new(SurfaceKind::BSpline(BSplineSurface::from_nurb(nurb, false)));
-        return Ok(Some((image, round_up(bound + extra))));
     }
     Ok(None)
 }

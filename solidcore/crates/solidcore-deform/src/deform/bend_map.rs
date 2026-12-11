@@ -343,10 +343,10 @@ impl SpaceMap for BendMap {
         }
     }
 
-    /// The neutral plane's normal `n`: for fixed `s` and `w` the image is affine in the depth
-    /// `d`. Its Jacobian, in the orthonormal frames `(t, n, a)` and `(turned t, turned n, a)`,
+    /// The neutral plane's normal `n` and the axis `a`: for fixed `s` and `w` the image is
+    /// affine in the depth `d`, and `w` only moves it along `a`. Its Jacobian, in the orthonormal frames `(t, n, a)` and `(turned t, turned n, a)`,
     /// scales by `rho / R`, `1` and `1`, so `L = max(1, |rho| / R)` over the box's depths.
-    fn straight_direction(&self, k: &Kernel, p_box: Box3) -> Result<Option<([f64; 3], f64)>> {
+    fn straight_directions(&self, k: &Kernel, p_box: Box3) -> Result<Option<(Vec<[f64; 3]>, f64)>> {
         k.check_cancelled(OP)?;
         let n = self.col(1);
         let (mut d_lo, mut d_hi) = (0.0_f64, 0.0_f64);
@@ -358,7 +358,8 @@ impl SpaceMap for BendMap {
         let r = self.radius;
         let rho = (r - d_lo).abs().max((r - d_hi).abs());
         let lip = (rho / r).max(1.0) * (1.0 + 1e-9);
-        Ok((lip.is_finite() && d_lo.is_finite() && d_hi.is_finite()).then_some((n, lip)))
+        let dirs = vec![n, self.col(2)];
+        Ok((lip.is_finite() && d_lo.is_finite() && d_hi.is_finite()).then_some((dirs, lip)))
     }
 }
 
@@ -800,6 +801,52 @@ mod tests {
         let exact = 20.0 * 8.0 * 1.2 * (1.0 + 0.6 / 30.0);
         let volume = brep_volume_default(&k, &mut bent, 1e-9).unwrap();
         assert!((volume - exact).abs() < 1e-6, "volume {volume} vs {exact}");
+    }
+
+    /// A rod lying along the bend axis keeps its straight lines along the axis: the bend only
+    /// carries a point's axial coordinate along, so its wall bends to the ruled surface between
+    /// its two bent end circles. Bent back, every point of it is on the rod within the tolerance.
+    #[test]
+    fn a_rod_along_the_axis_bends_to_a_ruled_surface() {
+        use crate::kernel::KernelOptions;
+        use crate::primitive::api_primitives::create_cylinder;
+        use crate::surface::surface::p2::SurfaceKind;
+        use crate::topology::brep::p1::faces as brep_faces;
+
+        let mut k = Kernel::new(&KernelOptions::default());
+        let rod = create_cylinder(&mut k, Point3::new(10.0, -2.0, -5.0), 1.5, 10.0).unwrap();
+        let m = BendMap::new([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 30.0).unwrap();
+        let options = crate::deform::DeformOptions {
+            tolerance: 0.005,
+            faces: None,
+        };
+        let bent = bend_brep(&mut k, &rod, &m, &options).unwrap();
+        // Bent back: the axis is at (0, 30) along z and t = x, so x = R phi, y = R - rho.
+        let unbend = |p: Point3| {
+            let (qx, qy) = (p.x, p.y - 30.0);
+            (30.0 * det::atan2(qx, -qy), 30.0 - det::hypot(qx, qy))
+        };
+        let mut walls = 0;
+        for f in brep_faces(&bent, None).unwrap() {
+            let surface = bent.face(f).unwrap().surface.clone().unwrap();
+            let domain = surface.natural_uv_domain_with_nurb(&k).unwrap();
+            let gaps: Vec<f64> = (0..=12)
+                .flat_map(|i| (0..=12).map(move |j| (f64::from(i) / 12.0, f64::from(j) / 12.0)))
+                .map(|(s, t)| unbend(surface.evaluate_point(&k, domain.evaluate(s, t)).unwrap()))
+                .map(|(x, y)| (det::hypot(x - 10.0, y + 2.0) - 1.5).abs())
+                .collect();
+            if gaps.iter().all(|g| *g < 0.5) {
+                walls += 1;
+                let SurfaceKind::BSpline(b) = surface.kind() else {
+                    panic!("the wall's image is not a B-spline");
+                };
+                let degrees = (b.degree(SurfParamType::U), b.degree(SurfParamType::V));
+                assert!(degrees.0 == 1 || degrees.1 == 1, "not ruled: degrees {degrees:?}");
+                let worst = gaps.iter().copied().fold(0.0, f64::max);
+                assert!(worst < 0.005, "the wall is {worst} off");
+            }
+        }
+        assert!(walls >= 1, "no wall found");
     }
 
     /// A disc's round wall runs straight through the thickness, along the neutral plane's
