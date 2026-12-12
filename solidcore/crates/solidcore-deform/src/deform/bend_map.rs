@@ -1066,6 +1066,10 @@ mod tests {
                 crate::curve::curve::p2::CurveKind::Line(_) => lines += 1,
                 _ => {}
             }
+            // Exact edges on exact faces: the trims' proof finds them as close as the
+            // kernel's own tolerance, not merely within the bend's 0.005.
+            let tol = crate::topology::edge::tolerance(&bent, e).unwrap();
+            assert!(tol < 2e-5, "edge tolerance {tol}");
         }
         arcs.sort_by(f64::total_cmp);
         assert_eq!(lines, 8);
@@ -1276,6 +1280,13 @@ mod tests {
             }
         }
         assert!(walls >= 1, "no wall found");
+        // The fitted rims lie on their faces far closer than the bend's 0.005 (their trims'
+        // proof aims at the gap measured, not at the gap allowed): their tolerances stay well
+        // under a tenth of it (about 7e-5 when this was written, 3.8e-3 before).
+        for e in crate::topology::brep::p1::edges(&bent, None).unwrap() {
+            let tol = crate::topology::edge::tolerance(&bent, e).unwrap();
+            assert!(tol < 5e-4, "edge tolerance {tol}");
+        }
         let exact = std::f64::consts::PI * 100.0 * 1.2 * (1.0 + 0.6 / 30.0);
         let volume = brep_volume_default(&k, &mut bent, 1e-9).unwrap();
         assert!((volume - exact).abs() < 0.05, "volume {volume} vs {exact}");

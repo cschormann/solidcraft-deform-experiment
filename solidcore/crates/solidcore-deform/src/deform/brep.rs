@@ -30,6 +30,7 @@ use crate::geom::vector2d::Point2;
 use crate::geom::vector3d::{Point3, Vec3};
 use crate::kernel::Kernel;
 use crate::mass::enclosure::VolumeSign;
+use crate::math::det;
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_surface::BSplineSurface;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
@@ -75,6 +76,14 @@ const MAX_CERT_DEPTH: usize = 10;
 /// end, where both fits are loosest) a tight tolerance can need a few levels more than
 /// [`MAX_CERT_DEPTH`]; [`MAX_CERT_CURVE_SPANS`] still bounds the work.
 const MAX_CERT_TRIM_DEPTH: usize = 16;
+
+/// Spans a trim gap's certificate may spend refining towards its aim (the gap the edge and
+/// face can honestly have) once its bound is already within what is allowed: past it, a span
+/// within the allowed gap is taken as it is.
+const AIM_TRIM_SPANS: usize = 1_024;
+
+/// Spans of the row of points a trim gap's certificate measures to choose its aim.
+const TRIM_AIM_SAMPLES: u32 = 32;
 
 const IZ: Ivl = Ivl::new(0.0, 0.0);
 
@@ -1623,12 +1632,17 @@ fn certify_and_update_tolerances(
                     continue;
                 };
                 let eps_e = edge_bounds.get(&e).copied().unwrap_or(0.0);
-                let allowed =
-                    round_up(tol.max(eps_e + eps_f + b.edge(e)?.tolerance + b.face(f)?.tolerance))
-                        .min(max_entity_tol);
+                let own = b.edge(e)?.tolerance + b.face(f)?.tolerance;
+                let allowed = round_up(tol.max(eps_e + eps_f + own)).min(max_entity_tol);
 
-                let gap =
-                    enclose_edge_trim_gap(k, edge_curve, uv_curve, &surface, interval, allowed)?;
+                let gap = enclose_edge_trim_gap(
+                    k,
+                    edge_curve,
+                    uv_curve,
+                    &surface,
+                    interval,
+                    (own, allowed),
+                )?;
                 if !(gap.is_finite() && gap <= allowed) {
                     return Err(SolidError::invalid_input(
                         OP,
@@ -1691,13 +1705,21 @@ fn certify_and_update_tolerances(
 }
 
 /// Certified upper bound of `sup_{s ∈ [0, 1]} |edge_curve(t(s)) - surface(uv_curve(u(s)))|`.
+///
+/// The edge's tolerance is raised to the bound proved, so the proof aims at the gap there
+/// is: four times the largest gap at a row of the edge's points, but not below `floor` (the
+/// edge's and face's own tolerances) nor above `allowed`. Spans are halved until each one's
+/// bound is within that aim, or within `allowed` once [`AIM_TRIM_SPANS`] spans have gone by;
+/// a span's bound is the better of the first-order (mean value) form and the second-order
+/// (Taylor) one of [`trim_span_taylor_bound`]. The samples only choose where to stop: every
+/// bound is proved.
 fn enclose_edge_trim_gap(
     k: &Kernel,
     edge_curve: &Curve,
     uv_curve: &Curve,
     surface: &Surface,
     interval: Extent1d,
-    allowed: f64,
+    (floor, allowed): (f64, f64),
 ) -> Result<f64> {
     let (t0, t1) = (interval.min(), interval.max());
     let uv_iv = uv_curve.natural_interval();
@@ -1713,6 +1735,19 @@ fn enclose_edge_trim_gap(
 
     let Some(srf_prep) = PreparedSurface::of(k, surface)? else {
         return Ok(f64::INFINITY);
+    };
+    let mut seen = 0.0_f64;
+    for j in 0..=TRIM_AIM_SAMPLES {
+        let f = f64::from(j) / f64::from(TRIM_AIM_SAMPLES);
+        let c = edge_curve.evaluate_point(k, t0 + f * (t1 - t0))?;
+        let q = uv_curve.evaluate_point(k, u0 + f * (u1 - u0))?;
+        let p = surface.evaluate_point(k, Point2::new(q.x, q.y))?;
+        seen = seen.max(det::hypot(det::hypot(c.x - p.x, c.y - p.y), c.z - p.z));
+    }
+    let aim = if seen.is_finite() {
+        (4.0 * seen).max(floor).min(allowed)
+    } else {
+        allowed
     };
     let srf_dom = surface.natural_uv_domain_with_nurb(k)?;
     let (su0, su1) = (srf_dom.u_min(), srf_dom.u_max());
@@ -1732,11 +1767,50 @@ fn enclose_edge_trim_gap(
         Some((c, overhang))
     };
 
-    let mut work: Vec<(f64, f64, usize)> = vec![(0.0, 1.0, 0)];
+    // The spans start cut at the edge's and the trim's kinks (the joins of pieced fits, where
+    // the slope or the curvature jumps): a span across one would enclose both sides' slopes,
+    // and halving from `[0, 1]` almost never lands on it. Each span carries its parent's
+    // bound, which holds over it too: halving never makes a span's bound worse.
+    let kinks_of = |c: &Curve, (a, b): (f64, f64)| match c.b_spline_base().map(NurbsCurve::of) {
+        Some(Ok(nc)) => kink_knots(&nc.u, nc.p, (a, b)),
+        _ => Vec::new(),
+    };
+    let t_kinks = kinks_of(edge_curve, (t0, t1));
+    let u_kinks = kinks_of(uv_curve, (u0, u1));
+    let mut cuts: Vec<f64> = t_kinks
+        .iter()
+        .map(|t| (t - t0) / (t1 - t0))
+        .chain(u_kinks.iter().map(|u| (u - u0) / (u1 - u0)))
+        .filter(|c| c.is_finite() && *c > 0.0 && *c < 1.0)
+        .chain([0.0, 1.0])
+        .collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|b, a| *b - *a <= 1e-12);
+    // The piece of `kinks` within `(lo, hi)` that holds `x`.
+    let fence = |kinks: &[f64], x: f64, (lo, hi): (f64, f64)| {
+        let below = kinks
+            .iter()
+            .copied()
+            .filter(|&kn| kn <= x)
+            .fold(lo, f64::max);
+        let above = kinks
+            .iter()
+            .copied()
+            .filter(|&kn| kn > x)
+            .fold(hi, f64::min);
+        (below, above)
+    };
+    // Breadth first, so that when the aim's budget runs out the whole edge has been refined
+    // alike, not one end of it to the aim and the rest left at the allowed gap.
+    let mut work: std::collections::VecDeque<(f64, f64, usize, f64)> = cuts
+        .iter()
+        .zip(cuts.iter().skip(1))
+        .map(|(&a, &b)| (a, b, 0, f64::INFINITY))
+        .collect();
     let mut worst = 0.0_f64;
     let mut inspected: usize = 0;
 
-    while let Some((sa, sb, depth)) = work.pop() {
+    while let Some((sa, sb, depth, parent)) = work.pop_front() {
         inspected += 1;
         if inspected > MAX_CERT_CURVE_SPANS {
             return Ok(f64::INFINITY);
@@ -1766,19 +1840,32 @@ fn enclose_edge_trim_gap(
         }
 
         let s_ivl = Ivl::new(sa, sb);
-        let t_ivl = Ivl::new(map_t(s_ivl).lo.max(t0), map_t(s_ivl).hi.min(t1));
-        let u_ivl = Ivl::new(map_u(s_ivl).lo.max(u0), map_u(s_ivl).hi.min(u1));
+        // The span's parameters, kept to the pieces they lie in (rounding may overhang a kink
+        // by a sliver: the overhang times the slope is added to the bound, `fence_slack`).
+        let fenced = |raw: Ivl, (lo, hi): (f64, f64)| {
+            let over = round_up((lo - raw.lo).max(0.0).max(raw.hi - hi).max(0.0));
+            let a = raw.lo.max(lo).min(hi);
+            (Ivl::new(a, raw.hi.min(hi).max(a)), over)
+        };
+        let (t_ivl, ov_t) = fenced(map_t(s_ivl), fence(&t_kinks, t0 + sm * (t1 - t0), (t0, t1)));
+        let (u_ivl, ov_uc) = fenced(map_u(s_ivl), fence(&u_kinks, u0 + sm * (u1 - u0), (u0, u1)));
         let Some((_, dc_dt)) = curve_jet_ivl(edge_curve, t_ivl, 1)? else {
             return Ok(f64::INFINITY);
         };
         let Some((uv_span, duv_du)) = curve_jet_ivl(uv_curve, u_ivl, 1)? else {
             return Ok(f64::INFINITY);
         };
-        let bound = if let (Some((us_c, ov_u)), Some((vs_c, ov_v))) = (
+        let span_box = (
             clamp_dom(uv_span.x, su0, su1, pad_u),
             clamp_dom(uv_span.y, sv0, sv1, pad_v),
-        ) {
+        );
+        let mut fence_slack = f64::INFINITY;
+        let mut bound = if let (Some((us_c, ov_u)), Some((vs_c, ov_v))) = span_box {
             if let Some(s_span) = srf_prep.jet_ivl(us_c, vs_c, 1)? {
+                let trim_slope =
+                    v3_add(v3_scale(s_span.su, duv_du.x), v3_scale(s_span.sv, duv_du.y));
+                fence_slack =
+                    round_up(ov_t * v3_norm_upper(dc_dt) + ov_uc * v3_norm_upper(trim_slope));
                 let ds = s_ivl - Ivl::from(sm);
                 let dc_ds = v3_scale(dc_dt, dt_ds);
                 let ds_ds = v3_scale(
@@ -1790,7 +1877,7 @@ fn enclose_edge_trim_gap(
                     ov_u.max(ov_mu) * v3_norm_upper(s_span.su)
                         + ov_v.max(ov_mv) * v3_norm_upper(s_span.sv),
                 );
-                round_up(v3_norm_upper(v3_add(err_mid, rem)) + clamp_slack)
+                round_up(v3_norm_upper(v3_add(err_mid, rem)) + clamp_slack + fence_slack)
             } else {
                 f64::INFINITY
             }
@@ -1798,17 +1885,91 @@ fn enclose_edge_trim_gap(
             f64::INFINITY
         };
 
-        if bound <= allowed {
+        if bound > aim {
+            if let (Some((us_c, ov_u)), Some((vs_c, ov_v))) = span_box {
+                let taylor = trim_span_taylor_bound(
+                    (edge_curve, uv_curve, &srf_prep),
+                    (tm, um, (um_c, vm_c)),
+                    (t_ivl, u_ivl, (us_c, vs_c)),
+                    (s_ivl - Ivl::from(sm), dt_ds, du_ds),
+                    err_mid,
+                    (ov_u.max(ov_mu), ov_v.max(ov_mv)),
+                )?;
+                bound = bound.min(round_up(taylor + fence_slack));
+            }
+        }
+
+        bound = bound.min(parent);
+        let aiming = inspected <= AIM_TRIM_SPANS && depth < MAX_CERT_TRIM_DEPTH;
+        if bound <= aim || (bound <= allowed && !aiming) {
             worst = worst.max(bound);
             continue;
         }
         if depth >= MAX_CERT_TRIM_DEPTH {
             return Ok(bound);
         }
-        work.push((sa, sm, depth + 1));
-        work.push((sm, sb, depth + 1));
+        work.push_back((sa, sm, depth + 1, bound));
+        work.push_back((sm, sb, depth + 1, bound));
     }
     Ok(worst)
+}
+
+/// The second-order (Taylor) bound of a trim gap `e(s) = edge(t(s)) - surface(uv(u(s)))` over
+/// one span about its midpoint: `|e(m) + e'(m) (s - m) + e''(span) (s - m)^2 / 2|`, with `e'` at
+/// the midpoint and `e''` enclosed over the span, plus the clamped overhang `ov` times the
+/// surface's slopes. Its overestimate shrinks with the cube of the span, where the first-order
+/// form's shrinks with the square: an edge and trim that agree closely prove a gap near
+/// their true one in a few spans. Infinite where a second derivative cannot be enclosed (a
+/// kink inside the span, a surface without a second jet).
+fn trim_span_taylor_bound(
+    (edge, uv, srf): (&Curve, &Curve, &PreparedSurface),
+    (tm, um, (um_c, vm_c)): (Ivl, Ivl, (Ivl, Ivl)),
+    (t_ivl, u_ivl, (us_c, vs_c)): (Ivl, Ivl, (Ivl, Ivl)),
+    (ds, dt_ds, du_ds): (Ivl, Ivl, Ivl),
+    err_mid: V3<Ivl>,
+    (ov_u, ov_v): (f64, f64),
+) -> Result<f64> {
+    let (Some((_, c1m)), Some((_, uv1m))) =
+        (curve_jet_ivl(edge, tm, 1)?, curve_jet_ivl(uv, um, 1)?)
+    else {
+        return Ok(f64::INFINITY);
+    };
+    let Some(sm) = srf.jet_ivl(um_c, vm_c, 1)? else {
+        return Ok(f64::INFINITY);
+    };
+    let (Some((_, _, c2)), Some((_, uv1, uv2))) =
+        (curve_jet2_ivl(edge, t_ivl)?, curve_jet2_ivl(uv, u_ivl)?)
+    else {
+        return Ok(f64::INFINITY);
+    };
+    let Some(sj) = srf.jet_ivl(us_c, vs_c, 2)? else {
+        return Ok(f64::INFINITY);
+    };
+    let e1 = v3_sub(
+        v3_scale(c1m, dt_ds),
+        v3_scale(
+            v3_add(v3_scale(sm.su, uv1m.x), v3_scale(sm.sv, uv1m.y)),
+            du_ds,
+        ),
+    );
+    let (u1, v1, u2, v2) = (uv1.x, uv1.y, uv2.x, uv2.y);
+    let s2 = v3_add(
+        v3_add(
+            v3_scale(sj.suu, ivl_sqr(u1)),
+            v3_scale(sj.suv, Ivl::from(2.0) * u1 * v1),
+        ),
+        v3_add(
+            v3_scale(sj.svv, ivl_sqr(v1)),
+            v3_add(v3_scale(sj.su, u2), v3_scale(sj.sv, v2)),
+        ),
+    );
+    let e2 = v3_sub(v3_scale(c2, ivl_sqr(dt_ds)), v3_scale(s2, ivl_sqr(du_ds)));
+    let total = v3_add(
+        err_mid,
+        v3_add(v3_scale(e1, ds), v3_scale(e2, Ivl::from(0.5) * ivl_sqr(ds))),
+    );
+    let slack = round_up(ov_u * v3_norm_upper(sj.su) + ov_v * v3_norm_upper(sj.sv));
+    Ok(round_up(v3_norm_upper(total) + slack))
 }
 
 /// Outward-rounded enclosure of a curve's position (and first derivative when `order >= 1`)
