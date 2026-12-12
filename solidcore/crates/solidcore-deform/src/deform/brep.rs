@@ -31,13 +31,14 @@ use crate::geom::vector3d::{Point3, Vec3};
 use crate::kernel::Kernel;
 use crate::mass::enclosure::VolumeSign;
 use crate::math::det;
-use crate::nurbs::b_spline_curve::BSplineCurve;
+use crate::nurbs::b_spline_curve::{BSplineCurve, ControlPointForm};
 use crate::nurbs::b_spline_surface::BSplineSurface;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::crv_basic::Curve as NurbCurve;
 use crate::nurbs::crv_fit::p1::interp_knot_vector;
 use crate::nurbs::crv_fit::p2::{calc_matrix, cpts_with_matrix, MatrixEnds};
 use crate::nurbs::knots::KnotVector;
+use crate::nurbs::math::{CPoint, NOW};
 use crate::nurbs::srf_fit::interp_given_knots;
 use crate::surface::surface::p2::{Surface, SurfaceKind};
 use crate::topology::brep::mirror::{apply_deformed_geometry, transform_matrix};
@@ -442,6 +443,10 @@ fn deform_brep_with(
         &selected_faces,
     )?;
 
+    // 4b. A rebuilt trim along its surface's own boundary may stray a hair outside the
+    //     surface's domain, where the trim certificate cannot evaluate it: pull it back in.
+    keep_trims_in_domain(k, &mut out, &selected_faces)?;
+
     // 5. Certify every rebuilt trim curve and vertex gap against the construction bound and
     //    raise local tolerances strictly to the proved, enclosed gaps.
     certify_and_update_tolerances(
@@ -701,9 +706,9 @@ fn face_uv_domain(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<Extent2d> {
 
 /// How far [`face_uv_domain`] grows a face's trim box on each side, as a share of its size:
 /// room for the trim certificate's enclosures, while the refit stays close to the face. A
-/// thousandth was enough for every case tried; a hundredth changed a torus face's refit of a
-/// real link enough that its trim certificate met a point of its trim just outside the
-/// surface's own domain and gave up.
+/// thousandth is enough for every case tried. A hundredth also works since
+/// [`keep_trims_in_domain`] pulls a trim rebuilt a hair outside the domain back in (before it,
+/// a torus face of a real link failed so), but it refits more surface for no gain.
 const DOMAIN_MARGIN: f64 = 0.001;
 
 fn refit_surface(
@@ -812,7 +817,6 @@ fn ruled_image(
     tol: f64,
 ) -> Result<Option<(Surface, f64)>> {
     use crate::deform::straight::straight_forms;
-    use crate::nurbs::math::{CPoint, NOW};
 
     let forms = straight_forms(k, surface)?;
     let Some(first) = forms.first() else {
@@ -1591,6 +1595,104 @@ fn certify_curve_fit(
 /// Certify every rebuilt face's UV trim curve gap `|C'(t) - S'(p_eu(t))|` and vertex gap
 /// over the full parameter interval in rounded interval arithmetic, refusing any uncertified
 /// or out-of-bound gap and raising edge/vertex tolerances strictly to the proved bounds.
+/// How far, as a share of its surface's domain, a rebuilt trim's control points may stray
+/// outside the domain and still be pulled back onto its edge by [`keep_trims_in_domain`]. A
+/// trim that runs along the surface's own boundary is rebuilt a few millionths out (the link
+/// bracelet's torus faces: 3e-6); one further out is left as it is, for the certificate to judge.
+const TRIM_DOMAIN_PULL: f64 = 1e-4;
+
+/// Pulls each rebuilt B-spline trim of `faces` whose control points stray outside its
+/// surface's domain by at most [`TRIM_DOMAIN_PULL`] back inside, by moving those points onto
+/// the domain's edge. A B-spline curve lies within the box of its control points, so the trim
+/// then lies on the surface everywhere; the points move by no more than the stray, and
+/// [`certify_and_update_tolerances`] proves the gap of the trim as stored.
+fn keep_trims_in_domain(k: &Kernel, b: &mut Brep, faces: &BTreeSet<FaceId>) -> Result<()> {
+    for &f in faces {
+        let Some(surface) = b.face(f)?.surface.as_ref() else {
+            continue;
+        };
+        let dom = surface.natural_uv_domain_with_nurb(k)?;
+        let (u0, u1, v0, v1) = (dom.u_min(), dom.u_max(), dom.v_min(), dom.v_max());
+        if !([u0, u1, v0, v1].iter().all(|x| x.is_finite()) && u1 > u0 && v1 > v0) {
+            continue;
+        }
+        let mut fixes = Vec::new();
+        for l in crate::topology::face::p2::loops(b, f, false, None)? {
+            let Some(lu) = b.loop_(l)?.loopuse else {
+                continue;
+            };
+            for eu in crate::topology::loopuse::edgeuses(b, lu, None, None)? {
+                let (Some(trim), _) = eu1::uv_trim_curve(b, eu)? else {
+                    continue;
+                };
+                let CurveKind::BSpline(base) = trim.kind() else {
+                    continue;
+                };
+                let Some(moved) = pulled_into_domain(base.control_points()?, (u0, u1, v0, v1))
+                else {
+                    continue;
+                };
+                if moved.is_empty() {
+                    continue;
+                }
+                let mut fixed = trim.clone();
+                let CurveKind::BSpline(fb) = fixed.kind_mut() else {
+                    continue;
+                };
+                for (i, p, w) in moved {
+                    match w {
+                        Some(w) => {
+                            fb.set_control_point(ControlPointForm::HomogeneousRational, i, p, w)?;
+                        }
+                        None => fb.set_control_point(ControlPointForm::NonRational, i, p, 1.0)?,
+                    }
+                }
+                fixes.push((eu, fixed));
+            }
+        }
+        for (eu, fixed) in fixes {
+            eu1::set_uv_trim_curve(
+                b,
+                eu,
+                eu1::UvTrimCurveArg::New(Box::new(fixed)),
+                0.0,
+                true,
+                None,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The control points of a trim (`x y z w` as stored: homogeneous with a weight, or plain with
+/// `w` [`NOW`]; `z` kept as it is, the 2D marker included) that lie outside the domain
+/// `(u0, u1, v0, v1)`, each with its place, its stored form moved onto the domain's edge and
+/// its weight (`None`: not rational). `None` when a point strays further than
+/// [`TRIM_DOMAIN_PULL`] of the domain or has a weight that is not positive.
+fn pulled_into_domain(
+    cpts: &[CPoint],
+    (u0, u1, v0, v1): (f64, f64, f64, f64),
+) -> Option<Vec<(usize, Point3, Option<f64>)>> {
+    let (pull_u, pull_v) = (TRIM_DOMAIN_PULL * (u1 - u0), TRIM_DOMAIN_PULL * (v1 - v0));
+    let mut moved = Vec::new();
+    for (i, c) in cpts.iter().enumerate() {
+        let rational = c.w != NOW;
+        let w = if rational { c.w } else { 1.0 };
+        if !(w.is_finite() && w > 0.0) {
+            return None;
+        }
+        let (x, y) = (c.x / w, c.y / w);
+        let (cu, cv) = (x.clamp(u0, u1), y.clamp(v0, v1));
+        if !((cu - x).abs() <= pull_u && (cv - y).abs() <= pull_v) {
+            return None;
+        }
+        if cu != x || cv != y {
+            moved.push((i, Point3::new(cu * w, cv * w, c.z), rational.then_some(w)));
+        }
+    }
+    Some(moved)
+}
+
 fn certify_and_update_tolerances(
     k: &Kernel,
     b: &mut Brep,
@@ -3088,5 +3190,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A trim rebuilt along its surface's own edge strays a few millionths outside the
+    /// domain (a real link's torus face: v up to 3 + 3e-6 on [2, 3]); its control points are
+    /// pulled back onto the edge, in their stored form, and a trim further out is left alone.
+    #[test]
+    fn trims_a_hair_outside_the_domain_are_pulled_back_onto_its_edge() {
+        use crate::nurbs::math::NOZ;
+        let dom = (-0.36, 0.36, 2.0, 3.0);
+        // Plain 2D points: one inside, one 3e-6 past v = 3.
+        let plain = [
+            CPoint::new(0.1, 2.5, NOZ, NOW),
+            CPoint::new(-0.2, 3.000_003, NOZ, NOW),
+        ];
+        let moved = pulled_into_domain(&plain, dom).expect("within the pull");
+        assert_eq!(moved.len(), 1);
+        let (i, p, w) = moved[0];
+        assert_eq!((i, p.x, p.y, w), (1, -0.2, 3.0, None));
+        assert_eq!(p.z, NOZ, "the 2D marker is kept");
+
+        // A rational point, stored homogeneous: moved in the plane, kept homogeneous.
+        let w = 0.5;
+        let rational = [CPoint::new(0.1 * w, (2.0 - 2e-6) * w, NOZ, w)];
+        let moved = pulled_into_domain(&rational, dom).expect("within the pull");
+        let (_, p, pw) = moved[0];
+        assert_eq!(pw, Some(w));
+        assert!((p.x - 0.1 * w).abs() < 1e-15 && (p.y - 2.0 * w).abs() < 1e-15);
+        assert_eq!(p.z, NOZ);
+
+        // Inside already: nothing to move.
+        assert_eq!(pulled_into_domain(&plain[..1], dom), Some(Vec::new()));
+        // Further out than a ten-thousandth of the domain, or a bad weight: left alone.
+        assert_eq!(
+            pulled_into_domain(&[CPoint::new(0.0, 3.001, NOZ, NOW)], dom),
+            None
+        );
+        assert_eq!(
+            pulled_into_domain(&[CPoint::new(0.0, 2.5, NOZ, 0.0)], dom),
+            None
+        );
     }
 }
