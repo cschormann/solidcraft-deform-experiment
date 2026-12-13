@@ -335,10 +335,7 @@ impl SpaceMap for BendMap {
         // Local third derivatives over (s, d, w), from the Hessians above (`ρ = R - d`, so
         // `∂ρ/∂d = -1`): `t_sss = -ρc/R³`, `t_ssd = s/R²`, `n_sss = -ρs/R³`, `n_ssd = -c/R²`,
         // the rest (and all of `a`'s) zero; a mixed one is the same in any order.
-        let local = [
-            (z - rho * c / r3, s / r2),
-            (z - rho * s / r3, z - c / r2),
-        ];
+        let local = [(z - rho * c / r3, s / r2), (z - rho * s / r3, z - c / r2)];
         let b = |i: usize, p: usize| {
             Ivl::from(
                 self.basis
@@ -1012,12 +1009,21 @@ mod tests {
         let (j2, h2) = m.enclose_second_jet(&k, bx).unwrap().unwrap();
         assert_eq!((j3, h3), (j2, h2));
         let e = 1e-4;
-        let hess_at = |q: [f64; 3]| m.enclose_second_jet(&k, [(q[0], q[0]), (q[1], q[1]), (q[2], q[2])]).unwrap().unwrap().1;
+        let hess_at = |q: [f64; 3]| {
+            m.enclose_second_jet(&k, [(q[0], q[0]), (q[1], q[1]), (q[2], q[2])])
+                .unwrap()
+                .unwrap()
+                .1
+        };
         let mut nonzero = 0;
         for a in 0..=2 {
             for b in 0..=2 {
                 for c in 0..=2 {
-                    let p = [2.0 + f64::from(a) / 2.0, -1.5 + f64::from(b) / 2.0, 1.0 + 0.75 * f64::from(c)];
+                    let p = [
+                        2.0 + f64::from(a) / 2.0,
+                        -1.5 + f64::from(b) / 2.0,
+                        1.0 + 0.75 * f64::from(c),
+                    ];
                     for l in 0..3 {
                         let (mut pp, mut pm) = (p, p);
                         pp[l] += e;
@@ -1029,7 +1035,10 @@ mod tests {
                                     let mid = |h: Hessian3| 0.5 * (h[i][jj][kk].0 + h[i][jj][kk].1);
                                     let d3 = (mid(hp) - mid(hm)) / (2.0 * e);
                                     let (lo, hi) = t[i][jj][kk][l];
-                                    assert!(lo - 1e-6 <= d3 && d3 <= hi + 1e-6, "T[{i}][{jj}][{kk}][{l}] {d3} not in [{lo}, {hi}]");
+                                    assert!(
+                                        lo - 1e-6 <= d3 && d3 <= hi + 1e-6,
+                                        "T[{i}][{jj}][{kk}][{l}] {d3} not in [{lo}, {hi}]"
+                                    );
                                     nonzero += usize::from(d3.abs() > 1e-4);
                                 }
                             }

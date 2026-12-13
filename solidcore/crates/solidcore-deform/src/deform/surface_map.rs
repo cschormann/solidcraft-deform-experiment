@@ -1764,7 +1764,12 @@ impl<'a> PreparedSurface<'a> {
                 let mut suv = partials.at(1, 1);
                 let mut svv = partials.at(0, 2);
                 let mut s3 = if order >= 3 {
-                    [partials.at(3, 0), partials.at(2, 1), partials.at(1, 2), partials.at(0, 3)]
+                    [
+                        partials.at(3, 0),
+                        partials.at(2, 1),
+                        partials.at(1, 2),
+                        partials.at(0, 3),
+                    ]
                 } else {
                     [VZ; 4]
                 };
