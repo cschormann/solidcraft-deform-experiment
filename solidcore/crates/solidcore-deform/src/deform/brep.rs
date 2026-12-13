@@ -22,7 +22,7 @@ use crate::blend::fillet_section::interval::{round_up, Ivl};
 use crate::blend::fillet_section::series::V3;
 use crate::curve::curve::p2::{Curve, CurveKind};
 use crate::deform::surface_map::{surface_jet_ivl, PreparedSurface};
-use crate::deform::{Box3, Hessian3, SpaceMap};
+use crate::deform::{Box3, Hessian3, SpaceMap, Third3};
 use crate::error::{EntityRef, Result, SolidError};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
@@ -1170,6 +1170,9 @@ fn certify_surface_fit(
     // about the same depth, so a cell shallower than that is quartered without trying it:
     // each of its quarters is still proved, and the tries that would fail are skipped.
     let mut passed_from: Option<usize> = None;
+    // Once the third-order bound has passed a cell of this fit, the first-order one (which
+    // passes only where the fit's curvature is next to nothing) is no longer tried first.
+    let mut third_passes = false;
 
     while let Some((ua, ub, va, vb, depth)) = work.pop() {
         k.check_cancelled(OP)?;
@@ -1214,34 +1217,50 @@ fn certify_surface_fit(
 
         let u_ivl = Ivl::new(ua, ub);
         let v_ivl = Ivl::new(va, vb);
-        let Some(orig_cell) = orig_prep.jet_ivl(u_ivl, v_ivl, 1)? else {
-            return Ok(CertOutcome::Uncertifiable);
-        };
-        let Some(fit_cell) = fit_prep.jet_ivl(u_ivl, v_ivl, 1)? else {
-            return Ok(CertOutcome::Uncertifiable);
-        };
-        let cell_box = [
-            (orig_cell.p.x.lo, orig_cell.p.x.hi),
-            (orig_cell.p.y.lo, orig_cell.p.y.hi),
-            (orig_cell.p.z.lo, orig_cell.p.z.hi),
-        ];
-
-        let first_order = if let Some((jac, slack)) = map.enclose_jet(k, cell_box)? {
-            let du = u_ivl - Ivl::from(um);
-            let dv = v_ivl - Ivl::from(vm);
-            let dphi_du = mat_mul_v3(jac, orig_cell.su);
-            let dphi_dv = mat_mul_v3(jac, orig_cell.sv);
-            let rem_u = v3_scale(v3_sub(fit_cell.su, dphi_du), du);
-            let rem_v = v3_scale(v3_sub(fit_cell.sv, dphi_dv), dv);
-            let total = v3_add(v3_add(err_mid, v3_add(rem_u, rem_v)), box_to_v3(slack));
-            v3_norm_upper(total)
-        } else {
+        let first_order = if third_passes {
             f64::INFINITY
+        } else {
+            let Some(orig_cell) = orig_prep.jet_ivl(u_ivl, v_ivl, 1)? else {
+                return Ok(CertOutcome::Uncertifiable);
+            };
+            let Some(fit_cell) = fit_prep.jet_ivl(u_ivl, v_ivl, 1)? else {
+                return Ok(CertOutcome::Uncertifiable);
+            };
+            let cell_box = [
+                (orig_cell.p.x.lo, orig_cell.p.x.hi),
+                (orig_cell.p.y.lo, orig_cell.p.y.hi),
+                (orig_cell.p.z.lo, orig_cell.p.z.hi),
+            ];
+            if let Some((jac, slack)) = map.enclose_jet(k, cell_box)? {
+                let du = u_ivl - Ivl::from(um);
+                let dv = v_ivl - Ivl::from(vm);
+                let dphi_du = mat_mul_v3(jac, orig_cell.su);
+                let dphi_dv = mat_mul_v3(jac, orig_cell.sv);
+                let rem_u = v3_scale(v3_sub(fit_cell.su, dphi_du), du);
+                let rem_v = v3_scale(v3_sub(fit_cell.sv, dphi_dv), dv);
+                let total = v3_add(v3_add(err_mid, v3_add(rem_u, rem_v)), box_to_v3(slack));
+                v3_norm_upper(total)
+            } else {
+                f64::INFINITY
+            }
         };
         // A cell the first-order bound certifies keeps that bound; only where it fails is
-        // the second-order bound tried.
+        // the third-order bound tried, or the second-order one for a map without third
+        // derivatives.
         let bound = if first_order <= tol {
             first_order
+        } else if let Some(third) = surface_cell_taylor3_bound(
+            k,
+            &orig_prep,
+            &fit_prep,
+            map,
+            (um, vm),
+            (u_ivl, v_ivl),
+            err_mid,
+            p_mid_box,
+        )? {
+            third_passes |= third <= tol;
+            first_order.min(third)
         } else {
             first_order.min(surface_cell_taylor_bound(
                 k,
@@ -1343,6 +1362,112 @@ fn surface_cell_taylor_bound(
     Ok(v3_norm_upper(v3_add(err_mid, v3_add(linear, quadratic))))
 }
 
+/// Third-order (Taylor) bound on `|fitted - Φ∘orig|` over one UV cell, for a map that gives
+/// [`SpaceMap::enclose_third_jet`]: [`surface_cell_taylor_bound`] with the second partials of
+/// `E = F - Φ∘S` taken at the cell's middle `m`, where they are tight (and near zero for a
+/// close fit), and the third ones over the cell:
+/// `E(cell) ⊂ E(m) + Σ_a E_a(m) d_a + ½ Σ_ab E_ab(m) d_a d_b + ⅙ Σ_abc E_abc d_a d_b d_c`, with
+/// `E_ab(m) = F_ab - (H(S_a, S_b) + J S_ab)` at `m` and, over the cell,
+/// `E_abc = F_abc - (T(S_a, S_b, S_c) + H(S_ab, S_c) + H(S_ac, S_b) + H(S_bc, S_a) + J S_abc)`.
+/// The second-order bound puts the curvature of both surfaces over the whole cell, which does
+/// not cancel and caps how coarse a passing cell can be whatever the fit; here that range
+/// shrinks with the cube of the cell's size. `None` where the map gives no third derivatives
+/// (the caller keeps the second-order bound); `INFINITY` where a surface gives none.
+#[allow(clippy::too_many_arguments)]
+fn surface_cell_taylor3_bound(
+    k: &Kernel,
+    orig: &PreparedSurface<'_>,
+    fit: &PreparedSurface<'_>,
+    map: &dyn SpaceMap,
+    (um, vm): (f64, f64),
+    (u_ivl, v_ivl): (Ivl, Ivl),
+    err_mid: V3<Ivl>,
+    p_mid_box: Box3,
+) -> Result<Option<f64>> {
+    let Some((jac_mid, hess_mid)) = map.enclose_second_jet(k, p_mid_box)? else {
+        return Ok(None);
+    };
+    let (u_mid, v_mid) = (Ivl::from(um), Ivl::from(vm));
+    let (Some(om), Some(fm)) = (orig.jet_ivl(u_mid, v_mid, 2)?, fit.jet_ivl(u_mid, v_mid, 2)?)
+    else {
+        return Ok(Some(f64::INFINITY));
+    };
+    let (Some(oc), Some(fc)) = (orig.jet_ivl(u_ivl, v_ivl, 3)?, fit.jet_ivl(u_ivl, v_ivl, 3)?)
+    else {
+        return Ok(Some(f64::INFINITY));
+    };
+    let cell_box = [
+        (oc.p.x.lo, oc.p.x.hi),
+        (oc.p.y.lo, oc.p.y.hi),
+        (oc.p.z.lo, oc.p.z.hi),
+    ];
+    let Some((jac, hess, third)) = map.enclose_third_jet(k, cell_box)? else {
+        return Ok(None);
+    };
+
+    // At the middle: first and second partials of E.
+    let e_u = v3_sub(fm.su, mat_mul_v3(jac_mid, om.su));
+    let e_v = v3_sub(fm.sv, mat_mul_v3(jac_mid, om.sv));
+    let e2 = |f_ab: V3<Ivl>, s_a: V3<Ivl>, s_b: V3<Ivl>, s_ab: V3<Ivl>| {
+        v3_sub(
+            f_ab,
+            v3_add(hess_apply(&hess_mid, s_a, s_b), mat_mul_v3(jac_mid, s_ab)),
+        )
+    };
+    let e_uu = e2(fm.suu, om.su, om.su, om.suu);
+    let e_uv = e2(fm.suv, om.su, om.sv, om.suv);
+    let e_vv = e2(fm.svv, om.sv, om.sv, om.svv);
+
+    // Over the cell: third partials of E, for (a, b, c) = uuu, uuv, uvv, vvv.
+    let (su, sv) = (oc.su, oc.sv);
+    let (suu, suv, svv) = (oc.suu, oc.suv, oc.svv);
+    let e3 = |f_abc: V3<Ivl>,
+              (s_a, s_b, s_c): (V3<Ivl>, V3<Ivl>, V3<Ivl>),
+              (s_ab, s_ac, s_bc): (V3<Ivl>, V3<Ivl>, V3<Ivl>),
+              s_abc: V3<Ivl>| {
+        let h = v3_add(
+            v3_add(hess_apply(&hess, s_ab, s_c), hess_apply(&hess, s_ac, s_b)),
+            hess_apply(&hess, s_bc, s_a),
+        );
+        v3_sub(
+            f_abc,
+            v3_add(
+                v3_add(third_apply(&third, s_a, s_b, s_c), h),
+                mat_mul_v3(jac, s_abc),
+            ),
+        )
+    };
+    let [suuu, suuv, suvv, svvv] = oc.s3;
+    let [fuuu, fuuv, fuvv, fvvv] = fc.s3;
+    let e_uuu = e3(fuuu, (su, su, su), (suu, suu, suu), suuu);
+    let e_uuv = e3(fuuv, (su, su, sv), (suu, suv, suv), suuv);
+    let e_uvv = e3(fuvv, (su, sv, sv), (suv, suv, svv), suvv);
+    let e_vvv = e3(fvvv, (sv, sv, sv), (svv, svv, svv), svvv);
+
+    let du = u_ivl - u_mid;
+    let dv = v_ivl - v_mid;
+    let (du2, dv2) = (ivl_sqr(du), ivl_sqr(dv));
+    let half = Ivl::from(0.5);
+    let sixth = Ivl::from(1.0) / Ivl::from(6.0);
+    let three = Ivl::from(3.0);
+    let linear = v3_add(v3_scale(e_u, du), v3_scale(e_v, dv));
+    let quadratic = v3_add(
+        v3_add(v3_scale(e_uu, half * du2), v3_scale(e_uv, du * dv)),
+        v3_scale(e_vv, half * dv2),
+    );
+    let cubic = v3_scale(
+        v3_add(
+            v3_add(v3_scale(e_uuu, du2 * du), v3_scale(e_uuv, three * du2 * dv)),
+            v3_add(v3_scale(e_uvv, three * du * dv2), v3_scale(e_vvv, dv2 * dv)),
+        ),
+        sixth,
+    );
+    Ok(Some(v3_norm_upper(v3_add(
+        err_mid,
+        v3_add(linear, v3_add(quadratic, cubic)),
+    ))))
+}
+
 /// Second-order (Taylor) bound on `|fitted - Φ∘orig|` over one curve span `t_ivl` about
 /// its middle `tm`: `E(span) ⊂ E(tm) + E'(tm) dt + ½ E'' dt²`, with
 /// `E'(tm) = F'(tm) - J(C(tm)) C'(tm)` and, over the span, `E'' = F'' - (H(C', C') + J C'')`.
@@ -1405,6 +1530,23 @@ fn hess_apply(h: &Hessian3, a: V3<Ivl>, b: V3<Ivl>) -> V3<Ivl> {
         x: row(h[0]),
         y: row(h[1]),
         z: row(h[2]),
+    }
+}
+
+/// `T(a, b, c)`: row `r` is `Σ_jkl T[r][j][k][l] a_j b_k c_l`.
+fn third_apply(t: &Third3, a: V3<Ivl>, b: V3<Ivl>, c: V3<Ivl>) -> V3<Ivl> {
+    let row = |m: &[[[(f64, f64); 3]; 3]; 3]| {
+        let mut acc = Ivl::from(0.0);
+        for (aj, mj) in [a.x, a.y, a.z].into_iter().zip(m.iter()) {
+            let mc = mat_mul_v3(*mj, c);
+            acc = acc + aj * (b.x * mc.x + b.y * mc.y + b.z * mc.z);
+        }
+        acc
+    };
+    V3 {
+        x: row(&t[0]),
+        y: row(&t[1]),
+        z: row(&t[2]),
     }
 }
 

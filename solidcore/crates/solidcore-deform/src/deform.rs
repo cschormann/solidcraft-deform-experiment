@@ -45,6 +45,12 @@ pub type Hessian3 = [[[(f64, f64); 3]; 3]; 3];
 /// 3D box.
 pub type SecondJetEnclosure = (Jacobian3, Hessian3);
 
+/// Third derivatives over a box: `T[i][j][k][l]` encloses `∂³Φ_i / ∂x_j ∂x_k ∂x_l`.
+pub type Third3 = [[[[(f64, f64); 3]; 3]; 3]; 3];
+
+/// [`SecondJetEnclosure`] with the third derivatives ([`SpaceMap::enclose_third_jet`]).
+pub type ThirdJetEnclosure = (Jacobian3, Hessian3, Third3);
+
 /// A deterministic 3D space deformation `Φ: R³ -> R³`.
 pub trait SpaceMap {
     /// Map a 3D point `p` to its deformed position.
@@ -98,6 +104,18 @@ pub trait SpaceMap {
     ///
     /// Propagates kernel cancellation and underlying geometry evaluation errors.
     fn enclose_second_jet(&self, k: &Kernel, p_box: Box3) -> Result<Option<SecondJetEnclosure>> {
+        let _ = (k, p_box);
+        Ok(None)
+    }
+
+    /// [`SpaceMap::enclose_second_jet`] with the third derivatives over `p_box`, for a fit
+    /// certificate one order higher: `None` (the default) where the map gives none, and the
+    /// certificate keeps its second-order bound.
+    ///
+    /// # Errors
+    ///
+    /// Propagates kernel cancellation and underlying geometry evaluation errors.
+    fn enclose_third_jet(&self, k: &Kernel, p_box: Box3) -> Result<Option<ThirdJetEnclosure>> {
         let _ = (k, p_box);
         Ok(None)
     }

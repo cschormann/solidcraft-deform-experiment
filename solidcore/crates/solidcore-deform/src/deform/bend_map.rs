@@ -17,7 +17,9 @@
 use crate::blend::fillet_section::interval::{sin_cos_certified, Ivl};
 use crate::curve::curve::p2::Curve;
 use crate::curve::ellipse::Ellipse;
-use crate::deform::{Box3, Hessian3, JetEnclosure, SecondJetEnclosure, SpaceMap};
+use crate::deform::{
+    Box3, Hessian3, JetEnclosure, SecondJetEnclosure, SpaceMap, Third3, ThirdJetEnclosure,
+};
 use crate::error::{Result, SolidError};
 use crate::geom::axis2_placement::Axis2Placement;
 use crate::geom::extent1d::Extent1d;
@@ -281,13 +283,9 @@ impl SpaceMap for BendMap {
         let r2 = r * r;
         let z = Ivl::from(0.0);
         // Local Hessians of the image's `t` and `n` components over (s, d, w); `a`'s is zero.
-        let ht = [
-            [z - rho * s / r2, z - c / r, z],
-            [z - c / r, z, z],
-            [z, z, z],
-        ];
-        let hn = [[rho * c / r2, z - s / r, z], [z - s / r, z, z], [z, z, z]];
-        let hl = [ht, hn, [[z; 3]; 3]];
+        // Only their `ss` and `sd` (= `ds`) entries are not zero:
+        // `t_ss = -ρs/R²`, `t_sd = -c/R`, `n_ss = ρc/R²`, `n_sd = -s/R`.
+        let local = [(z - rho * s / r2, z - c / r), (rho * c / r2, z - s / r)];
         let b = |i: usize, p: usize| {
             Ivl::from(
                 self.basis
@@ -297,17 +295,16 @@ impl SpaceMap for BendMap {
                     .unwrap_or(0.0),
             )
         };
+        // World Hessian `H_ijk = Σ_p b_ip (ss_p b_j0 b_k0 + sd_p (b_j0 b_k1 + b_j1 b_k0))`.
         let mut h: Hessian3 = [[[(0.0, 0.0); 3]; 3]; 3];
         for (i, hi) in h.iter_mut().enumerate() {
             for (jj, hij) in hi.iter_mut().enumerate() {
                 for (kk, hijk) in hij.iter_mut().enumerate() {
+                    let along = b(jj, 0) * b(kk, 0);
+                    let across = b(jj, 0) * b(kk, 1) + b(jj, 1) * b(kk, 0);
                     let mut acc = Ivl::from(0.0);
-                    for (p, hp) in hl.iter().enumerate() {
-                        for (q, row) in hp.iter().enumerate() {
-                            for (rr, &v) in row.iter().enumerate() {
-                                acc = acc + b(i, p) * v * b(jj, q) * b(kk, rr);
-                            }
-                        }
+                    for (p, &(ss, sd)) in local.iter().enumerate() {
+                        acc = acc + b(i, p) * (ss * along + sd * across);
                     }
                     *hijk = pair(acc);
                 }
@@ -322,6 +319,65 @@ impl SpaceMap for BendMap {
             return Ok(None);
         }
         Ok(Some((j, h)))
+    }
+
+    fn enclose_third_jet(&self, k: &Kernel, p_box: Box3) -> Result<Option<ThirdJetEnclosure>> {
+        let Some((j, h)) = self.enclose_second_jet(k, p_box)? else {
+            return Ok(None);
+        };
+        let Some(x) = self.local_box(p_box) else {
+            return Ok(None);
+        };
+        let (s, c, rho) = self.parts(&x);
+        let r = Ivl::from(self.radius);
+        let (r2, r3) = (r * r, r * r * r);
+        let z = Ivl::from(0.0);
+        // Local third derivatives over (s, d, w), from the Hessians above (`ρ = R - d`, so
+        // `∂ρ/∂d = -1`): `t_sss = -ρc/R³`, `t_ssd = s/R²`, `n_sss = -ρs/R³`, `n_ssd = -c/R²`,
+        // the rest (and all of `a`'s) zero; a mixed one is the same in any order.
+        let local = [
+            (z - rho * c / r3, s / r2),
+            (z - rho * s / r3, z - c / r2),
+        ];
+        let b = |i: usize, p: usize| {
+            Ivl::from(
+                self.basis
+                    .get(i)
+                    .and_then(|row| row.get(p))
+                    .copied()
+                    .unwrap_or(0.0),
+            )
+        };
+        // World `T_ijkl = Σ_p b_ip (sss_p b_j0 b_k0 b_l0
+        //   + ssd_p (b_j0 b_k0 b_l1 + b_j0 b_k1 b_l0 + b_j1 b_k0 b_l0))`.
+        let mut t: Third3 = [[[[(0.0, 0.0); 3]; 3]; 3]; 3];
+        for (i, ti) in t.iter_mut().enumerate() {
+            for (jj, tij) in ti.iter_mut().enumerate() {
+                for (kk, tijk) in tij.iter_mut().enumerate() {
+                    for (ll, out) in tijk.iter_mut().enumerate() {
+                        let along = b(jj, 0) * b(kk, 0) * b(ll, 0);
+                        let across = b(jj, 0) * b(kk, 0) * b(ll, 1)
+                            + b(jj, 0) * b(kk, 1) * b(ll, 0)
+                            + b(jj, 1) * b(kk, 0) * b(ll, 0);
+                        let mut acc = Ivl::from(0.0);
+                        for (p, &(sss, ssd)) in local.iter().enumerate() {
+                            acc = acc + b(i, p) * (sss * along + ssd * across);
+                        }
+                        *out = pair(acc);
+                    }
+                }
+            }
+        }
+        if !t
+            .iter()
+            .flatten()
+            .flatten()
+            .flatten()
+            .all(|(lo, hi)| lo.is_finite() && hi.is_finite())
+        {
+            return Ok(None);
+        }
+        Ok(Some((j, h, t)))
     }
 
     /// A face the same all along the bend, or square to it ([`BendMap::exact_image`]): its
@@ -942,6 +998,48 @@ mod tests {
             ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z))
                 .sqrt();
         assert!((chord - 2.0 * r * det::sin(7.0 / (2.0 * r))).abs() < 1e-12);
+    }
+
+    /// The third derivatives enclosed over a box contain the central differences of the
+    /// Hessian (enclosed at single points, where it is tight) at sample points of the box, in
+    /// every entry, and the third jet's Jacobian and Hessian are the second jet's.
+    #[test]
+    fn third_derivative_enclosures_contain_samples() {
+        let k = Kernel::default();
+        let m = BendMap::new([0.5, -1.0, 2.0], [0.3, 1.0, 0.2], [0.0, -0.2, 1.0], 12.0).unwrap();
+        let bx: Box3 = [(2.0, 3.0), (-1.5, -0.5), (1.0, 2.5)];
+        let (j3, h3, t) = m.enclose_third_jet(&k, bx).unwrap().unwrap();
+        let (j2, h2) = m.enclose_second_jet(&k, bx).unwrap().unwrap();
+        assert_eq!((j3, h3), (j2, h2));
+        let e = 1e-4;
+        let hess_at = |q: [f64; 3]| m.enclose_second_jet(&k, [(q[0], q[0]), (q[1], q[1]), (q[2], q[2])]).unwrap().unwrap().1;
+        let mut nonzero = 0;
+        for a in 0..=2 {
+            for b in 0..=2 {
+                for c in 0..=2 {
+                    let p = [2.0 + f64::from(a) / 2.0, -1.5 + f64::from(b) / 2.0, 1.0 + 0.75 * f64::from(c)];
+                    for l in 0..3 {
+                        let (mut pp, mut pm) = (p, p);
+                        pp[l] += e;
+                        pm[l] -= e;
+                        let (hp, hm) = (hess_at(pp), hess_at(pm));
+                        for i in 0..3 {
+                            for jj in 0..3 {
+                                for kk in 0..3 {
+                                    let mid = |h: Hessian3| 0.5 * (h[i][jj][kk].0 + h[i][jj][kk].1);
+                                    let d3 = (mid(hp) - mid(hm)) / (2.0 * e);
+                                    let (lo, hi) = t[i][jj][kk][l];
+                                    assert!(lo - 1e-6 <= d3 && d3 <= hi + 1e-6, "T[{i}][{jj}][{kk}][{l}] {d3} not in [{lo}, {hi}]");
+                                    nonzero += usize::from(d3.abs() > 1e-4);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // The map bends, so its third derivatives are not all zero: the check checked something.
+        assert!(nonzero > 0);
     }
 
     /// The box, Jacobian and Hessian enclosures contain the map, its central differences and its
