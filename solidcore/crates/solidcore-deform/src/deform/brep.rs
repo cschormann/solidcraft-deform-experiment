@@ -66,6 +66,13 @@ const MAX_CERT_SURFACE_CELLS: usize = 65_536;
 /// [`MAX_CERT_SURFACE_CELLS`] in all: room to quarter each cell four times over.
 const CERT_CELLS_PER_START_CELL: usize = 256;
 
+/// How much of the fit tolerance a surface fit's sampled error may use before it is refined
+/// without trying to prove it: the proof's bound adds the fit's curvature times the cell's size
+/// squared to the error it measures at each cell's middle, so a fit already this close to the
+/// tolerance passes only on cells quartered many times over, while a fit with twice the samples
+/// costs little more to make and passes on far coarser cells.
+const SAMPLED_FIT_SHARE: f64 = 0.25;
+
 /// Maximum sub-intervals inspected while certifying one curve fit, boundary edge, or trim gap.
 const MAX_CERT_CURVE_SPANS: usize = 4_096;
 
@@ -765,7 +772,20 @@ fn refit_surface(
         let bsurf = BSplineSurface::from_nurb(nurb, false);
         let candidate = Surface::new(SurfaceKind::BSpline(bsurf));
 
-        match certify_surface_fit(k, surface, &candidate, &us, &vs, map, tol)? {
+        // A fit whose error, sampled inside its cells, already uses much of `tol` is refined
+        // before any proof is tried (while it still can be): proving it would cost far more.
+        let can_refine = nu < MAX_SAMPLES || nv < MAX_SAMPLES;
+        let outcome = if can_refine
+            && sampled_fit_error(k, surface, &candidate, &us, &vs, map)? > SAMPLED_FIT_SHARE * tol
+        {
+            CertOutcome::NeedsRefine {
+                refine_u: true,
+                refine_v: true,
+            }
+        } else {
+            certify_surface_fit(k, surface, &candidate, &us, &vs, map, tol)?
+        };
+        match outcome {
             CertOutcome::Certified(bound) => return Ok((candidate, bound)),
             CertOutcome::NeedsRefine { refine_u, refine_v } => {
                 let next_u = if refine_u && nu < MAX_SAMPLES {
@@ -1082,6 +1102,37 @@ enum CertOutcome {
     Uncertifiable,
 }
 
+/// The largest distance between `fitted` and `Φ(orig)` at nine points inside each UV cell of
+/// `us × vs` (a third of the way across it and its middle, each way): where the fit strays
+/// between its samples. An estimate, for deciding whether to refine; the fit is proved by
+/// [`certify_surface_fit`].
+fn sampled_fit_error(
+    k: &Kernel,
+    orig: &Surface,
+    fitted: &Surface,
+    us: &[f64],
+    vs: &[f64],
+    map: &dyn SpaceMap,
+) -> Result<f64> {
+    const AT: [f64; 3] = [1.0 / 6.0, 0.5, 5.0 / 6.0];
+    let mut worst = 0.0_f64;
+    for pu in us.windows(2) {
+        let &[ua, ub] = pu else { continue };
+        for pv in vs.windows(2) {
+            let &[va, vb] = pv else { continue };
+            for fu in AT {
+                for fv in AT {
+                    let uv = Point2::new(ua + fu * (ub - ua), va + fv * (vb - va));
+                    let want = map.map_point(k, orig.evaluate_point(k, uv)?)?;
+                    let got = fitted.evaluate_point(k, uv)?;
+                    worst = worst.max((got - want).length());
+                }
+            }
+        }
+    }
+    Ok(worst)
+}
+
 /// Certify `|fitted(u, v) - Φ(orig(u, v))| <= tol` across every UV cell of `us × vs`
 /// using rounded-interval Mean-Value Form enclosures.
 fn certify_surface_fit(
@@ -1115,16 +1166,24 @@ fn certify_surface_fit(
     // refining a fit that is already within `tol` only exhausts the cap sooner.
     let cap = MAX_CERT_SURFACE_CELLS.max(work.len().saturating_mul(CERT_CELLS_PER_START_CELL));
 
+    // The shallowest depth any cell has passed at so far. Neighbouring cells of one fit need
+    // about the same depth, so a cell shallower than that is quartered without trying it:
+    // each of its quarters is still proved, and the tries that would fail are skipped.
+    let mut passed_from: Option<usize> = None;
+
     while let Some((ua, ub, va, vb, depth)) = work.pop() {
         k.check_cancelled(OP)?;
+        let um = 0.5 * (ua + ub);
+        let vm = 0.5 * (va + vb);
+        if passed_from.is_some_and(|d| depth < d) {
+            push_quarters(&mut work, ua, ub, va, vb, um, vm, depth);
+            continue;
+        }
         inspected += 1;
         if inspected > cap {
             any_uncertified = true;
             break;
         }
-
-        let um = 0.5 * (ua + ub);
-        let vm = 0.5 * (va + vb);
 
         let Some(orig_mid) = orig_prep.jet_ivl(Ivl::from(um), Ivl::from(vm), 0)? else {
             return Ok(CertOutcome::Uncertifiable);
@@ -1198,6 +1257,7 @@ fn certify_surface_fit(
 
         if bound <= tol {
             worst = worst.max(bound);
+            passed_from = Some(passed_from.map_or(depth, |d| d.min(depth)));
             continue;
         }
         if depth >= MAX_CERT_DEPTH {
