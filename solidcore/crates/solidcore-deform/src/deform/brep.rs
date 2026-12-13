@@ -79,6 +79,15 @@ const MAX_CERT_CURVE_SPANS: usize = 4_096;
 /// Maximum subdivision depth during interval certification.
 const MAX_CERT_DEPTH: usize = 10;
 
+/// The most of a face's or edge's fit tolerance a map's piece may differ from the map by
+/// ([`SpaceMap::piece_gap`]).
+const PIECE_SHARE: f64 = 0.01;
+
+/// How many cells (or spans) [`surface_piece`] and [`curve_piece`] split a face (or edge) into
+/// at most, and how deep, to bound a piece's gap from the map on it.
+const PIECE_CELLS: usize = 4_096;
+const PIECE_DEPTH: usize = 16;
+
 /// Maximum bisection depth of a trim gap's certificate. Its first-order remainder halves with
 /// each bisection, and where the refitted edge and face are least alike in slope (at a trim's
 /// end, where both fits are loosest) a tight tolerance can need a few levels more than
@@ -372,36 +381,62 @@ fn deform_brep_with(
         mapped_vertices.insert(v, map.map_point(k, pt)?);
     }
 
+    // A map smooth only piece by piece: each face and edge is mapped by the piece that
+    // agrees with the map on it ([`SpaceMap::pieces`]).
+    let pieces = map.pieces();
+
     // 2. Precompute and certify refitted face surfaces.
+    let mut refitted_faces: BTreeSet<FaceId> = BTreeSet::new();
     let mut mapped_surfaces: BTreeMap<FaceId, Surface> = BTreeMap::new();
     let mut surface_bounds: BTreeMap<FaceId, f64> = BTreeMap::new();
     for &f in &selected_faces {
         let domain = face_uv_domain(k, &mut out, f)?;
+        // A map smooth only piece by piece: the piece for this face, and how far it may
+        // differ from the map on it, which the face's bound carries. Taken over the box of the
+        // face's trims, not the grown `domain`: the face lies in one piece's slab, but the
+        // margin may reach past it (the piece is smooth there too, so the fit is unaffected).
+        let trims =
+            calculate_uv_domain_from_uv_trim_curves(k, &mut out, f, true, false, false)?.domain;
         let surface = out
             .face(f)?
             .surface
             .as_ref()
             .ok_or_else(|| SolidError::invalid_input(OP, "face surface"))?;
+        let piece = if pieces.is_empty() {
+            None
+        } else {
+            surface_piece(k, map, surface, &trims, PIECE_SHARE * fit_tol)?
+        };
+        let (face_map, slack): (&dyn SpaceMap, f64) = match piece {
+            Some((i, slack)) => match pieces.get(i) {
+                Some(m) => (m.as_ref(), slack),
+                None => (map, 0.0),
+            },
+            None => (map, 0.0),
+        };
         if exact {
-            if let Some(image) = map.exact_surface(k, surface, &domain)? {
+            if let Some(image) = face_map.exact_surface(k, surface, &domain)? {
                 // Exact: no fit error for the trims' certificate to allow for.
                 mapped_surfaces.insert(f, image);
-                surface_bounds.insert(f, 0.0);
+                surface_bounds.insert(f, slack);
                 *used_exact = true;
                 continue;
             }
         }
-        if let Some((image, bound)) = ruled_image(k, surface, &domain, map, fit_tol)? {
+        let face_tol = fit_tol - slack;
+        if let Some((image, bound)) = ruled_image(k, surface, &domain, face_map, face_tol)? {
             mapped_surfaces.insert(f, image);
-            surface_bounds.insert(f, bound);
+            surface_bounds.insert(f, round_up(bound + slack));
             continue;
         }
-        let (refitted, bound) = refit_surface(k, surface, &domain, map, fit_tol)?;
+        let (refitted, bound) = refit_surface(k, surface, &domain, face_map, face_tol)?;
+        refitted_faces.insert(f);
         mapped_surfaces.insert(f, refitted);
-        surface_bounds.insert(f, bound);
+        surface_bounds.insert(f, round_up(bound + slack));
     }
 
     // 3. Precompute and certify refitted edge curves.
+    let mut reparameterized: BTreeSet<EdgeId> = BTreeSet::new();
     let mut mapped_curves: BTreeMap<EdgeId, Curve> = BTreeMap::new();
     let mut edge_bounds: BTreeMap<EdgeId, f64> = BTreeMap::new();
     for &e in &affected_edges {
@@ -409,12 +444,28 @@ fn deform_brep_with(
             continue;
         };
         let interval = topo_edge::interval(&out, e)?;
+        // As for faces: the piece of a map smooth only piece by piece.
+        let piece = if pieces.is_empty() {
+            None
+        } else {
+            curve_piece(map, curve, interval, PIECE_SHARE * fit_tol)?
+        };
+        let (edge_map, slack): (&dyn SpaceMap, f64) = match piece {
+            Some((i, slack)) => match pieces.get(i) {
+                Some(m) => (m.as_ref(), slack),
+                None => (map, 0.0),
+            },
+            None => (map, 0.0),
+        };
         if exact {
-            if let Some((image, image_interval)) = map.exact_curve(k, curve, interval)? {
+            if let Some((image, image_interval)) = edge_map.exact_curve(k, curve, interval)? {
                 // Exact: the edge runs over the image's own interval, start to start.
+                if image_interval != interval {
+                    reparameterized.insert(e);
+                }
                 topo_edge::set_interval(&mut out, e, &image_interval)?;
                 mapped_curves.insert(e, image);
-                edge_bounds.insert(e, 0.0);
+                edge_bounds.insert(e, slack);
                 *used_exact = true;
                 continue;
             }
@@ -431,14 +482,97 @@ fn deform_brep_with(
                 .copied()
                 .or_else(|| out.vertex(v).ok().map(|vx| vx.point))
         });
-        let (refitted, bound) = refit_curve(k, curve, interval, start_pt, end_pt, map, fit_tol)?;
+        let (refitted, bound) = refit_curve(
+            k,
+            curve,
+            interval,
+            start_pt,
+            end_pt,
+            edge_map,
+            fit_tol - slack,
+        )?;
         mapped_curves.insert(e, refitted);
-        edge_bounds.insert(e, bound);
+        edge_bounds.insert(e, round_up(bound + slack));
+    }
+
+    // 3b. A seam edge (one a refitted face uses twice, where the face closes on itself) is the
+    //     refitted surface's own iso-curve along the seam, not a fit of its own: the kernel
+    //     takes the seam to be where the surface closes, and wants the edge on it to rounding.
+    //     The surface keeps the face's parameters, so the iso-curve is within the surface's
+    //     proved bound of the edge's image.
+    for &f in &refitted_faces {
+        let (Some(image), Some(&bound)) = (mapped_surfaces.get(&f), surface_bounds.get(&f)) else {
+            continue;
+        };
+        for (eu, e) in seam_uses(&out, f)? {
+            if !affected_edges.contains(&e) {
+                continue;
+            }
+            let (Some(trim), _) = eu1::uv_trim_curve(&out, eu)? else {
+                continue;
+            };
+            let interval = topo_edge::interval(&out, e)?;
+            let dom = image.natural_uv_domain_with_nurb(k)?;
+            let Some((iso, deviation)) = crate::surface::surface::p11::extract_iso_curve(
+                k, image, &dom, trim, &interval, 0.0,
+            )?
+            else {
+                continue;
+            };
+            // Its ends on the seam too: the vertices there move to the iso-curve's ends, by
+            // no more than the surface's bound (the vertex gaps are proved as stored).
+            for (v, t) in [
+                (topo_edge::start_vertex(&out, e)?, interval.min()),
+                (topo_edge::end_vertex(&out, e)?, interval.max()),
+            ] {
+                if let Some(slot) = v.and_then(|v| mapped_vertices.get_mut(&v)) {
+                    *slot = iso.evaluate_point(k, t)?;
+                }
+            }
+            mapped_curves.insert(e, iso);
+            edge_bounds.insert(e, round_up(bound + deviation));
+        }
     }
 
     // Classify closed-solid input by topology (`is_manifold_solid`), never by whether the
     // input volume sign was decided `Positive`.
     let was_closed_solid = is_closed_solid(&out)?;
+
+    // A refitted face keeps its parameters, and so do its edges unless an exact image
+    // reparameterized one: its trims as they are then lie along the new edges on the new
+    // surface (to the fits' errors). A refitted face that closes on itself (with a seam edge)
+    // keeps them rather than have them rebuilt by projection, which can leave a trim
+    // near-degenerate by the seam where such a face is twisted hard. They are proved as
+    // stored below, as rebuilt ones are.
+    let mut kept_trims: Vec<(crate::topology::EdgeuseId, Curve)> = Vec::new();
+    let mut keep_faces: BTreeSet<FaceId> = BTreeSet::new();
+    for &f in &refitted_faces {
+        if seam_uses(&out, f)?.is_empty() {
+            continue;
+        }
+        let mut trims = Vec::new();
+        let mut keep = true;
+        for l in crate::topology::face::p2::loops(&out, f, false, None)? {
+            let Some(lu) = out.loop_(l)?.loopuse else {
+                continue;
+            };
+            for eu in crate::topology::loopuse::edgeuses(&out, lu, None, None)? {
+                let e = out.edgeuse(eu)?.edge;
+                let (trim, _) = eu1::uv_trim_curve(&out, eu)?;
+                match (e, trim) {
+                    (Some(e), Some(trim)) if !reparameterized.contains(&e) => {
+                        trims.push((eu, trim.clone()));
+                    }
+                    _ => keep = false,
+                }
+            }
+        }
+        if keep {
+            keep_faces.insert(f);
+            kept_trims.extend(trims);
+        }
+    }
+    let rebuild: BTreeSet<FaceId> = selected_faces.difference(&keep_faces).copied().collect();
 
     // 4. Apply all geometry replacements inside `plain_edit` with `adjust_tolerances = false`.
     apply_deformed_geometry(
@@ -447,8 +581,18 @@ fn deform_brep_with(
         &mapped_vertices,
         mapped_curves,
         mapped_surfaces,
-        &selected_faces,
+        &rebuild,
     )?;
+    for (eu, trim) in kept_trims {
+        eu1::set_uv_trim_curve(
+            &mut out,
+            eu,
+            eu1::UvTrimCurveArg::New(Box::new(trim)),
+            0.0,
+            true,
+            None,
+        )?;
+    }
 
     // 4b. A rebuilt trim along its surface's own boundary may stray a hair outside the
     //     surface's domain, where the trim certificate cannot evaluate it: pull it back in.
@@ -659,6 +803,213 @@ fn check_boundary_edge_fixed(
     Ok(())
 }
 
+/// The piece of `map` ([`SpaceMap::pieces`]) for a face: the one whose gap from the map
+/// ([`SpaceMap::piece_gap`]) over `surface` on `trims` (the box of the face's trims, which
+/// holds it) is least and at most `budget`, with that gap; `None` where none is. The gap is
+/// bounded cell by cell, splitting a cell whose bound is over `budget` (its box is the
+/// mean-value form about its middle, within the plain enclosure); a piece whose gap at a cell's
+/// middle alone is over `budget` is given up at once.
+fn surface_piece(
+    k: &Kernel,
+    map: &dyn SpaceMap,
+    surface: &Surface,
+    trims: &Extent2d,
+    budget: f64,
+) -> Result<Option<(usize, f64)>> {
+    let count = map.pieces().len();
+    // First the hull of the control points of the surface's part over the trims: tight for a
+    // face whose edge lies on a plane a piece ends at.
+    if let Some(hull) = surface_hull_box(k, surface, trims)? {
+        let best = (0..count)
+            .filter_map(|i| map.piece_gap(i, hull).map(|g| (i, g)))
+            .filter(|&(_, g)| g <= budget)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if best.is_some() {
+            return Ok(best);
+        }
+    }
+    let Some(prep) = PreparedSurface::of(k, surface)? else {
+        return Ok(None);
+    };
+    let mut best: Option<(usize, f64)> = None;
+    'piece: for i in 0..count {
+        k.check_cancelled(OP)?;
+        let mut worst = 0.0_f64;
+        let mut cells = vec![(
+            trims.u_min(),
+            trims.u_max(),
+            trims.v_min(),
+            trims.v_max(),
+            0,
+        )];
+        let mut inspected = 0usize;
+        while let Some((u0, u1, v0, v1, depth)) = cells.pop() {
+            inspected += 1;
+            if inspected > PIECE_CELLS || depth > PIECE_DEPTH {
+                continue 'piece;
+            }
+            let (um, vm) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
+            let Some(mid) = prep.jet_ivl(Ivl::from(um), Ivl::from(vm), 0)? else {
+                continue 'piece;
+            };
+            match map.piece_gap(i, v3_to_box(mid.p)) {
+                Some(g) if g <= budget => {}
+                _ => continue 'piece,
+            }
+            let (u_ivl, v_ivl) = (Ivl::new(u0, u1), Ivl::new(v0, v1));
+            let Some(cell) = prep.jet_ivl(u_ivl, v_ivl, 1)? else {
+                continue 'piece;
+            };
+            let mvf = v3_add(
+                mid.p,
+                v3_add(
+                    v3_scale(cell.su, u_ivl - Ivl::from(um)),
+                    v3_scale(cell.sv, v_ivl - Ivl::from(vm)),
+                ),
+            );
+            let gap = map.piece_gap(i, v3_to_box(v3_meet(mvf, cell.p)));
+            match gap {
+                Some(g) if g <= budget => worst = worst.max(g),
+                Some(_) => {
+                    cells.push((u0, um, v0, vm, depth + 1));
+                    cells.push((um, u1, v0, vm, depth + 1));
+                    cells.push((u0, um, vm, v1, depth + 1));
+                    cells.push((um, u1, vm, v1, depth + 1));
+                }
+                None => continue 'piece,
+            }
+        }
+        if best.is_none_or(|(_, b)| worst < b) {
+            best = Some((i, worst));
+        }
+    }
+    Ok(best)
+}
+
+/// A box holding `surface` over `trims`: the box of the control points of its B-spline form's
+/// part over `trims` (grown past the `1e-8` the extraction may snap its edges by), which holds
+/// that part as their convex hull does (the weights are positive), grown by how far the form
+/// may lie from the surface and by rounding. `None` for a surface without an exact form or
+/// whose form will not give one.
+fn surface_hull_box(k: &Kernel, surface: &Surface, trims: &Extent2d) -> Result<Option<Box3>> {
+    use crate::blend::fillet_section::station::{as_b_spline, Nurbs};
+    use crate::deform::surface_map::analytic_nurb_slack;
+    use crate::surface::surface_cache::p3::definition_bound;
+
+    if definition_bound(surface) > 0.0 || surface.procedural_sweep().is_some() {
+        return Ok(None);
+    }
+    let Some(form) = as_b_spline(k, surface)? else {
+        return Ok(None);
+    };
+    let Some(slack) = analytic_nurb_slack(k, surface, &form)? else {
+        return Ok(None);
+    };
+    let grow = |x: f64| 1e-7 * (1.0 + x.abs());
+    let grown = Extent2d::from_bounds(
+        trims.u_min() - grow(trims.u_min()),
+        trims.v_min() - grow(trims.v_min()),
+        trims.u_max() + grow(trims.u_max()),
+        trims.v_max() + grow(trims.v_max()),
+    );
+    let Ok(patch) = form.copy_sub_patch(&grown) else {
+        return Ok(None);
+    };
+    let Ok(n) = Nurbs::of(&patch) else {
+        return Ok(None);
+    };
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for c in n.pw.chunks_exact(4) {
+        let &[x, y, z, w] = c else {
+            return Ok(None);
+        };
+        if !(w.is_finite() && w > 0.0) {
+            return Ok(None);
+        }
+        for ((l, h), v) in lo.iter_mut().zip(hi.iter_mut()).zip([x / w, y / w, z / w]) {
+            *l = l.min(v);
+            *h = h.max(v);
+        }
+    }
+    if !lo.iter().chain(&hi).all(|x| x.is_finite()) {
+        return Ok(None);
+    }
+    let size = lo.iter().chain(&hi).fold(1.0_f64, |m, x| m.max(x.abs()));
+    let pad = round_up(slack + 1e-12 * size);
+    let [lx, ly, lz] = lo;
+    let [hx, hy, hz] = hi;
+    Ok(Some([
+        (lx - pad, hx + pad),
+        (ly - pad, hy + pad),
+        (lz - pad, hz + pad),
+    ]))
+}
+
+/// [`surface_piece`] for an edge's `curve` over `interval`.
+fn curve_piece(
+    map: &dyn SpaceMap,
+    curve: &Curve,
+    interval: Extent1d,
+    budget: f64,
+) -> Result<Option<(usize, f64)>> {
+    let count = map.pieces().len();
+    let mut best: Option<(usize, f64)> = None;
+    'piece: for i in 0..count {
+        let mut worst = 0.0_f64;
+        let mut spans = vec![(interval.min(), interval.max(), 0)];
+        let mut inspected = 0usize;
+        while let Some((t0, t1, depth)) = spans.pop() {
+            inspected += 1;
+            if inspected > PIECE_CELLS || depth > PIECE_DEPTH {
+                continue 'piece;
+            }
+            let tm = 0.5 * (t0 + t1);
+            let Some((mid, _)) = curve_jet_ivl(curve, Ivl::from(tm), 0)? else {
+                continue 'piece;
+            };
+            match map.piece_gap(i, v3_to_box(mid)) {
+                Some(g) if g <= budget => {}
+                _ => continue 'piece,
+            }
+            let t_ivl = Ivl::new(t0, t1);
+            let Some((p, dp)) = curve_jet_ivl(curve, t_ivl, 1)? else {
+                continue 'piece;
+            };
+            let mvf = v3_add(mid, v3_scale(dp, t_ivl - Ivl::from(tm)));
+            match map.piece_gap(i, v3_to_box(v3_meet(mvf, p))) {
+                Some(g) if g <= budget => worst = worst.max(g),
+                Some(_) => {
+                    spans.push((t0, tm, depth + 1));
+                    spans.push((tm, t1, depth + 1));
+                }
+                None => continue 'piece,
+            }
+        }
+        if best.is_none_or(|(_, b)| worst < b) {
+            best = Some((i, worst));
+        }
+    }
+    Ok(best)
+}
+
+/// The intersection of two enclosures of one point set (each holds it, so they meet).
+fn v3_meet(a: V3<Ivl>, b: V3<Ivl>) -> V3<Ivl> {
+    let meet = |x: Ivl, y: Ivl| {
+        let (lo, hi) = (x.lo.max(y.lo), x.hi.min(y.hi));
+        if lo <= hi {
+            Ivl::new(lo, hi)
+        } else {
+            x
+        }
+    };
+    V3 {
+        x: meet(a.x, b.x),
+        y: meet(a.y, b.y),
+        z: meet(a.z, b.z),
+    }
+}
+
 /// The part of a face's surface to refit: the box of its trims, grown by
 /// [`DOMAIN_MARGIN`] of its size on every side as far as the surface reaches, else the
 /// surface's whole domain.
@@ -844,8 +1195,30 @@ fn ruled_image(
     };
     let ([x0, y0, z0], [x1, y1, z1]) = (first.lo, first.hi);
     let p_box: Box3 = [(x0, x1), (y0, y1), (z0, z1)];
-    let Some((dirs, lip)) = map.straight_directions(k, p_box)? else {
-        return Ok(None);
+    // A map that keeps a whole family of directions: the one nearest each way the surface
+    // runs straight.
+    let (dirs, lip) = if let Some(kept) = map.straight_directions(k, p_box)? {
+        kept
+    } else {
+        let (mut dirs, mut lip) = (Vec::new(), 0.0_f64);
+        for form in &forms {
+            let Some(&d) = form.deltas.first() else {
+                continue;
+            };
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if !(len.is_finite() && len > 0.0) {
+                continue;
+            }
+            let dir = [d[0] / len, d[1] / len, d[2] / len];
+            if let Some((kept, l)) = map.straight_direction_near(k, p_box, dir)? {
+                dirs.push(kept);
+                lip = lip.max(l);
+            }
+        }
+        if dirs.is_empty() {
+            return Ok(None);
+        }
+        (dirs, lip)
     };
 
     // Try each kept direction against each way the surface runs straight.
@@ -1388,12 +1761,16 @@ fn surface_cell_taylor3_bound(
         return Ok(None);
     };
     let (u_mid, v_mid) = (Ivl::from(um), Ivl::from(vm));
-    let (Some(om), Some(fm)) = (orig.jet_ivl(u_mid, v_mid, 2)?, fit.jet_ivl(u_mid, v_mid, 2)?)
-    else {
+    let (Some(om), Some(fm)) = (
+        orig.jet_ivl(u_mid, v_mid, 2)?,
+        fit.jet_ivl(u_mid, v_mid, 2)?,
+    ) else {
         return Ok(Some(f64::INFINITY));
     };
-    let (Some(oc), Some(fc)) = (orig.jet_ivl(u_ivl, v_ivl, 3)?, fit.jet_ivl(u_ivl, v_ivl, 3)?)
-    else {
+    let (Some(oc), Some(fc)) = (
+        orig.jet_ivl(u_ivl, v_ivl, 3)?,
+        fit.jet_ivl(u_ivl, v_ivl, 3)?,
+    ) else {
         return Ok(Some(f64::INFINITY));
     };
     let cell_box = [
@@ -1864,6 +2241,28 @@ fn keep_trims_in_domain(k: &Kernel, b: &mut Brep, faces: &BTreeSet<FaceId>) -> R
         }
     }
     Ok(())
+}
+
+/// The first use of each seam edge of face `f`: an edge the face's loops use twice.
+fn seam_uses(b: &Brep, f: FaceId) -> Result<Vec<(crate::topology::EdgeuseId, EdgeId)>> {
+    let mut uses: Vec<(crate::topology::EdgeuseId, EdgeId)> = Vec::new();
+    for l in crate::topology::face::p2::loops(b, f, false, None)? {
+        let Some(lu) = b.loop_(l)?.loopuse else {
+            continue;
+        };
+        for eu in crate::topology::loopuse::edgeuses(b, lu, None, None)? {
+            if let Some(e) = b.edgeuse(eu)?.edge {
+                uses.push((eu, e));
+            }
+        }
+    }
+    let mut out: Vec<(crate::topology::EdgeuseId, EdgeId)> = Vec::new();
+    for &(eu, e) in &uses {
+        if uses.iter().filter(|(_, o)| *o == e).count() == 2 && !out.iter().any(|(_, o)| *o == e) {
+            out.push((eu, e));
+        }
+    }
+    Ok(out)
 }
 
 /// The control points of a trim (`x y z w` as stored: homogeneous with a weight, or plain with
@@ -2390,6 +2789,10 @@ fn curve_jet2_ivl(curve: &Curve, t: Ivl) -> Result<Option<CurveJet2>> {
         return Ok(None);
     };
     Ok((v3_finite(p) && v3_finite(d1) && v3_finite(d2)).then_some((p, d1, d2)))
+}
+
+fn v3_to_box(v: V3<Ivl>) -> Box3 {
+    [(v.x.lo, v.x.hi), (v.y.lo, v.y.hi), (v.z.lo, v.z.hi)]
 }
 
 fn box_to_v3(b: Box3) -> V3<Ivl> {
