@@ -1075,6 +1075,7 @@ pub(super) fn placement_local_feature(doc: &Document, f: &Feature, before: &Mode
         | FeatureKind::SurfaceRebuild { .. }
         | FeatureKind::SurfaceMorph { .. }
         | FeatureKind::BendBody { .. }
+        | FeatureKind::TwistBody { .. }
         | FeatureKind::SurfaceTrim { .. }
         | FeatureKind::SurfaceFillet { .. }
         | FeatureKind::SurfaceChamfer { .. }

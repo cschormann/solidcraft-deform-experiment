@@ -63,6 +63,7 @@ pub mod assemble_mode;
 pub mod bend_notes;
 pub mod board_import;
 pub mod body_bend;
+pub mod body_twist;
 pub mod bom;
 pub mod browser;
 pub mod cam;

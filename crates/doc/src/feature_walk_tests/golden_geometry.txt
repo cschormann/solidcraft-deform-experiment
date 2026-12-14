@@ -279,6 +279,8 @@ surface_morph
   face points: [0, 0, 0]
 bend_body
   moves: axis.geo.at[0], axis.geo.at[1], axis.geo.at[2], plane.axis_dir[0], plane.axis_dir[1], plane.axis_origin[0], plane.axis_origin[1], plane.axis_origin[2]
+twist_body
+  moves: axis.geo.at[0], axis.geo.at[1], axis.geo.at[2]
 unstitch
   moves: faces[0][0], faces[0][1], faces[0][2]
 reverse_normal

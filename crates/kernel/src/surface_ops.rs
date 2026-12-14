@@ -65,6 +65,18 @@ pub fn bend_body(target: &Body, options: &adapter::services::bend::BendOptions) 
     crate::held_kernel::reran("bend", || adapter::bend_body(target, options))
 }
 
+/// `target` twisted about an axis as `options` say ([`adapter::twist_body`]).
+///
+/// # Errors
+/// The run was cancelled, or the kernel's refusal (a fit it cannot certify within the
+/// tolerance).
+pub fn twist_body(target: &Body, options: &adapter::services::twist::TwistOptions) -> Result<Body> {
+    if adapter::watch::cancelled() {
+        return Err(adapter::watch::cancelled_error("twist"));
+    }
+    crate::held_kernel::reran("twist", || adapter::twist_body(target, options))
+}
+
 /// Morph `target` by mapping `base`'s face `base_face` onto `control`'s face `control_face`
 /// ([`adapter::morph_surface`]).
 ///

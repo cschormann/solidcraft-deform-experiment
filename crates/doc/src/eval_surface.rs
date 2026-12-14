@@ -1252,6 +1252,72 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             Ok(())
         }
+        FeatureKind::TwistBody { bodies, axis, start, length, angle, tolerance } => {
+            let start = val(vals, start, Kind::Length)?;
+            let len = val(vals, length, Kind::Length)?;
+            let ang = val(vals, angle, Kind::Angle)?;
+            let tol = val(vals, tolerance, Kind::Length)?;
+            if !start.is_finite() {
+                return Err(DocError::Invalid("Twist: the start must be a finite distance".into()));
+            }
+            if !(len.is_finite() && len > 0.0) {
+                return Err(DocError::Invalid("Twist: the length must be above zero".into()));
+            }
+            if !ang.is_finite() {
+                return Err(DocError::Invalid("Twist: the angle must be finite".into()));
+            }
+            if !(tol.is_finite() && tol > 0.0) {
+                return Err(DocError::Invalid("Twist: the tolerance must be above zero".into()));
+            }
+            if bodies.is_empty() {
+                return Err(DocError::Invalid("Twist: no bodies to twist".into()));
+            }
+            // The axis line, in the feature's component frame.
+            let (axis_origin, axis_dir) = match axis {
+                crate::AxisRef::World { axis } => match axis.to_ascii_uppercase().as_str() {
+                    "X" => (Vec3::ZERO, Vec3::X),
+                    "Y" => (Vec3::ZERO, Vec3::Y),
+                    "Z" => (Vec3::ZERO, Vec3::Z),
+                    other => return Err(DocError::Unknown(format!("axis `{other}`"))),
+                },
+                crate::AxisRef::Line { origin, dir } => (point(vals, origin)?, dir.0),
+                crate::AxisRef::Model { geo } => {
+                    let state = super::axis_state(doc, st, f.component, axis)?;
+                    crate::construct::model_axis_in(Some(doc), &state, geo, f.component)?
+                }
+                crate::AxisRef::Construction { name } => construction_axis_in(Some(doc), st, name.as_ref(), f.component)?,
+                crate::AxisRef::SketchLine { curve, sketch: Some(owner) } => {
+                    let solved = super::require_sketch(doc, st, *owner, "sketch")?;
+                    sketch_line_world(&sketch_in_feature_frame(doc, solved, f.component)?, curve)?
+                }
+                crate::AxisRef::SketchLine { sketch: None, .. } | crate::AxisRef::SketchAxis { .. } => {
+                    return Err(DocError::Invalid(
+                        "Twist: the axis must be a world axis, a construction axis, a line of a sketch, an edge of the model or a line".into(),
+                    ));
+                }
+            };
+            let axis_dir = crate::unit_direction(axis_dir).ok_or_else(|| DocError::Invalid("Twist: the axis has no direction".into()))?;
+            let first = axis_origin + axis_dir * start;
+            let comp_world = doc.component_transform(f.component);
+            for name in bodies {
+                let i = st.bodies.iter().position(|b| &b.name == name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
+                let Some(mb) = st.bodies.get(i).cloned() else {
+                    return Err(DocError::Invalid("body".into()));
+                };
+                // The axis in the body's own frame.
+                let m = doc.component_transform(doc.model_body_component(&mb));
+                let body_world = doc.model_body_offset(&mb).map(|o| crate::mat_mul(&m, o)).unwrap_or(m);
+                let inv = crate::mat_inverse(&body_world).ok_or_else(|| DocError::Invalid("Twist: the body's placement cannot be inverted".into()))?;
+                let o = crate::apply_point(&inv, crate::apply_point(&comp_world, first));
+                let a = crate::apply_vector(&inv, crate::apply_vector(&comp_world, axis_dir));
+                let opts = kernel::services::twist::TwistOptions { origin: [o.x, o.y, o.z], axis: [a.x, a.y, a.z], length: len, angle: ang, tolerance: tol };
+                let twisted = kernel::twist_body(&mb.body, &opts)?;
+                if let Some(slot) = st.bodies.get_mut(i) {
+                    *slot = ModelBody { sheet: mb.sheet, component: mb.component, ..ModelBody::new(mb.name, twisted, mb.feature) };
+                }
+            }
+            Ok(())
+        }
         FeatureKind::SurfaceMidsurface {
             body,
             faces,

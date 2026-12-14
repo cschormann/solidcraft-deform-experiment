@@ -344,6 +344,20 @@ pub fn bend_body(target: &Body, options: &solidcore_ops::bend::BendOptions) -> R
     Body::from_record(record)
 }
 
+/// `target` twisted about an axis as `options` say, through [`solidcore_ops::twist::twist_body`].
+pub fn twist_body(target: &Body, options: &solidcore_ops::twist::TwistOptions) -> Result<Body> {
+    if crate::watch::cancelled() {
+        return Err(crate::watch::cancelled_error("twist"));
+    }
+    target.require_brep("Twist")?;
+    let record = crate::guard("Twist", || {
+        // Closed: the result becomes a record here and SolidCraft checks the feature's body itself
+        solidcore_ops::twist::twist_body(target.record(), options, solidcore_ops::Contract::Closed)
+            .map_err(|e| KernelError::Failed(format!("Twist: {e}")))
+    })?;
+    Body::from_record(record)
+}
+
 /// `body` with the history `h` over operands of `counts` faces and edges when its order is the
 /// record's, else with none.
 fn with_history(body: Body, same_order: bool, h: History, counts: &[(usize, usize)]) -> Result<Body> {

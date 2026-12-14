@@ -4151,6 +4151,23 @@ pub enum FeatureKind {
         #[walk(length = "Tolerance")]
         tolerance: Expr,
     },
+    /// Twist bodies about an axis (`body.twist`): from the point `start` along `axis` from the
+    /// axis's own origin, each slice square to the axis turns about it by an angle growing evenly
+    /// to `angle` (right-handed about the axis) over `length`. Before the start nothing moves;
+    /// past the end the body turns rigidly by `angle`. Faces crossing the start or end plane are
+    /// split there; faces and edges are refitted within `tolerance`.
+    TwistBody {
+        bodies: Vec<BodyName>,
+        axis: AxisRef,
+        #[walk(length = "Start")]
+        start: Expr,
+        #[walk(length = "Length")]
+        length: Expr,
+        #[walk(angle = "Angle")]
+        angle: Expr,
+        #[walk(length = "Tolerance")]
+        tolerance: Expr,
+    },
     /// A surface body trimmed by a plane, a complete bounded sheet (`tool_body`), a face of a
     /// body (`tool`, its surface extended), or sketch curves swept onto it (`curves`). A sheet
     /// keeps the connected region of `keep`; a plane or face keeps its side. With `keep_more`,
@@ -5837,6 +5854,7 @@ impl FeatureKind {
             FeatureKind::SurfaceRebuild { .. } => "RebuildFeature",
             FeatureKind::SurfaceMorph { .. } => "MorphFeature",
             FeatureKind::BendBody { .. } => "BendBodyFeature",
+            FeatureKind::TwistBody { .. } => "TwistBodyFeature",
             FeatureKind::Stitch { .. } => "StitchFeature",
             FeatureKind::Thicken { .. } => "ThickenFeature",
             FeatureKind::SurfaceTrim { .. } => "TrimFeature",
@@ -5958,6 +5976,7 @@ impl FeatureKind {
             FeatureKind::SurfaceRebuild { .. } => "surface_rebuild",
             FeatureKind::SurfaceMorph { .. } => "surface_morph",
             FeatureKind::BendBody { .. } => "bend_body",
+            FeatureKind::TwistBody { .. } => "twist_body",
             FeatureKind::SurfaceTrim { .. } => "surface_trim",
             FeatureKind::SurfaceFillet { .. } => "surface_fillet",
             FeatureKind::SurfaceChamfer { .. } => "surface_chamfer",
@@ -6193,6 +6212,7 @@ impl FeatureKind {
             FeatureKind::SurfaceRebuild { .. } => DefaultFeatureKind::Rebuild,
             FeatureKind::SurfaceMorph { .. } => DefaultFeatureKind::Morph,
             FeatureKind::BendBody { .. } => DefaultFeatureKind::Bend,
+            FeatureKind::TwistBody { .. } => DefaultFeatureKind::Twist,
             FeatureKind::Stitch { .. } => DefaultFeatureKind::Stitch,
             FeatureKind::Thicken { .. } => DefaultFeatureKind::Thicken,
             FeatureKind::SurfaceTrim { .. } => DefaultFeatureKind::Trim,
@@ -6351,6 +6371,7 @@ define_default_feature_kinds!(
     Rebuild => ("Rebuild", "feature_name.Rebuild", Some("cmd.surface_rebuild")),
     Morph => ("Morph", "feature_name.Morph", Some("cmd.surface.morph")),
     Bend => ("Bend", "feature_name.Bend", Some("cmd.body.bend")),
+    Twist => ("Twist", "feature_name.Twist", Some("cmd.body.twist")),
     Stitch => ("Stitch", "feature_name.Stitch", Some("cmd.surface_stitch")),
     Thicken => ("Thicken", "feature_name.Thicken", Some("cmd.surface_thicken")),
     Trim => ("Trim", "feature_name.Trim", Some("ui.trim")),
