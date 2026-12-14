@@ -52,6 +52,7 @@ fn bend_body(s: &mut Session, p: &Value) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::disallowed_methods)]
     use crate::Session;
     use serde_json::{Value, json};
 

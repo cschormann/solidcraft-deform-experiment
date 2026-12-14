@@ -1217,7 +1217,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                     let state = super::axis_state(doc, st, f.component, axis)?;
                     crate::construct::model_axis_in(Some(doc), &state, geo, f.component)?.1
                 }
-                crate::AxisRef::Construction { name } => construction_axis_in(Some(doc), st, name.as_ref(), f.component)?.1,
+                crate::AxisRef::Construction { feature } => construction_axis_in(Some(doc), st, *feature, f.component)?.1,
                 crate::AxisRef::SketchLine { .. } | crate::AxisRef::SketchAxis { .. } => {
                     return Err(DocError::Invalid(
                         "Bend: the axis must be a world axis, a construction axis, an edge of the model or a direction".into(),
@@ -1286,7 +1286,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                     let state = super::axis_state(doc, st, f.component, axis)?;
                     crate::construct::model_axis_in(Some(doc), &state, geo, f.component)?
                 }
-                crate::AxisRef::Construction { name } => construction_axis_in(Some(doc), st, name.as_ref(), f.component)?,
+                crate::AxisRef::Construction { feature } => construction_axis_in(Some(doc), st, *feature, f.component)?,
                 crate::AxisRef::SketchLine { curve, sketch: Some(owner) } => {
                     let solved = super::require_sketch(doc, st, *owner, "sketch")?;
                     sketch_line_world(&sketch_in_feature_frame(doc, solved, f.component)?, curve)?

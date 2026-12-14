@@ -346,7 +346,7 @@ fn raise(base: Sym, e: Sym) -> Result<Sym, DocError> {
             if !(b.unitless() && b.v > 0.0) {
                 return Err(DocError::Expr("a power of u needs a positive, unit-less base".into()));
             }
-            Ok(Sym::Of(e.times(Law::constant(b.v.ln())).apply("exp").ok_or_else(|| corner("exp"))?, [0; 3]))
+            Ok(Sym::Of(e.times(Law::constant(b.v.det_ln())).apply("exp").ok_or_else(|| corner("exp"))?, [0; 3]))
         }
         (Sym::Of(l, dims), Sym::Num(e)) => {
             if !e.unitless() {
@@ -417,7 +417,7 @@ fn apply(f: &str, args: Vec<Sym>, d: Defaults) -> Result<Sym, DocError> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::disallowed_methods)]
     use super::*;
 
     fn law(s: &str) -> Result<Law, DocError> {
