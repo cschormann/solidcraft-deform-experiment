@@ -8,6 +8,7 @@
 //! [`solidcore_record::brep::Brep`]; all geometric computation lives in `solidcore`.
 
 use solidcore::deform::{deform_brep, DeformOptions, TwistMap};
+pub use solidcore::deform::{Continuity, Law};
 use solidcore_convert::brep::{to_kernel, to_record, Unsupported};
 use solidcore_record::brep::Brep as Record;
 use solidcore_record::brep::Surface as RecordSurface;
@@ -27,8 +28,13 @@ pub struct TwistOptions {
     pub axis: [f64; 3],
     /// How far along the axis the twist runs, in millimetres.
     pub length: f64,
-    /// The angle the end turns by, in radians, right-handed about `axis`.
+    /// The angle the end turns by, in radians, right-handed about `axis` (for the even and
+    /// eased laws; a formula's angle at `u` is `angle` times its value there).
     pub angle: f64,
+    /// How the angle grows along the twist: a smooth law over `u`, from 0 at the start to 1 at
+    /// the end ([`Law::even`] for an even twist, [`Law::eased`] to ease either end, or a
+    /// formula).
+    pub profile: Law,
     /// Refitting tolerance in millimetres.
     pub tolerance: f64,
 }
@@ -51,8 +57,14 @@ pub fn twist_body(target: &Record, options: &TwistOptions, contract: Contract) -
     if !(options.tolerance.is_finite() && options.tolerance > 0.0) {
         return Err(Error::Argument);
     }
-    let map = TwistMap::new(options.origin, options.axis, options.length, options.angle)
-        .map_err(status)?;
+    let map = TwistMap::with_law(
+        options.origin,
+        options.axis,
+        options.length,
+        options.angle,
+        options.profile.clone(),
+    )
+    .map_err(status)?;
     let split = split_at_ends(target, &map)?;
     let target = split.as_ref().unwrap_or(target);
     let mut refusal: Option<Error> = None;

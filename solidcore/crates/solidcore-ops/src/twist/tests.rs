@@ -21,6 +21,7 @@ fn quarter_turn_over_10() -> TwistOptions {
         axis: [0.0, 0.0, 1.0],
         length: 10.0,
         angle: std::f64::consts::FRAC_PI_2,
+        profile: Law::even(),
         tolerance: TOL,
     }
 }
@@ -167,4 +168,72 @@ fn a_round_bar_twists_half_a_turn() {
     valid("half turn", &r);
     let v = std::f64::consts::PI * 9.0 * 20.0;
     assert!(rel(r.volume(1e-8).unwrap(), v) < 1e-5);
+}
+
+/// An eased twist (curvature-continuous at both ends) of a 4 x 4 bar, a quarter turn over its
+/// middle 10 mm: valid, its volume kept, and its top turned a quarter turn like an even twist's.
+#[test]
+fn an_eased_bar_keeps_its_volume_and_turns_its_end() {
+    let bar = make_box([-2.0, -2.0, -10.0], [4.0, 4.0, 30.0]).unwrap();
+    let options = TwistOptions {
+        profile: Law::eased(Continuity::Curvature, Continuity::Curvature),
+        ..quarter_turn_over_10()
+    };
+    let (r, rec) = twisted(&bar, &options);
+    valid("eased bar", &r);
+    assert!(rel(r.volume(1e-8).unwrap(), 480.0) < 1e-5);
+    // a quarter turn takes (2, 2) to (-2, 2); the bottom has not moved
+    assert!(has_vertex(&rec, [-2.0, 2.0, 20.0]));
+    assert!(has_vertex(&rec, [2.0, 2.0, -10.0]));
+}
+
+/// The cuff: `(2u - 1)³` times an eighth of a turn. No twist in the middle; before the start
+/// the bar has turned an eighth of a turn back, past the end an eighth forward, each rigidly.
+#[test]
+fn a_cuff_formula_turns_its_ends_opposite_ways() {
+    let bar = make_box([-2.0, -2.0, -10.0], [4.0, 4.0, 30.0]).unwrap();
+    let cuff = Law::var()
+        .times(Law::constant(2.0))
+        .minus(Law::constant(1.0))
+        .powi(3);
+    let options = TwistOptions {
+        angle: std::f64::consts::FRAC_PI_4,
+        profile: cuff,
+        ..quarter_turn_over_10()
+    };
+    let (r, rec) = twisted(&bar, &options);
+    valid("cuff", &r);
+    assert!(rel(r.volume(1e-8).unwrap(), 480.0) < 1e-5);
+    let d = 2.0 * std::f64::consts::SQRT_2;
+    // (2, 2) turned back an eighth of a turn is (2√2, 0); forward, (0, 2√2)
+    assert!(has_vertex(&rec, [d, 0.0, -10.0]));
+    assert!(has_vertex(&rec, [0.0, d, 20.0]));
+}
+
+/// A round bar eased at both ends (tangent-continuous), half a turn over 10 mm: its round face
+/// that closes on itself comes out valid with the volume kept.
+#[test]
+fn an_eased_round_bar_twists_half_a_turn() {
+    let bar = make_cylinder([0.0, 0.0, -5.0], 3.0, 20.0).unwrap();
+    let options = TwistOptions {
+        angle: std::f64::consts::PI,
+        profile: Law::eased(Continuity::Tangent, Continuity::Tangent),
+        ..quarter_turn_over_10()
+    };
+    let (r, _) = twisted(&bar, &options);
+    valid("eased round bar", &r);
+    let v = std::f64::consts::PI * 9.0 * 20.0;
+    assert!(rel(r.volume(1e-8).unwrap(), v) < 1e-5);
+}
+
+/// A formula that is not smooth all along the twist is refused.
+#[test]
+fn refuses_a_rough_formula() {
+    let bar = make_box([0.0; 3], [1.0; 3]).unwrap();
+    let (rec, _) = bar.to_record().unwrap();
+    let options = TwistOptions {
+        profile: Law::var().apply("sqrt").unwrap(),
+        ..quarter_turn_over_10()
+    };
+    assert!(twist_body(&rec, &options, Contract::Proved).is_err());
 }

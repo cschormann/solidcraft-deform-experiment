@@ -4152,9 +4152,10 @@ pub enum FeatureKind {
         tolerance: Expr,
     },
     /// Twist bodies about an axis (`body.twist`): from the point `start` along `axis` from the
-    /// axis's own origin, each slice square to the axis turns about it by an angle growing evenly
-    /// to `angle` (right-handed about the axis) over `length`. Before the start nothing moves;
-    /// past the end the body turns rigidly by `angle`. Faces crossing the start or end plane are
+    /// axis's own origin, each slice square to the axis turns about it by an angle growing to
+    /// `angle` (right-handed about the axis) over `length`: evenly, eased at the ends as
+    /// `continuity` says, or as `formula` says. Before the start and past the end the body turns
+    /// rigidly, by the angle there. Faces crossing the start or end plane are
     /// split there; faces and edges are refitted within `tolerance`.
     TwistBody {
         bodies: Vec<BodyName>,
@@ -4167,6 +4168,17 @@ pub enum FeatureKind {
         angle: Expr,
         #[walk(length = "Tolerance")]
         tolerance: Expr,
+        /// How smoothly the twist starts and ends (`format/pending/twist-body.rs`): `g0`, an
+        /// even twist with a crease at each end (twists saved before it); `g1`, the twist grows
+        /// from nothing (tangent); `g2`, from nothing at no rate either (curvature). Set aside
+        /// by a `formula`.
+        #[serde(default = "loft_plain_continuity", skip_serializing_if = "loft_continuity_is_plain")]
+        continuity: [Continuity; 2],
+        /// How the angle grows along the twist instead, as a formula in `u` (0 where the twist
+        /// starts, 1 where it ends) whose value is a share of `angle` (`expr::twist_law`): `u` is
+        /// the even twist, `(2*u - 1)^3` a cuff. It may read parameters.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        formula: Option<String>,
     },
     /// A surface body trimmed by a plane, a complete bounded sheet (`tool_body`), a face of a
     /// body (`tool`, its surface extended), or sketch curves swept onto it (`curves`). A sheet

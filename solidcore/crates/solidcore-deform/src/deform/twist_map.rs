@@ -1,27 +1,33 @@
 //! The twist of a body about an axis ([`TwistMap`]): each slice square to the axis turns about it
-//! rigidly, by an angle that grows evenly from nothing at the start of the twist to its whole
-//! angle at the end. Material before the start stays where it is, and material past the end
-//! turns rigidly by the whole angle.
+//! rigidly, by an angle that follows a smooth law along the twist: evenly from nothing at the
+//! start to its whole angle at the end ([`Law::even`]), eased at either end
+//! ([`Law::eased`]), or any smooth formula. Material before the start turns rigidly by the
+//! law's angle at the start (nothing, for the even and eased laws), and material past the end
+//! by its angle at the end.
 //!
 //! The frame: a point `o` on the axis where the twist starts, the axis' unit direction `a`, and
 //! two unit vectors `e1`, `e2` square to it with `e1 x e2 = a`. A point `p` with local
 //! coordinates `x = e1.(p - o)`, `y = e2.(p - o)`, `z = a.(p - o)` goes to
 //!
 //! ```text
-//! p' = o + (x cos θ - y sin θ) e1 + (x sin θ + y cos θ) e2 + z a,   θ = k clamp(z, 0, L)
+//! p' = o + (x cos θ - y sin θ) e1 + (x sin θ + y cos θ) e2 + z a,   θ = A f(clamp(z, 0, L) / L)
 //! ```
 //!
-//! with `L` the twist's length and `k = angle / L` its rate. The map keeps volumes (its
-//! Jacobian determinant is 1) and is one to one, so a twist never folds a part into itself.
+//! with `L` the twist's length, `A` its angle and `f` its law. The map keeps volumes (its
+//! Jacobian determinant is 1) and is one to one whatever the law, so a twist never folds a
+//! part into itself.
 //!
-//! The clamp leaves a crease in the image at the planes `z = 0` and `z = L`, where the rate
-//! jumps. A face that crosses one of them has a kinked image no smooth fit follows; the caller
+//! The clamp leaves a crease in the image at the planes `z = 0` and `z = L` where the rate
+//! jumps (where the law's slope is not zero), and a jump in curvature where only its
+//! curvature is not. A face that crosses one of them has a kinked image no smooth fit follows; the caller
 //! splits the body's faces at the two planes first (`solidcore_ops::twist`). Each face then
 //! lies in one of three pieces, before, within or after the twist, and is mapped by that
 //! piece's own smooth map ([`SpaceMap::pieces`]), which agrees with the twist on the face.
 
-use crate::blend::fillet_section::interval::{sin_cos_certified, Ivl};
+use crate::blend::fillet_section::interval::Ivl;
 use crate::curve::curve::p2::Curve;
+use crate::deform::law::bounded_sin_cos as sin_cos_certified;
+use crate::deform::law::Law;
 use crate::deform::{
     Box3, Hessian3, JetEnclosure, SecondJetEnclosure, SpaceMap, Third3, ThirdJetEnclosure,
 };
@@ -34,6 +40,7 @@ use crate::math::{det, Point3, Vec3};
 use crate::nurbs::curve_enclosure::NurbsCurve;
 use crate::nurbs::knots::Side;
 use crate::surface::surface::p2::{Surface, SurfaceKind};
+use std::sync::Arc;
 
 const OP: &str = "deform::twist";
 
@@ -66,23 +73,29 @@ enum Piece {
     /// The whole twist: still before the start, twisting between start and end, turned by the
     /// whole angle after the end.
     Whole,
-    /// Before the start: unchanged.
+    /// Before the start: turned rigidly by the law's angle at the start.
     Before,
-    /// The even twist `θ = k z`, everywhere (it is the twist between start and end).
+    /// The twist `θ = A f(z / L)` unclamped, wherever the law is defined (it is the twist
+    /// between start and end).
     Within,
-    /// After the end: turned rigidly by the whole angle.
+    /// After the end: turned rigidly by the law's angle at the end.
     After,
 }
 
 /// The twist of space about an axis (module docs).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TwistMap {
     origin: [f64; 3],
     /// Columns of the frame: `e1`, `e2`, `a` (the axis).
     basis: [[f64; 3]; 3],
     length: f64,
-    /// Radians per millimetre along the axis.
-    rate: f64,
+    /// The angle `A` the law scales (radians).
+    angle: f64,
+    /// The law `f`, over `u = z / L`.
+    profile: Arc<Law>,
+    /// `A f(0)` and `A f(1)`: the turns before the start and past the end.
+    start_angle: f64,
+    end_angle: f64,
     piece: Piece,
 }
 
@@ -136,6 +149,25 @@ impl TwistMap {
     /// [`SolidError::InvalidInput`] for a non-finite or out-of-range input, a zero axis, a
     /// length not above zero, or an angle of more than [`MAX_TURNS`] turns.
     pub fn new(origin: [f64; 3], axis: [f64; 3], length: f64, angle: f64) -> Result<Self> {
+        Self::with_law(origin, axis, length, angle, Law::even())
+    }
+
+    /// The twist about the axis through `origin` along `axis`, starting at `origin`, whose
+    /// angle at `z` along it is `angle f(z / length)` with `f` the law `profile`, held at its
+    /// ends' values before the start and past the end.
+    ///
+    /// # Errors
+    ///
+    /// As [`TwistMap::new`], and for a law that is not defined or not smooth (its first three
+    /// derivatives bounded) somewhere from `u = 0` to `u = 1`, nested too deeply, or turning by
+    /// more than [`MAX_TURNS`] turns.
+    pub fn with_law(
+        origin: [f64; 3],
+        axis: [f64; 3],
+        length: f64,
+        angle: f64,
+        profile: Law,
+    ) -> Result<Self> {
         if !finite3(origin) || !finite3(axis) {
             return Err(SolidError::invalid_input(
                 OP,
@@ -172,11 +204,45 @@ impl TwistMap {
             [e1[1], e2[1], a[1]],
             [e1[2], e2[2], a[2]],
         ];
+        if !profile.is_shallow() {
+            return Err(SolidError::invalid_input(
+                OP,
+                "the twist's formula is nested too deeply",
+            ));
+        }
+        if profile.first_rough(0.0, 1.0).is_some() {
+            return Err(SolidError::invalid_input(
+                OP,
+                "the twist's formula is not defined, or not smooth, somewhere from u = 0 to 1",
+            ));
+        }
+        let most = (0..64_u32)
+            .map(|i| {
+                let u = Ivl::new(f64::from(i) / 64.0, f64::from(i + 1) / 64.0);
+                profile.jet(u).map_or(f64::INFINITY, |j| j.v.mag())
+            })
+            .fold(0.0_f64, f64::max);
+        let turn = most * angle.abs();
+        if turn.is_nan() || turn > MAX_TURNS * std::f64::consts::TAU {
+            return Err(SolidError::invalid_input(
+                OP,
+                "the twist turns too far somewhere along it",
+            ));
+        }
+        let (Some(f0), Some(f1)) = (profile.value(0.0), profile.value(1.0)) else {
+            return Err(SolidError::invalid_input(
+                OP,
+                "the twist's formula is not defined at its ends",
+            ));
+        };
         Ok(Self {
             origin,
             basis,
             length,
-            rate: angle / length,
+            angle,
+            profile: Arc::new(profile),
+            start_angle: angle * f0,
+            end_angle: angle * f1,
             piece: Piece::Whole,
         })
     }
@@ -219,7 +285,10 @@ impl TwistMap {
 
     /// This twist's map for one piece.
     fn as_piece(&self, piece: Piece) -> Self {
-        Self { piece, ..*self }
+        Self {
+            piece,
+            ..self.clone()
+        }
     }
 
     /// The axis' unit direction.
@@ -271,14 +340,41 @@ impl TwistMap {
         }))
     }
 
-    /// The angle at axial coordinate `z`.
+    /// The angle at axial coordinate `z` (not a number where the law is not defined).
     fn angle_at(&self, z: f64) -> f64 {
+        let within = |z: f64| {
+            self.profile
+                .value(z / self.length)
+                .map_or(f64::NAN, |f| self.angle * f)
+        };
         match self.piece {
-            Piece::Before => 0.0,
-            Piece::Within => self.rate * z,
-            Piece::After => self.rate * self.length,
-            Piece::Whole => self.rate * z.clamp(0.0, self.length),
+            Piece::Before => self.start_angle,
+            Piece::Within => within(z),
+            Piece::After => self.end_angle,
+            Piece::Whole => {
+                if z <= 0.0 {
+                    self.start_angle
+                } else if z >= self.length {
+                    self.end_angle
+                } else {
+                    within(z)
+                }
+            }
         }
+    }
+
+    /// The angle `θ = A f(z / L)` and its first three derivatives along the axis over `z`,
+    /// enclosed (the law unclamped); `None` where the law is not defined.
+    fn theta_jet(&self, z: Ivl) -> Option<[Ivl; 4]> {
+        let l = Ivl::from(self.length);
+        let j = self.profile.jet(z / l)?;
+        let a = Ivl::from(self.angle);
+        Some([
+            a * j.v,
+            a * j.d1 / l,
+            a * j.d2 / (l * l),
+            a * j.d3 / (l * l * l),
+        ])
     }
 
     /// The single piece this map is over axial coordinates `z`: its own, or for the whole twist
@@ -296,19 +392,17 @@ impl TwistMap {
     /// The angle and the rate (`dθ/dz`) over axial coordinates `z`, enclosed: for a box that
     /// crosses a plane the rate jumps at, the hull of the rates on both sides, which still
     /// encloses every difference quotient (the map is continuous and smooth piece by piece).
-    fn angle_rate(&self, z: Ivl) -> (Ivl, Ivl) {
-        let k = Ivl::from(self.rate);
+    /// `None` where the law is not defined.
+    fn angle_rate(&self, z: Ivl) -> Option<(Ivl, Ivl)> {
         let zero = Ivl::from(0.0);
         match self.piece_over(z) {
-            Some(Piece::Before) => (zero, zero),
-            Some(Piece::After) => (k * Ivl::from(self.length), zero),
-            Some(Piece::Within) => (k * z, k),
+            Some(Piece::Before) => Some((Ivl::from(self.start_angle), zero)),
+            Some(Piece::After) => Some((Ivl::from(self.end_angle), zero)),
+            Some(Piece::Within) => self.theta_jet(z).map(|[t, t1, ..]| (t, t1)),
             Some(Piece::Whole) | None => {
                 let clamped = Ivl::new(z.lo.clamp(0.0, self.length), z.hi.clamp(0.0, self.length));
-                (
-                    k * clamped,
-                    Ivl::new(self.rate.min(0.0), self.rate.max(0.0)),
-                )
+                let [t, t1, ..] = self.theta_jet(clamped)?;
+                Some((t, t1.hull(zero)))
             }
         }
     }
@@ -345,13 +439,20 @@ impl TwistMap {
         })
     }
 
-    /// `(sin θ, cos θ, k)` over the local box `x` of a single piece (`None` where it crosses a
-    /// plane the rate jumps at).
-    fn smooth_parts(&self, x: &[Ivl; 3]) -> Option<(Ivl, Ivl, Ivl)> {
-        self.piece_over(x[2])?;
-        let (theta, k) = self.angle_rate(x[2]);
+    /// `(sin θ, cos θ, [θ′, θ″, θ‴])` over the local box `x` of a single piece (`None` where
+    /// it crosses a plane the rate jumps at, or the law is not defined).
+    fn smooth_parts(&self, x: &[Ivl; 3]) -> Option<(Ivl, Ivl, [Ivl; 3])> {
+        let zero = Ivl::from(0.0);
+        let (theta, rates) = match self.piece_over(x[2])? {
+            Piece::Before => (Ivl::from(self.start_angle), [zero; 3]),
+            Piece::After => (Ivl::from(self.end_angle), [zero; 3]),
+            Piece::Within | Piece::Whole => {
+                let [t, t1, t2, t3] = self.theta_jet(x[2])?;
+                (t, [t1, t2, t3])
+            }
+        };
         let (s, c) = sin_cos_certified(theta);
-        Some((s, c, k))
+        Some((s, c, rates))
     }
 
     /// The world vector `v` turned about the axis by `theta`.
@@ -411,7 +512,9 @@ impl SpaceMap for TwistMap {
         let Some(x) = self.local_box(p_box) else {
             return Ok(None);
         };
-        let (theta, _) = self.angle_rate(x[2]);
+        let Some((theta, _)) = self.angle_rate(x[2]) else {
+            return Ok(None);
+        };
         let (s, c) = sin_cos_certified(theta);
         let v = self.world([c * x[0] - s * x[1], s * x[0] + c * x[1], x[2]]);
         let [o0, o1, o2] = self.origin;
@@ -427,7 +530,9 @@ impl SpaceMap for TwistMap {
         let Some(x) = self.local_box(p_box) else {
             return Ok(None);
         };
-        let (theta, k) = self.angle_rate(x[2]);
+        let Some((theta, k)) = self.angle_rate(x[2]) else {
+            return Ok(None);
+        };
         let (s, c) = sin_cos_certified(theta);
         let (z, one) = (Ivl::from(0.0), Ivl::from(1.0));
         // Rows: the image's `e1`, `e2`, `a` components; columns: `x`, `y`, `z`.
@@ -451,18 +556,19 @@ impl SpaceMap for TwistMap {
         let Some(x) = self.local_box(p_box) else {
             return Ok(None);
         };
-        let Some((s, c, kk)) = self.smooth_parts(&x) else {
+        let Some((s, c, [k1, k2, _])) = self.smooth_parts(&x) else {
             return Ok(None);
         };
         let z = Ivl::from(0.0);
-        let k2 = kk * kk;
+        let k1sq = k1 * k1;
+        let (sx_cy, cx_sy) = (s * x[0] + c * x[1], c * x[0] - s * x[1]);
         // Local second derivatives of the image's `e1` and `e2` components (the `a` component's
-        // are zero); only their `xz`, `yz` and `zz` entries are not zero:
-        // `x'_xz = -ks`, `x'_yz = -kc`, `x'_zz = -k²(cx - sy)`,
-        // `y'_xz = kc`, `y'_yz = -ks`, `y'_zz = -k²(sx + cy)`.
+        // are zero), with `θ′ = k1`, `θ″ = k2`; only their `xz`, `yz` and `zz` entries are not
+        // zero: `x'_xz = -k1 s`, `x'_yz = -k1 c`, `x'_zz = -k2 (sx + cy) - k1² (cx - sy)`,
+        // `y'_xz = k1 c`, `y'_yz = -k1 s`, `y'_zz = k2 (cx - sy) - k1² (sx + cy)`.
         let local = [
-            (z - kk * s, z - kk * c, z - k2 * (c * x[0] - s * x[1])),
-            (kk * c, z - kk * s, z - k2 * (s * x[0] + c * x[1])),
+            (z - k1 * s, z - k1 * c, z - k2 * sx_cy - k1sq * cx_sy),
+            (k1 * c, z - k1 * s, k2 * cx_sy - k1sq * sx_cy),
         ];
         // World `H_ijl = Σ_p b_ip (xz_p (b_j0 b_l2 + b_j2 b_l0) + yz_p (b_j1 b_l2 + b_j2 b_l1)
         //   + zz_p b_j2 b_l2)`.
@@ -494,18 +600,31 @@ impl SpaceMap for TwistMap {
         let Some(x) = self.local_box(p_box) else {
             return Ok(None);
         };
-        let Some((s, c, kk)) = self.smooth_parts(&x) else {
+        let Some((s, c, [k1, k2, k3])) = self.smooth_parts(&x) else {
             return Ok(None);
         };
         let z = Ivl::from(0.0);
-        let (k2, k3) = (kk * kk, kk * kk * kk);
-        // Local third derivatives, from the second ones above: only those with at least two
-        // `z`s are not zero, and a mixed one is the same in any order:
-        // `x'_xzz = -k²c`, `x'_yzz = k²s`, `x'_zzz = k³(sx + cy)`,
-        // `y'_xzz = -k²s`, `y'_yzz = -k²c`, `y'_zzz = -k³(cx - sy)`.
+        let k1sq = k1 * k1;
+        let (sx_cy, cx_sy) = (s * x[0] + c * x[1], c * x[0] - s * x[1]);
+        let (three_k1k2, k3_less) = (Ivl::from(3.0) * k1 * k2, k3 - k1sq * k1);
+        // Local third derivatives, from the second ones above (`d(sx + cy)/dz = θ′(cx - sy)`,
+        // `d(cx - sy)/dz = -θ′(sx + cy)`): only those with at least two `z`s are not zero, and
+        // a mixed one is the same in any order:
+        // `x'_xzz = -k2 s - k1² c`, `x'_yzz = -k2 c + k1² s`,
+        // `x'_zzz = -(k3 - k1³)(sx + cy) - 3 k1 k2 (cx - sy)`,
+        // `y'_xzz = k2 c - k1² s`, `y'_yzz = -k2 s - k1² c`,
+        // `y'_zzz = (k3 - k1³)(cx - sy) - 3 k1 k2 (sx + cy)`.
         let local = [
-            (z - k2 * c, k2 * s, k3 * (s * x[0] + c * x[1])),
-            (z - k2 * s, z - k2 * c, z - k3 * (c * x[0] - s * x[1])),
+            (
+                z - k2 * s - k1sq * c,
+                k1sq * s - k2 * c,
+                z - k3_less * sx_cy - three_k1k2 * cx_sy,
+            ),
+            (
+                k2 * c - k1sq * s,
+                z - k2 * s - k1sq * c,
+                k3_less * cx_sy - three_k1k2 * sx_cy,
+            ),
         ];
         // World `T_ijlm = Σ_p b_ip (xzz_p S_0 + yzz_p S_1 + zzz_p b_j2 b_l2 b_m2)`, with
         // `S_q = b_jq b_l2 b_m2 + b_j2 b_lq b_m2 + b_j2 b_l2 b_mq`.
@@ -594,7 +713,9 @@ impl SpaceMap for TwistMap {
         let Some(x) = self.local_box(p_box) else {
             return Ok(None);
         };
-        let (_, rate) = self.angle_rate(x[2]);
+        let Some((_, rate)) = self.angle_rate(x[2]) else {
+            return Ok(None);
+        };
         let reach = (Ivl::from(x[0].mag()) * Ivl::from(x[0].mag())
             + Ivl::from(x[1].mag()) * Ivl::from(x[1].mag()))
         .sqrt();
@@ -614,10 +735,12 @@ impl SpaceMap for TwistMap {
     }
 
     /// Two turns about the axis by angles `δ` apart differ by at most `r |δ|` at distance `r`
-    /// from it; a piece's angle differs from the twist's only past the slab it holds:
-    /// before the start the twist turns by up to `k min(z, L)` beyond `z = 0`; within, the
-    /// clamp differs from `k z` by `k (0 - z)` below and `k (z - L)` above; after the end the
-    /// twist falls short of `k L` by up to `k (L - max(z, 0))`.
+    /// from it; a piece's angle differs from the twist's only past the slab it holds, there by
+    /// at most `|A| max|f′| Δu` (the mean value theorem, `f′` over the stretch `Δu` of `u` past
+    /// it): before the start the twist moves on from `f(0)` over `u` from 0 to
+    /// `min(z, L) / L`; within, the law runs on from `f(0)` below the start and `f(1)` past the
+    /// end, where the twist holds them; after the end the twist has not yet reached `f(1)` over
+    /// `u` from `max(z, 0) / L` to 1.
     fn piece_gap(&self, piece: usize, p_box: Box3) -> Option<f64> {
         if self.piece != Piece::Whole {
             return None;
@@ -626,15 +749,21 @@ impl SpaceMap for TwistMap {
         let reach = (Ivl::from(x[0].mag()) * Ivl::from(x[0].mag())
             + Ivl::from(x[1].mag()) * Ivl::from(x[1].mag()))
         .sqrt();
-        let (z, l, k) = (x[2], self.length, Ivl::from(self.rate.abs()));
-        let past = |d: Ivl| Ivl::from(d.hi.max(0.0));
-        let angle = match piece {
-            0 => k * past(Ivl::from(z.hi.min(l))),
-            1 => {
-                k * past(Ivl::from(0.0) - Ivl::from(z.lo))
-                    .max_with(past(Ivl::from(z.hi) - Ivl::from(l)))
+        let (z, l) = (x[2], Ivl::from(self.length));
+        let a = Ivl::from(self.angle.abs());
+        // `|A| max|f′| (u1 - u0)` over `u` from `z0 / L` to `z1 / L` (zero when that is empty).
+        let swing = |z0: f64, z1: f64| -> Option<Ivl> {
+            if z0.is_nan() || z1.is_nan() || z1 <= z0 {
+                return Some(Ivl::from(0.0));
             }
-            2 => k * past(Ivl::from(l) - Ivl::from(z.lo.max(0.0))),
+            let u = Ivl::new(z0, z1) / l;
+            let slope = Ivl::from(self.profile.jet(u)?.d1.mag());
+            Some(a * slope * ((Ivl::from(z1) - Ivl::from(z0)) / l))
+        };
+        let angle = match piece {
+            0 => swing(0.0, z.hi.min(self.length))?,
+            1 => swing(z.lo, 0.0)?.max_with(swing(self.length, z.hi)?),
+            2 => swing(z.lo.max(0.0), self.length)?,
             _ => return None,
         };
         let gap = (angle * reach).hi;
@@ -663,8 +792,9 @@ impl TwistMap {
     ) -> Result<Option<Surface>> {
         let theta = match self.piece {
             Piece::Whole => return Ok(None),
-            Piece::Before => return Ok(Some(surface.clone())),
-            Piece::After => Some(self.rate * self.length),
+            Piece::Before if self.start_angle == 0.0 => return Ok(Some(surface.clone())),
+            Piece::Before => Some(self.start_angle),
+            Piece::After => Some(self.end_angle),
             Piece::Within => None,
         };
         if let Some(theta) = theta {
@@ -732,8 +862,9 @@ impl TwistMap {
     ) -> Result<Option<(Curve, Extent1d)>> {
         let theta = match self.piece {
             Piece::Whole => return Ok(None),
-            Piece::Before => return Ok(Some((curve.clone(), interval))),
-            Piece::After => self.rate * self.length,
+            Piece::Before if self.start_angle == 0.0 => return Ok(Some((curve.clone(), interval))),
+            Piece::Before => self.start_angle,
+            Piece::After => self.end_angle,
             Piece::Within => {
                 // In one slice: its control points all at one `z`.
                 let Some(base) = curve.b_spline_base() else {
@@ -827,13 +958,45 @@ mod tests {
         TwistMap::new([0.5, -1.0, 2.0], [0.3, 1.0, 0.2], 6.0, 1.3).unwrap()
     }
 
+    fn slanted_with(law: Law) -> TwistMap {
+        TwistMap::with_law([0.5, -1.0, 2.0], [0.3, 1.0, 0.2], 6.0, 1.3, law).unwrap()
+    }
+
+    /// The cuff: no twist in the middle, tightening towards both ends, which turn by `∓A`.
+    fn cuff() -> Law {
+        Law::var()
+            .times(Law::constant(2.0))
+            .minus(Law::constant(1.0))
+            .powi(3)
+    }
+
     /// Box, Jacobian, Hessian and third-derivative enclosures over a box inside the twist
     /// contain the map, its differences, and the differences of its Hessian (enclosed at
-    /// single points) at sample points of the box, in every entry.
+    /// single points) at sample points of the box, in every entry: for the even twist, an
+    /// eased one and a formula (whose rate, curvature and third derivative all vary).
     #[test]
     fn enclosures_contain_samples() {
+        for m in [
+            slanted(),
+            slanted_with(Law::eased(
+                crate::deform::law::Continuity::Curvature,
+                crate::deform::law::Continuity::Tangent,
+            )),
+            slanted_with(cuff()),
+            slanted_with(
+                Law::var()
+                    .times(Law::constant(5.0))
+                    .apply("sin")
+                    .unwrap()
+                    .plus(Law::var()),
+            ),
+        ] {
+            enclosures_contain_samples_of(&m);
+        }
+    }
+
+    fn enclosures_contain_samples_of(m: &TwistMap) {
         let k = Kernel::default();
-        let m = slanted();
         // a box well inside the twist (z from about 1.3 to 3.4 along the axis)
         let bx: Box3 = [(1.0, 2.0), (1.0, 2.5), (2.0, 3.0)];
         let x = m.local_box(bx).unwrap();
@@ -850,6 +1013,12 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .1
+        };
+        let third_at = |q: [f64; 3]| {
+            m.enclose_third_jet(&k, [(q[0], q[0]), (q[1], q[1]), (q[2], q[2])])
+                .unwrap()
+                .unwrap()
+                .2
         };
         let mid = |i: (f64, f64)| 0.5 * (i.0 + i.1);
         let mut third_nonzero = 0;
@@ -885,6 +1054,12 @@ mod tests {
                                         lo - 1e-6 <= d3 && d3 <= hi + 1e-6,
                                         "T[{row}][{jj}][{kk}][{l}] {d3} not in [{lo}, {hi}]"
                                     );
+                                    // at the point itself the enclosure is all but exact
+                                    let tp = third_at(p)[row][jj][kk][l];
+                                    assert!(
+                                        (mid(tp) - d3).abs() <= 1e-5 * (1.0 + d3.abs()),
+                                        "T[{row}][{jj}][{kk}][{l}] at {p:?}: {d3} vs {tp:?}"
+                                    );
                                     third_nonzero += usize::from(d3.abs() > 1e-4);
                                 }
                             }
@@ -894,6 +1069,54 @@ mod tests {
             }
         }
         assert!(third_nonzero > 0);
+    }
+
+    /// A formula that does not start at zero turns everything before the start by its angle
+    /// there, and everything past the end by its angle at the end; the cuff's middle does not
+    /// turn at all.
+    #[test]
+    fn a_formula_turns_the_ends_by_its_values_there() {
+        let k = Kernel::default();
+        let a = std::f64::consts::FRAC_PI_2;
+        let m = TwistMap::with_law([0.0; 3], [0.0, 0.0, 1.0], 10.0, a, cuff()).unwrap();
+        // before the start: turned by -a, so +x goes to -y
+        assert!(close(
+            m.map_point(&k, Point3::new(2.0, 0.0, -3.0)).unwrap(),
+            [0.0, -2.0, -3.0],
+            1e-12
+        ));
+        // the middle stays
+        assert!(close(
+            m.map_point(&k, Point3::new(2.0, 0.0, 5.0)).unwrap(),
+            [2.0, 0.0, 5.0],
+            1e-12
+        ));
+        // past the end: turned by +a
+        assert!(close(
+            m.map_point(&k, Point3::new(2.0, 0.0, 12.0)).unwrap(),
+            [0.0, 2.0, 12.0],
+            1e-12
+        ));
+        // an eased twist meets the untwisted part with no change in rate: a box a little past
+        // the start is much nearer the piece within than the even twist's (second order)
+        let eased = TwistMap::with_law(
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            10.0,
+            1.0,
+            Law::eased(
+                crate::deform::law::Continuity::Tangent,
+                crate::deform::law::Continuity::Tangent,
+            ),
+        )
+        .unwrap();
+        let even = TwistMap::new([0.0; 3], [0.0, 0.0, 1.0], 10.0, 1.0).unwrap();
+        let near = [(0.0, 2.0), (0.0, 0.0), (-1e-3, 5.0)];
+        let (ge, gv) = (
+            eased.piece_gap(1, near).unwrap(),
+            even.piece_gap(1, near).unwrap(),
+        );
+        assert!(ge > 0.0 && ge < 1e-3 * gv, "eased {ge} even {gv}");
     }
 
     /// Across the start or end plane the map is only piecewise smooth: no second jet there,
@@ -959,5 +1182,21 @@ mod tests {
         assert!(TwistMap::new([0.0; 3], [0.0, 0.0, 1.0], 0.0, 1.0).is_err());
         assert!(TwistMap::new([0.0; 3], [0.0, 0.0, 1.0], 1.0, f64::NAN).is_err());
         assert!(TwistMap::new([f64::INFINITY, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0, 1.0).is_err());
+        let z = [0.0, 0.0, 1.0];
+        // not smooth at u = 0 (an unbounded slope), not defined past u = 0.5, a pole inside
+        for law in [
+            Law::var().apply("sqrt").unwrap(),
+            Law::constant(0.5).minus(Law::var()).apply("ln").unwrap(),
+            Law::constant(1.0).over(Law::var().minus(Law::constant(0.3))),
+        ] {
+            assert!(TwistMap::with_law([0.0; 3], z, 10.0, 1.0, law).is_err());
+        }
+        // turning too far somewhere along it, though not at its ends
+        let bump = Law::var()
+            .times(Law::constant(std::f64::consts::PI))
+            .apply("sin")
+            .unwrap()
+            .times(Law::constant(1e4));
+        assert!(TwistMap::with_law([0.0; 3], z, 10.0, 1.0, bump).is_err());
     }
 }

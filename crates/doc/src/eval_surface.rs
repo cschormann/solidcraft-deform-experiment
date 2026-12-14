@@ -1252,7 +1252,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             Ok(())
         }
-        FeatureKind::TwistBody { bodies, axis, start, length, angle, tolerance } => {
+        FeatureKind::TwistBody { bodies, axis, start, length, angle, tolerance, continuity, formula } => {
             let start = val(vals, start, Kind::Length)?;
             let len = val(vals, length, Kind::Length)?;
             let ang = val(vals, angle, Kind::Angle)?;
@@ -1272,6 +1272,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             if bodies.is_empty() {
                 return Err(DocError::Invalid("Twist: no bodies to twist".into()));
             }
+            let profile = crate::expr::twist_law::twist_profile(vals, continuity, formula.as_deref())?;
             // The axis line, in the feature's component frame.
             let (axis_origin, axis_dir) = match axis {
                 crate::AxisRef::World { axis } => match axis.to_ascii_uppercase().as_str() {
@@ -1307,10 +1308,18 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 // The axis in the body's own frame.
                 let m = doc.component_transform(doc.model_body_component(&mb));
                 let body_world = doc.model_body_offset(&mb).map(|o| crate::mat_mul(&m, o)).unwrap_or(m);
-                let inv = crate::mat_inverse(&body_world).ok_or_else(|| DocError::Invalid("Twist: the body's placement cannot be inverted".into()))?;
+                let inv =
+                    crate::mat_inverse(&body_world).ok_or_else(|| DocError::Invalid("Twist: the body's placement cannot be inverted".into()))?;
                 let o = crate::apply_point(&inv, crate::apply_point(&comp_world, first));
                 let a = crate::apply_vector(&inv, crate::apply_vector(&comp_world, axis_dir));
-                let opts = kernel::services::twist::TwistOptions { origin: [o.x, o.y, o.z], axis: [a.x, a.y, a.z], length: len, angle: ang, tolerance: tol };
+                let opts = kernel::services::twist::TwistOptions {
+                    origin: [o.x, o.y, o.z],
+                    axis: [a.x, a.y, a.z],
+                    length: len,
+                    angle: ang,
+                    profile: profile.clone(),
+                    tolerance: tol,
+                };
                 let twisted = kernel::twist_body(&mb.body, &opts)?;
                 if let Some(slot) = st.bodies.get_mut(i) {
                     *slot = ModelBody { sheet: mb.sheet, component: mb.component, ..ModelBody::new(mb.name, twisted, mb.feature) };
