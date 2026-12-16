@@ -1014,6 +1014,17 @@ pub enum ScaleAbout {
     Pick { at: GeoRef },
 }
 
+/// The surface whose lengths a bend keeps ([`FeatureKind::BendBody`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum BendNeutral {
+    /// A plane: an origin, construction or explicit plane, or a picked planar face.
+    Plane { plane: PlaneRef },
+    /// The plane through a line of a 2D sketch along the bend axis: the neutral plane seen
+    /// edge on in a sketch square to the axis.
+    SketchLine { sketch: u64, curve: String },
+}
+
 /// Revolve axis.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -4134,20 +4145,18 @@ pub enum FeatureKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_original: bool,
     },
-    /// Bend bodies round an axis (`body.bend`), keeping lengths on the neutral plane `plane`: it
-    /// wraps onto the cylinder of radius `radius` about an axis along `axis` (projected into the
-    /// plane) on the side of the plane's normal (the other side with `flip`). The line through
-    /// the plane's origin along the axis stays put. Material on the far side of the plane from
-    /// the axis stretches, on the near side shrinks; faces and edges are refitted within
-    /// `tolerance`.
+    /// Bend bodies round the axis line `axis` (`body.bend`), keeping lengths on the neutral
+    /// plane `neutral`, which must be parallel to the axis: it wraps onto the cylinder about the
+    /// axis through it, so the radius is the axis's distance from the plane and the bend goes
+    /// towards the axis. The line of the plane nearest the axis stays put. Material on the far
+    /// side of the plane from the axis stretches, on the near side shrinks; faces and edges are
+    /// refitted within `tolerance`. `neutral` is `None` in a bend saved before the axis line
+    /// set the radius (plane, axis direction and radius): it is refused until picked again.
     BendBody {
         bodies: Vec<BodyName>,
-        plane: PlaneRef,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        flip: bool,
         axis: AxisRef,
-        #[walk(length = "Radius")]
-        radius: Expr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        neutral: Option<BendNeutral>,
         #[walk(length = "Tolerance")]
         tolerance: Expr,
     },

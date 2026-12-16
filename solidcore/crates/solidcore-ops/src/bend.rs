@@ -5,6 +5,7 @@
 //! contract via [`crate::body::finish_under`] and converts the result back to a
 //! [`solidcore_record::brep::Brep`]; all geometric computation lives in `solidcore`.
 
+pub use solidcore::deform::Neutral;
 use solidcore::deform::{bend_brep, BendMap, DeformOptions};
 use solidcore_convert::brep::{to_kernel, to_record, Unsupported};
 use solidcore_record::brep::Brep as Record;
@@ -27,6 +28,33 @@ pub struct BendOptions {
     pub radius: f64,
     /// Refitting tolerance in millimetres.
     pub tolerance: f64,
+}
+
+impl BendOptions {
+    /// The options for the bend round the axis line through `axis_origin` along `axis_dir` that
+    /// keeps lengths on `neutral`, refitting within `tolerance`: the radius is the axis's
+    /// distance from the neutral plane and the bend goes towards the axis
+    /// ([`BendMap::round_axis`]).
+    ///
+    /// # Errors
+    ///
+    /// The kernel's refusal of the axis and plane (not finite, not parallel to rounding, an axis
+    /// in the plane, a neutral line along the axis).
+    pub fn round_axis(
+        axis_origin: [f64; 3],
+        axis_dir: [f64; 3],
+        neutral: Neutral,
+        tolerance: f64,
+    ) -> Result<Self> {
+        let map = BendMap::round_axis(axis_origin, axis_dir, neutral).map_err(status)?;
+        Ok(Self {
+            origin: map.origin(),
+            normal: map.normal(),
+            axis: map.axis(),
+            radius: map.radius(),
+            tolerance,
+        })
+    }
 }
 
 /// `target` (a solid or sheet B-rep record) bent as `options` say.

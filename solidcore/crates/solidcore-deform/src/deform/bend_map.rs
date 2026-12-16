@@ -70,6 +70,134 @@ fn pair(i: Ivl) -> (f64, f64) {
     (i.lo, i.hi)
 }
 
+/// The surface whose lengths a bend keeps, as [`BendMap::round_axis`] takes it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Neutral {
+    /// The plane through `origin` square to `normal` (either sense). It must be parallel to the
+    /// bend axis.
+    Plane {
+        /// A point on the plane.
+        origin: [f64; 3],
+        /// The plane's normal.
+        normal: [f64; 3],
+    },
+    /// The plane through the line through `origin` along `dir` that is parallel to the bend
+    /// axis: a line drawn across the axis, seen end on in a sketch square to it. The line must
+    /// not run along the axis.
+    Line {
+        /// A point on the line.
+        origin: [f64; 3],
+        /// The line's direction.
+        dir: [f64; 3],
+    },
+}
+
+/// How far from parallel (the sine of the angle) [`BendMap::round_axis`] lets a neutral plane
+/// and the bend axis be: rounding only, so a plane parallel by construction passes and one tilted
+/// by any angle a design could mean is refused.
+pub const PARALLEL_TO_ROUNDING: f64 = 1e-12;
+
+/// The nearest the bend axis may come to the neutral plane (mm) in [`BendMap::round_axis`].
+const LEAST_RADIUS: f64 = 1e-9;
+
+impl BendMap {
+    /// The bend round the axis line through `axis_origin` along `axis_dir` that keeps lengths on
+    /// `neutral`. The neutral radius is the axis's distance from the neutral plane, the bend goes
+    /// towards the axis, and the line of the plane nearest the axis (the foot of the
+    /// perpendicular from the axis) stays put.
+    ///
+    /// # Errors
+    ///
+    /// [`SolidError::InvalidInput`] for a non-finite input, an axis or line with no direction, a
+    /// neutral plane not parallel to the axis ([`PARALLEL_TO_ROUNDING`]), a neutral line along
+    /// the axis, or an axis in the neutral plane.
+    pub fn round_axis(axis_origin: [f64; 3], axis_dir: [f64; 3], neutral: Neutral) -> Result<Self> {
+        let (p, q) = match neutral {
+            Neutral::Plane { origin, normal } => (origin, normal),
+            Neutral::Line { origin, dir } => (origin, dir),
+        };
+        if !finite3(axis_origin) || !finite3(axis_dir) || !finite3(p) || !finite3(q) {
+            return Err(SolidError::invalid_input(
+                OP,
+                "the bend's axis or neutral plane is not finite",
+            ));
+        }
+        let a = unit(axis_dir)
+            .ok_or_else(|| SolidError::invalid_input(OP, "the bend axis has no direction"))?;
+        let n = match neutral {
+            Neutral::Plane { normal, .. } => {
+                let n = unit(normal).ok_or_else(|| {
+                    SolidError::invalid_input(OP, "the neutral plane has no normal")
+                })?;
+                if dot(n, a).abs() > PARALLEL_TO_ROUNDING {
+                    return Err(SolidError::invalid_input(
+                        OP,
+                        "the neutral plane is not parallel to the bend axis",
+                    ));
+                }
+                n
+            }
+            Neutral::Line { dir, .. } => {
+                let l = unit(dir).ok_or_else(|| {
+                    SolidError::invalid_input(OP, "the neutral line has no length")
+                })?;
+                let across = cross(l, a);
+                if dot(across, across) <= PARALLEL_TO_ROUNDING * PARALLEL_TO_ROUNDING {
+                    return Err(SolidError::invalid_input(
+                        OP,
+                        "the neutral line runs along the bend axis: it gives no plane",
+                    ));
+                }
+                unit(across).ok_or_else(|| {
+                    SolidError::invalid_input(
+                        OP,
+                        "the neutral line runs along the bend axis: it gives no plane",
+                    )
+                })?
+            }
+        };
+        let d = dot(
+            n,
+            [
+                axis_origin[0] - p[0],
+                axis_origin[1] - p[1],
+                axis_origin[2] - p[2],
+            ],
+        );
+        if d.is_nan() || d.abs() <= LEAST_RADIUS {
+            return Err(SolidError::invalid_input(
+                OP,
+                "the bend axis lies in the neutral plane: the plane must be away from the axis",
+            ));
+        }
+        let towards = if d > 0.0 { n } else { [-n[0], -n[1], -n[2]] };
+        let foot = [
+            axis_origin[0] - d * n[0],
+            axis_origin[1] - d * n[1],
+            axis_origin[2] - d * n[2],
+        ];
+        Self::new(foot, towards, a, d.abs())
+    }
+
+    /// A point of the line that stays put, on the neutral plane.
+    #[must_use]
+    pub fn origin(&self) -> [f64; 3] {
+        self.origin
+    }
+
+    /// The neutral plane's unit normal, pointing towards the bend axis.
+    #[must_use]
+    pub fn normal(&self) -> [f64; 3] {
+        self.col(1)
+    }
+
+    /// The bend axis's unit direction.
+    #[must_use]
+    pub fn axis(&self) -> [f64; 3] {
+        self.col(2)
+    }
+}
+
 impl BendMap {
     /// The bend whose neutral plane goes through `origin` with unit normal along `normal` (the
     /// side the axis is on), whose axis runs along `axis` (projected into the plane), at neutral
@@ -949,6 +1077,83 @@ mod tests {
 
     fn close(a: Point3, b: [f64; 3], tol: f64) -> bool {
         (a.x - b[0]).abs() < tol && (a.y - b[1]).abs() < tol && (a.z - b[2]).abs() < tol
+    }
+
+    /// A bend given by its axis line and neutral plane: the radius is the axis's distance from
+    /// the plane, the line under the axis stays put, the bend goes towards the axis whichever
+    /// way the plane's normal points, and a line across the axis gives the plane it sweeps.
+    #[test]
+    fn round_axis_takes_its_radius_and_side_from_the_axis() {
+        let same = |m: &BendMap, o: [f64; 3], n: [f64; 3], a: [f64; 3], r: f64| {
+            let near = |x: [f64; 3], y: [f64; 3]| (0..3).all(|i| (x[i] - y[i]).abs() < 1e-12);
+            assert!(
+                near(m.origin(), o) && near(m.normal(), n) && near(m.axis(), a),
+                "{m:?}"
+            );
+            assert!((m.radius() - r).abs() < 1e-12, "{m:?}");
+        };
+        let axis = ([3.0, 20.0, 7.0], [0.0, 0.0, 2.0]);
+        for normal in [[0.0, 1.0, 0.0], [0.0, -3.0, 0.0]] {
+            let m = BendMap::round_axis(
+                axis.0,
+                axis.1,
+                Neutral::Plane {
+                    origin: [-5.0, 0.0, 9.0],
+                    normal,
+                },
+            )
+            .unwrap();
+            same(&m, [3.0, 0.0, 7.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 20.0);
+        }
+        // The axis on the other side: the bend turns the other way.
+        let m = BendMap::round_axis(
+            [3.0, -4.0, 0.0],
+            [0.0, 0.0, -1.0],
+            Neutral::Plane {
+                origin: [0.0; 3],
+                normal: [0.0, 1.0, 0.0],
+            },
+        )
+        .unwrap();
+        same(&m, [3.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0], 4.0);
+        // A line across the axis, square to it or not, gives the plane through it along the axis.
+        for dir in [[1.0, 0.0, 0.0], [1.0, 0.0, 1.0]] {
+            let m = BendMap::round_axis(
+                axis.0,
+                axis.1,
+                Neutral::Line {
+                    origin: [40.0, 0.0, 0.0],
+                    dir,
+                },
+            )
+            .unwrap();
+            same(&m, [3.0, 0.0, 7.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 20.0);
+        }
+        // Parallel to rounding passes; any tilt a design could mean does not.
+        let tilted = |e: f64| Neutral::Plane {
+            origin: [0.0; 3],
+            normal: [0.0, 1.0, e],
+        };
+        assert!(BendMap::round_axis(axis.0, axis.1, tilted(1e-14)).is_ok());
+        assert!(BendMap::round_axis(axis.0, axis.1, tilted(1e-9)).is_err());
+        assert!(BendMap::round_axis(axis.0, axis.1, tilted(1.0)).is_err());
+        // An axis in the plane, a line along the axis and an axis with no direction are refused.
+        let flat = Neutral::Plane {
+            origin: [0.0, 20.0, 0.0],
+            normal: [0.0, 1.0, 0.0],
+        };
+        assert!(BendMap::round_axis(axis.0, axis.1, flat).is_err());
+        assert!(BendMap::round_axis(
+            axis.0,
+            axis.1,
+            Neutral::Line {
+                origin: [0.0; 3],
+                dir: [0.0, 0.0, 5.0]
+            }
+        )
+        .is_err());
+        assert!(BendMap::round_axis(axis.0, [0.0; 3], tilted(0.0)).is_err());
+        assert!(BendMap::round_axis([f64::NAN, 0.0, 0.0], axis.1, tilted(0.0)).is_err());
     }
 
     /// The canonical bend (plane y = 0, normal +y, axis +z, origin 0): a point at length `s`
