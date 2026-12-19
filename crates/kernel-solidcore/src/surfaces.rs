@@ -369,6 +369,20 @@ pub fn bend_body(target: &Body, options: &solidcore_ops::bend::BendOptions) -> R
     Body::from_record(record)
 }
 
+/// `target` tapered along an axis as `options` say, through [`solidcore_ops::taper::taper_body`].
+pub fn taper_body(target: &Body, options: &solidcore_ops::taper::TaperOptions) -> Result<Body> {
+    if crate::watch::cancelled() {
+        return Err(crate::watch::cancelled_error("taper"));
+    }
+    target.require_brep("Taper")?;
+    let record = crate::guard("Taper", || {
+        // Closed: the result becomes a record here and SolidCraft checks the feature's body itself
+        solidcore_ops::taper::taper_body(target.record(), options, solidcore_ops::Contract::Closed)
+            .map_err(|e| KernelError::Failed(format!("Taper: {e}")))
+    })?;
+    Body::from_record(record)
+}
+
 /// `target` twisted about an axis as `options` say, through [`solidcore_ops::twist::twist_body`].
 pub fn twist_body(target: &Body, options: &solidcore_ops::twist::TwistOptions) -> Result<Body> {
     if crate::watch::cancelled() {

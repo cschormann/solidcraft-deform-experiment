@@ -54,6 +54,12 @@ impl Sym {
 /// `s` as a law in `u`: `lookup` gives the parameters. Checked to be smooth from `u = 0` to 1:
 /// an error names the first place it is not.
 pub fn twist_law(s: &str, lookup: &dyn Fn(&str) -> Result<Value, DocError>) -> Result<Law, DocError> {
+    law_sharing(s, lookup, "the twist's Angle", "the even twist")
+}
+
+/// [`twist_law`] for a formula whose value is a share of `share_of` (for its message), `u`
+/// itself being `even`.
+fn law_sharing(s: &str, lookup: &dyn Fn(&str) -> Result<Value, DocError>, share_of: &str, even: &str) -> Result<Law, DocError> {
     let toks: Vec<Tok> = lex_spans(s)?.into_iter().map(|(t, _, _)| t).collect();
     if toks.is_empty() {
         return Err(DocError::Expr("empty formula".into()));
@@ -65,7 +71,7 @@ pub fn twist_law(s: &str, lookup: &dyn Fn(&str) -> Result<Value, DocError>) -> R
     }
     if v.dims() != [0; 3] {
         return Err(DocError::Expr(format!(
-            "the formula gives {}: it is a share of the twist's Angle, so it needs a unit-less value (`u` is the even twist)",
+            "the formula gives {}: it is a share of {share_of}, so it needs a unit-less value (`u` is {even})",
             v.describe()
         )));
     }
@@ -85,14 +91,31 @@ pub fn twist_law(s: &str, lookup: &dyn Fn(&str) -> Result<Value, DocError>) -> R
 /// A twist's profile: `formula`'s law with the design's parameters `vals`, or without one the
 /// even twist eased at its ends as `continuity` says (G0 to G2).
 pub fn twist_profile(vals: &BTreeMap<String, Value>, continuity: &[Continuity; 2], formula: Option<&str>) -> Result<Law, DocError> {
+    profile_for("Twist", "the twist's Angle", "the even twist", vals, continuity, formula)
+}
+
+/// A taper's profile, as [`twist_profile`] for a twist: the formula's value is the share of the
+/// change from 1 to the taper's Scale.
+pub fn taper_profile(vals: &BTreeMap<String, Value>, continuity: &[Continuity; 2], formula: Option<&str>) -> Result<Law, DocError> {
+    profile_for("Taper", "the change to the taper's Scale", "the even taper", vals, continuity, formula)
+}
+
+fn profile_for(
+    feature: &str,
+    share_of: &str,
+    even: &str,
+    vals: &BTreeMap<String, Value>,
+    continuity: &[Continuity; 2],
+    formula: Option<&str>,
+) -> Result<Law, DocError> {
     if let Some(f) = formula.filter(|f| !f.trim().is_empty()) {
         let look = |n: &str| vals.get(n).copied().ok_or_else(|| DocError::Expr(format!("unknown parameter `{n}`")));
-        return twist_law(f, &look).map_err(|e| DocError::Invalid(format!("Twist: the formula `{f}`: {}", message(e))));
+        return law_sharing(f, &look, share_of, even).map_err(|e| DocError::Invalid(format!("{feature}: the formula `{f}`: {}", message(e))));
     }
     let [start, end] = continuity.map(law_continuity);
     match (start, end) {
         (Some(s), Some(e)) => Ok(Law::eased(s, e)),
-        _ => Err(DocError::Invalid("Twist: the ends can be position (G0), tangent (G1) or curvature (G2) continuous".into())),
+        _ => Err(DocError::Invalid(format!("{feature}: the ends can be position (G0), tangent (G1) or curvature (G2) continuous"))),
     }
 }
 
@@ -113,6 +136,25 @@ pub fn twist_report(profile: &Law, angle: f64) -> String {
         (Some(a), Some(b)) if a != 0.0 || b != round_reported(angle.to_degrees()) => {
             format!("{ends}; the start turns by {a} deg and the end by {b} deg.")
         }
+        _ => format!("{ends}."),
+    }
+}
+
+/// What a taper with this profile and end `scale` does at its ends, for its report: how
+/// smoothly it starts and ends, and the scale at each end when it is not 1 and `scale`.
+pub fn taper_report(profile: &Law, scale: f64) -> String {
+    let word = |c: LawContinuity| match c {
+        LawContinuity::Position => "position (G0)",
+        LawContinuity::Tangent => "tangent (G1)",
+        LawContinuity::Curvature => "curvature (G2)",
+    };
+    let ends = match profile.end_continuity() {
+        Some((s, e)) => format!("The taper starts {} and ends {} continuous", word(s), word(e)),
+        None => "The taper's ends could not be judged".to_string(),
+    };
+    let at = |u: f64| profile.value(u).map(|f| round_reported(1.0 + (scale - 1.0) * f));
+    match (at(0.0), at(1.0)) {
+        (Some(a), Some(b)) if a != 1.0 || b != round_reported(scale) => format!("{ends}; the start is scaled by {a} and the end by {b}."),
         _ => format!("{ends}."),
     }
 }

@@ -725,6 +725,13 @@ twist_body
     Angle = twist.angle (Angle)
     Tolerance = twist.tolerance (Length)
   expressions: twist.start, twist.length, twist.angle, twist.tolerance
+taper_body
+  inputs:
+    Start = taper.start (Length)
+    Length = taper.length (Length)
+    Scale = taper.scale (Unitless)
+    Tolerance = taper.tolerance (Length)
+  expressions: taper.start, taper.length, taper.scale, taper.tolerance
 unstitch
 reverse_normal
 surface_untrim

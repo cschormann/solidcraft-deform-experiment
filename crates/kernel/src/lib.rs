@@ -398,7 +398,7 @@ mod surface_ops;
 #[cfg(feature = "solidcore")]
 pub use surface_ops::{
     bend_body, blend_between, copy_faces, extend, extend_surface, extend_surface_noted, morph_surface, patch_edges, patch_edges_on_face,
-    remove_faces, reverse_faces, stitch, twist_body, unstitch,
+    remove_faces, reverse_faces, stitch, taper_body, twist_body, unstitch,
 };
 #[cfg(feature = "solidcore")]
 pub mod surfaces;

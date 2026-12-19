@@ -4366,6 +4366,38 @@ pub enum FeatureKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         formula: Option<String>,
     },
+    /// Taper bodies along an axis (`body.taper`): from the point `start` along `axis` from the
+    /// axis's own origin, each slice square to the axis is scaled about it by a factor changing
+    /// from 1 to `scale` over `length`: evenly, eased at the ends as `continuity` says, or as
+    /// `formula` says. With a `direction` (an axis whose direction is square to `axis`) only
+    /// that way across the axis is scaled, for a wedge. Before the start and past the end the
+    /// body is scaled by the factor there. Faces crossing the start or end plane are split
+    /// there; faces and edges are refitted within `tolerance`.
+    TaperBody {
+        bodies: Vec<BodyName>,
+        axis: AxisRef,
+        #[walk(length = "Start")]
+        start: Expr,
+        #[walk(length = "Length")]
+        length: Expr,
+        #[walk(unitless = "Scale")]
+        scale: Expr,
+        #[walk(length = "Tolerance")]
+        tolerance: Expr,
+        /// The one direction across the axis to scale (`format/pending/taper-body.rs`); left out
+        /// to scale both ways.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<AxisRef>,
+        /// How smoothly the taper starts and ends: `g0`, an even taper with a crease at each end;
+        /// `g1` tangent; `g2` curvature. Set aside by a `formula`.
+        #[serde(default = "loft_plain_continuity", skip_serializing_if = "loft_continuity_is_plain")]
+        continuity: [Continuity; 2],
+        /// How the scale changes along the taper instead, as a formula in `u` (0 where the
+        /// taper starts, 1 where it ends) whose value is the share of the change from 1 to
+        /// `scale` made there (`expr::twist_law`). It may read parameters.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        formula: Option<String>,
+    },
     /// A surface body trimmed by a plane, a complete bounded sheet (`tool_body`), a face of a
     /// body (`tool`, its surface extended), or sketch curves swept onto it (`curves`). A sheet
     /// keeps the connected region of `keep`; a plane or face keeps its side. With `keep_more`,
@@ -6089,6 +6121,7 @@ impl FeatureKind {
             FeatureKind::SurfaceMorph { .. } => "MorphFeature",
             FeatureKind::BendBody { .. } => "BendBodyFeature",
             FeatureKind::TwistBody { .. } => "TwistBodyFeature",
+            FeatureKind::TaperBody { .. } => "TaperBodyFeature",
             FeatureKind::Stitch { .. } => "StitchFeature",
             FeatureKind::Thicken { .. } => "ThickenFeature",
             FeatureKind::SurfaceTrim { .. } => "TrimFeature",
@@ -6213,6 +6246,7 @@ impl FeatureKind {
             FeatureKind::SurfaceMorph { .. } => "surface_morph",
             FeatureKind::BendBody { .. } => "bend_body",
             FeatureKind::TwistBody { .. } => "twist_body",
+            FeatureKind::TaperBody { .. } => "taper_body",
             FeatureKind::SurfaceTrim { .. } => "surface_trim",
             FeatureKind::SurfaceFillet { .. } => "surface_fillet",
             FeatureKind::SurfaceChamfer { .. } => "surface_chamfer",
@@ -6453,6 +6487,7 @@ impl FeatureKind {
             FeatureKind::SurfaceMorph { .. } => DefaultFeatureKind::Morph,
             FeatureKind::BendBody { .. } => DefaultFeatureKind::Bend,
             FeatureKind::TwistBody { .. } => DefaultFeatureKind::Twist,
+            FeatureKind::TaperBody { .. } => DefaultFeatureKind::Taper,
             FeatureKind::Stitch { .. } => DefaultFeatureKind::Stitch,
             FeatureKind::Thicken { .. } => DefaultFeatureKind::Thicken,
             FeatureKind::SurfaceTrim { .. } => DefaultFeatureKind::Trim,
@@ -6703,6 +6738,7 @@ define_default_feature_kinds!(
     Morph => ("Morph", "feature_name.Morph", Some("cmd.surface.morph")),
     Bend => ("Bend", "feature_name.Bend", Some("cmd.body.bend")),
     Twist => ("Twist", "feature_name.Twist", Some("cmd.body.twist")),
+    Taper => ("Taper", "feature_name.Taper", Some("cmd.body.taper")),
     Stitch => ("Stitch", "feature_name.Stitch", Some("cmd.surface_stitch")),
     Thicken => ("Thicken", "feature_name.Thicken", Some("cmd.surface_thicken")),
     Trim => ("Trim", "feature_name.Trim", Some("ui.trim")),

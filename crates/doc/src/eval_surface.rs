@@ -1384,30 +1384,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             let profile = crate::expr::twist_law::twist_profile(vals, continuity, formula.as_deref())?;
             // The axis line, in the feature's component frame.
-            let (axis_origin, axis_dir) = match axis {
-                crate::AxisRef::World { axis } => match axis.to_ascii_uppercase().as_str() {
-                    "X" => (Vec3::ZERO, Vec3::X),
-                    "Y" => (Vec3::ZERO, Vec3::Y),
-                    "Z" => (Vec3::ZERO, Vec3::Z),
-                    other => return Err(DocError::Unknown(format!("axis `{other}`"))),
-                },
-                crate::AxisRef::Line { origin, dir } => (point(vals, origin)?, dir.0),
-                crate::AxisRef::Model { geo } => {
-                    let state = super::axis_state(doc, st, f.component, axis)?;
-                    crate::construct::model_axis_in(Some(doc), &state, geo, f.component)?
-                }
-                crate::AxisRef::Construction { feature } => construction_axis_in(Some(doc), st, *feature, f.component)?,
-                crate::AxisRef::SketchLine { curve, sketch: Some(owner) } => {
-                    let solved = super::require_sketch(doc, st, *owner, "sketch")?;
-                    sketch_line_world(&sketch_in_feature_frame(doc, solved, f.component)?, curve)?
-                }
-                crate::AxisRef::SketchLine { sketch: None, .. } | crate::AxisRef::SketchAxis { .. } => {
-                    return Err(DocError::Invalid(
-                        "Twist: the axis must be a world axis, a construction axis, a line of a sketch, an edge of the model or a line".into(),
-                    ));
-                }
-            };
-            let axis_dir = crate::unit_direction(axis_dir).ok_or_else(|| DocError::Invalid("Twist: the axis has no direction".into()))?;
+            let (axis_origin, axis_dir) = deform_axis_line(doc, vals, f, st, axis, "Twist")?;
             let first = axis_origin + axis_dir * start;
             let comp_world = doc.component_transform(f.component);
             for name in bodies {
@@ -1433,6 +1410,64 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 let twisted = kernel::twist_body(&mb.body, &opts)?;
                 if let Some(slot) = st.bodies.get_mut(i) {
                     *slot = ModelBody { sheet: mb.sheet, component: mb.component, ..ModelBody::new(mb.name, twisted, mb.feature) };
+                }
+            }
+            Ok(())
+        }
+        FeatureKind::TaperBody { bodies, axis, start, length, scale, tolerance, direction, continuity, formula } => {
+            let start = val(vals, start, Kind::Length)?;
+            let len = val(vals, length, Kind::Length)?;
+            let scale = val(vals, scale, Kind::Unitless)?;
+            let tol = val(vals, tolerance, Kind::Length)?;
+            if !start.is_finite() {
+                return Err(DocError::Invalid("Taper: the start must be a finite distance".into()));
+            }
+            if !(len.is_finite() && len > 0.0) {
+                return Err(DocError::Invalid("Taper: the length must be above zero".into()));
+            }
+            if !(scale.is_finite() && scale > 0.0) {
+                return Err(DocError::Invalid("Taper: the scale must be above zero".into()));
+            }
+            if !(tol.is_finite() && tol > 0.0) {
+                return Err(DocError::Invalid("Taper: the tolerance must be above zero".into()));
+            }
+            if bodies.is_empty() {
+                return Err(DocError::Invalid("Taper: no bodies to taper".into()));
+            }
+            let profile = crate::expr::twist_law::taper_profile(vals, continuity, formula.as_deref())?;
+            // The axis line and the wedge's direction, in the feature's component frame.
+            let (axis_origin, axis_dir) = deform_axis_line(doc, vals, f, st, axis, "Taper")?;
+            let across = match direction {
+                Some(d) => Some(deform_axis_line(doc, vals, f, st, d, "Taper")?.1),
+                None => None,
+            };
+            let first = axis_origin + axis_dir * start;
+            let comp_world = doc.component_transform(f.component);
+            for name in bodies {
+                let i = st.bodies.iter().position(|b| &b.name == name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
+                let Some(mb) = st.bodies.get(i).cloned() else {
+                    return Err(DocError::Invalid("body".into()));
+                };
+                // The axis in the body's own frame.
+                let m = doc.component_transform(doc.model_body_component(&mb));
+                let body_world = doc.model_body_offset(&mb).map(|o| crate::mat_mul(&m, o)).unwrap_or(m);
+                let inv =
+                    crate::mat_inverse(&body_world).ok_or_else(|| DocError::Invalid("Taper: the body's placement cannot be inverted".into()))?;
+                let o = crate::apply_point(&inv, crate::apply_point(&comp_world, first));
+                let a = crate::apply_vector(&inv, crate::apply_vector(&comp_world, axis_dir));
+                let d = across.map(|d| crate::apply_vector(&inv, crate::apply_vector(&comp_world, d))).map(|d| [d.x, d.y, d.z]);
+                let opts = kernel::services::taper::TaperOptions {
+                    origin: [o.x, o.y, o.z],
+                    axis: [a.x, a.y, a.z],
+                    direction: d,
+                    length: len,
+                    scale,
+                    profile: profile.clone(),
+                    tolerance: tol,
+                };
+                let tapered = kernel::taper_body(&mb.body, &opts)?;
+                if let Some(slot) = st.bodies.get_mut(i) {
+                    *slot = ModelBody { sheet: mb.sheet, component: mb.component, ..ModelBody::new(mb.name, tapered, mb.feature) };
                 }
             }
             Ok(())
@@ -1596,6 +1631,43 @@ const SHEET_REACH_GROWTH: f64 = 8.0;
 /// `whole_curves` each run of spans of one spline or ellipse is one wall, as Extrude's solid walls
 /// are (#11687): a fit spline through five points made four faces, each joint between two an
 /// edge. A Surface Extrude saved before keeps a wall per span, so its stored face names resolve.
+/// The line `axis` names for a deform feature (`feature`, for messages), as its origin and unit
+/// direction in `f`'s component frame.
+fn deform_axis_line(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    st: &mut ModelState,
+    axis: &crate::AxisRef,
+    feature: &str,
+) -> Result<(Vec3, Vec3)> {
+    let (origin, dir) = match axis {
+        crate::AxisRef::World { axis } => match axis.to_ascii_uppercase().as_str() {
+            "X" => (Vec3::ZERO, Vec3::X),
+            "Y" => (Vec3::ZERO, Vec3::Y),
+            "Z" => (Vec3::ZERO, Vec3::Z),
+            other => return Err(DocError::Unknown(format!("axis `{other}`"))),
+        },
+        crate::AxisRef::Line { origin, dir } => (point(vals, origin)?, dir.0),
+        crate::AxisRef::Model { geo } => {
+            let state = super::axis_state(doc, st, f.component, axis)?;
+            crate::construct::model_axis_in(Some(doc), &state, geo, f.component)?
+        }
+        crate::AxisRef::Construction { feature } => construction_axis_in(Some(doc), st, *feature, f.component)?,
+        crate::AxisRef::SketchLine { curve, sketch: Some(owner) } => {
+            let solved = super::require_sketch(doc, st, *owner, "sketch")?;
+            sketch_line_world(&sketch_in_feature_frame(doc, solved, f.component)?, curve)?
+        }
+        crate::AxisRef::SketchLine { sketch: None, .. } | crate::AxisRef::SketchAxis { .. } => {
+            return Err(DocError::Invalid(format!(
+                "{feature}: the axis must be a world axis, a construction axis, a line of a sketch, an edge of the model or a line"
+            )));
+        }
+    };
+    let dir = crate::unit_direction(dir).ok_or_else(|| DocError::Invalid(format!("{feature}: the axis has no direction")))?;
+    Ok((origin, dir))
+}
+
 pub(super) fn sheet_walls(ss: &SolvedSketch, chains: &[Vec<Seg2>], a: f64, b: f64, whole_curves: bool) -> Result<kernel::Body> {
     if !whole_curves {
         return Ok(kernel::extrude_sheet(&ss.plane, chains, a, b)?);

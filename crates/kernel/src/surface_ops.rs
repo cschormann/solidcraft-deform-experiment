@@ -65,6 +65,18 @@ pub fn bend_body(target: &Body, options: &adapter::services::bend::BendOptions) 
     crate::held_kernel::reran("bend", || adapter::bend_body(target, options))
 }
 
+/// `target` tapered along an axis as `options` say ([`adapter::taper_body`]).
+///
+/// # Errors
+/// The run was cancelled, or the kernel's refusal (a fit it cannot certify within the
+/// tolerance).
+pub fn taper_body(target: &Body, options: &adapter::services::taper::TaperOptions) -> Result<Body> {
+    if adapter::watch::cancelled() {
+        return Err(adapter::watch::cancelled_error("taper"));
+    }
+    crate::held_kernel::reran("taper", || adapter::taper_body(target, options))
+}
+
 /// `target` twisted about an axis as `options` say ([`adapter::twist_body`]).
 ///
 /// # Errors

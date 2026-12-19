@@ -9372,11 +9372,19 @@ fn placement_digest(doc: &Document, f: &Feature, st: Option<&ModelState>, compon
     {
         reads.sketch(doc, *sketch);
     }
-    if let FeatureKind::Revolve { axis, .. }
-    | FeatureKind::SurfaceRevolve { axis, .. }
-    | FeatureKind::TwistBody { axis, .. }
-    | FeatureKind::BendBody { axis, .. } = &f.kind
-    {
+    let taper_direction = match &f.kind {
+        FeatureKind::TaperBody { direction: Some(d), .. } => Some(d),
+        _ => None,
+    };
+    let picked_axis = match &f.kind {
+        FeatureKind::Revolve { axis, .. }
+        | FeatureKind::SurfaceRevolve { axis, .. }
+        | FeatureKind::TwistBody { axis, .. }
+        | FeatureKind::TaperBody { axis, .. }
+        | FeatureKind::BendBody { axis, .. } => Some(axis),
+        _ => None,
+    };
+    for axis in picked_axis.into_iter().chain(taper_direction) {
         match axis {
             AxisRef::SketchLine { sketch: Some(sketch), .. } => {
                 if doc.feature(*sketch).is_some_and(|s| s.component != f.component) {
@@ -33994,6 +34002,7 @@ fn eval_feature_kind(
         | FeatureKind::SurfaceMorph { .. }
         | FeatureKind::BendBody { .. }
         | FeatureKind::TwistBody { .. }
+        | FeatureKind::TaperBody { .. }
         | FeatureKind::SurfaceOffset { .. }
         | FeatureKind::SurfaceMidsurface { .. }
         | FeatureKind::SurfaceRuled { .. }

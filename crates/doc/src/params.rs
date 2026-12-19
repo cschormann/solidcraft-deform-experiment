@@ -119,8 +119,8 @@ impl FeatureKind {
             ExprRole::Placement => placement.push(e.as_str()),
         });
         inputs.extend(placement);
-        // A twist's formula reads parameters too (and its own `u`).
-        if let FeatureKind::TwistBody { formula: Some(f), .. } = self {
+        // A twist's or taper's formula reads parameters too (and its own `u`).
+        if let FeatureKind::TwistBody { formula: Some(f), .. } | FeatureKind::TaperBody { formula: Some(f), .. } = self {
             inputs.push(f.as_str());
         }
         if let FeatureKind::Sketch { sketch, .. } = self {
@@ -2597,9 +2597,9 @@ impl Document {
             && self
                 .features
                 .iter()
-                .any(|f| matches!(&f.kind, FeatureKind::TwistBody { formula: Some(e), .. } if expr::references(e).iter().any(|r| r == old)))
+                .any(|f| matches!(&f.kind, FeatureKind::TwistBody { formula: Some(e), .. } | FeatureKind::TaperBody { formula: Some(e), .. } if expr::references(e).iter().any(|r| r == old)))
         {
-            return Err(DocError::Invalid(format!("`{old}` can't be renamed to `u`: a twist's formula reserves `u` for its variable")));
+            return Err(DocError::Invalid(format!("`{old}` can't be renamed to `u`: a twist's or taper's formula reserves `u` for its variable")));
         }
         // Check before mutating any parameter, expression or feature.
         for f in &self.features {
@@ -2706,8 +2706,8 @@ impl Document {
                     }
                 }
             }
-            // In a twist's formula `u` is the variable, never the parameter `u`.
-            if let FeatureKind::TwistBody { formula: Some(e), .. } = &mut f.kind
+            // In a twist's or taper's formula `u` is the variable, never the parameter `u`.
+            if let FeatureKind::TwistBody { formula: Some(e), .. } | FeatureKind::TaperBody { formula: Some(e), .. } = &mut f.kind
                 && old != crate::expr::twist_law::VARIABLE
             {
                 let r = numeric(e);

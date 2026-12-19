@@ -308,6 +308,8 @@ bend_body
   remap_bodies: bodies[0]
 twist_body
   remap_bodies: bodies[0]
+taper_body
+  remap_bodies: bodies[0]
 unstitch
   remap_bodies: body
 reverse_normal
