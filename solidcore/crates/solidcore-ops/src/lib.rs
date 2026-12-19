@@ -162,6 +162,7 @@ pub mod sweep_definition;
 pub mod swept_volume;
 pub mod symmetry;
 pub mod tangent;
+pub mod taper;
 pub mod threads;
 pub mod trim;
 pub mod twist;
