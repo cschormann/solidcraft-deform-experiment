@@ -2176,8 +2176,8 @@ fn certify_curve_fit(
 /// or out-of-bound gap and raising edge/vertex tolerances strictly to the proved bounds.
 /// How far, as a share of its surface's domain, a rebuilt trim's control points may stray
 /// outside the domain and still be pulled back onto its edge by [`keep_trims_in_domain`]. A
-/// trim that runs along the surface's own boundary is rebuilt a few millionths out (the link
-/// bracelet's torus faces: 3e-6); one further out is left as it is, for the certificate to judge.
+/// trim that runs along the surface's own boundary is rebuilt a few millionths out (a bent
+/// chain link's torus faces: 3e-6); one further out is left as it is, for the certificate to judge.
 const TRIM_DOMAIN_PULL: f64 = 1e-4;
 
 /// Pulls each rebuilt B-spline trim of `faces` whose control points stray outside its
