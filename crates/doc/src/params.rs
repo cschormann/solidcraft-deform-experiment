@@ -2710,7 +2710,7 @@ impl Document {
             if let FeatureKind::TwistBody { formula: Some(e), .. } = &mut f.kind
                 && old != crate::expr::twist_law::VARIABLE
             {
-                let r = rename(e, old, new);
+                let r = numeric(e);
                 if r != *e {
                     *e = r;
                     n += 1;
