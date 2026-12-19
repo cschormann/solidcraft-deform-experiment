@@ -1,0 +1,253 @@
+//! `body.bend`: bend bodies round an axis line, keeping lengths on a neutral plane parallel to
+//! it. The radius is the axis's distance from the plane; the reply's `note` gives it.
+
+use serde_json::{Value, json};
+use solidcraft_doc::{AxisRef, BendNeutral, BodyName, Expr, FeatureKind};
+
+use super::CommandSpec;
+use super::features::{add_feature, axis_param, mirror_plane, sketch_id};
+use crate::params::{bad, expr, str_, string_list};
+use crate::schema::body_bend::BendBodyParams;
+use crate::schema::features::FeatureResult;
+use crate::schema::{TypedContract, output_schema_for};
+use crate::{Result, Session};
+
+const CONTRACT: TypedContract<BendBodyParams> = TypedContract::new();
+
+pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.bend", "Bend Body", crate::checked!("body.bend", bend_body))
+    .begins_edit()
+    .contract(&CONTRACT)
+    .output(output_schema_for::<FeatureResult>)
+    .params(
+        "bodies: [body names]; axis: the bend axis line: X|Y|Z, a construction axis, {origin, dir}, {edge: [x,y,z]} (a straight or round edge), {face: [x,y,z]} (a cylinder, cone or torus) or {curve, sketch} (a circle, arc or line of a sketch; a circle's radius is not used); neutral: the neutral plane, parallel to the axis: XY|XZ|YZ, a construction plane, {origin, normal}, {face: [x,y,z]} or {curve, sketch} (a sketch line: the plane through it along the axis); tolerance?: length or expr (default 0.005 mm). The radius is the axis's distance from the neutral plane, and the bend goes towards the axis",
+    )];
+
+fn bend_body(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "body.bend";
+    let bodies = string_list(cmd, p, "bodies")?;
+    if bodies.is_empty() {
+        return Err(bad(cmd, "`bodies` must name at least one body"));
+    }
+    if bodies.len() > 1024 {
+        return Err(bad(cmd, "too many bodies"));
+    }
+    for b in &bodies {
+        if s.model.state().body(b).is_none() {
+            return Err(bad(cmd, format!("no body `{b}`")));
+        }
+    }
+    // No sketch of its own: a bare name is a construction axis or nothing; a sketch's curve is
+    // named with its sketch.
+    let axis = axis_param(s, 0, p, cmd)?;
+    if matches!(axis, AxisRef::SketchLine { sketch: None, .. } | AxisRef::SketchAxis { .. }) {
+        return Err(bad(cmd, "`axis` must be X, Y, Z, a construction axis, {origin, dir}, {edge|face: [x,y,z]} or {curve, sketch}"));
+    }
+    let neutral = match p.get("neutral") {
+        None | Some(Value::Null) => return Err(bad(cmd, "`neutral` is required: the plane whose lengths the bend keeps")),
+        Some(v) if v.get("curve").is_some() => {
+            let curve = str_(v, "curve").ok_or_else(|| bad(cmd, "`neutral.curve` must be a sketch line id"))?;
+            let sketch = sketch_id(s, v.get("sketch"), cmd, "neutral.sketch")?;
+            BendNeutral::SketchLine { sketch, curve: curve.into() }
+        }
+        Some(v) => {
+            let wrapped = json!({ "plane": v });
+            let plane = mirror_plane(s, &wrapped, cmd)?;
+            if v.get("face").is_some() {
+                super::sketch::face::capture_positions(s, &plane)?;
+            }
+            BendNeutral::Plane { plane }
+        }
+    };
+    // Checked here, so a plane that is not parallel to the axis is refused in its own words, and
+    // the radius it gives is reported.
+    let radius = solidcraft_doc::bend_radius(&s.doc, &s.model.state(), s.active_component, &axis, &neutral).map_err(|e| bad(cmd, e.to_string()))?;
+    let tolerance = expr(p, "tolerance").unwrap_or_else(|| Expr::from("0.005 mm"));
+    let bodies = bodies.into_iter().map(BodyName::from).collect();
+    let mut out = add_feature(s, p, FeatureKind::BendBody { bodies, axis, neutral: Some(neutral), tolerance })?;
+    if let Some(o) = out.as_object_mut()
+        && o.get("note").is_none_or(Value::is_null)
+    {
+        o.insert("note".into(), Value::String(format!("The neutral radius is {} mm.", solidcraft_doc::expr::round_reported(radius))));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::disallowed_methods)]
+    use crate::Session;
+    use serde_json::{Value, json};
+
+    fn run(s: &mut Session, c: &str, p: Value) -> Value {
+        s.execute(c, &p).unwrap_or_else(|e| panic!("{c}: {e}"))
+    }
+
+    /// A 20 x 1.2 x 8 plate on the neutral plane y = 0, bent round the Z-parallel axis through
+    /// (0, R): each slice keeps its length on the neutral plane and lies between radii `R` and
+    /// `R + 1.2`, so the volume is `20 * 8 * 1.2 * (1 + 1.2 / 2R)` (Pappus: the mean radius over
+    /// the neutral one). The radius is the axis's distance from the plane, so the bend follows a
+    /// parameter that moves the axis, the reply gives the radius, and undo takes the bend away.
+    #[test]
+    fn body_bend_wraps_a_plate_and_follows_its_radius() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        let vol = |r: f64| 20.0 * 8.0 * 1.2 * (1.0 + 1.2 / (2.0 * r));
+        run(&mut s, "parameters.add", json!({"name": "R", "expression": "30 mm"}));
+        run(&mut s, "solid.box", json!({"corner": [0, -1.2, -4], "length": 20, "width": 1.2, "height": 8, "body_name": "Plate"}));
+        let out = run(
+            &mut s,
+            "body.bend",
+            json!({"bodies": ["Plate"], "axis": {"origin": [0, "R", 0], "dir": [0, 0, 1]}, "neutral": {"origin": [0, 0, 0], "normal": [0, 1, 0]}, "tolerance": 0.001, "name": "Bend1"}),
+        );
+        assert_eq!(out["note"], "The neutral radius is 30 mm.", "{out}");
+        let m = solidcraft_kernel::measure(&s.model.state().body("Plate").unwrap().body).unwrap();
+        // Each fit is within a quarter of the tolerance over about 360 mm² of faces.
+        assert!((m.volume - vol(30.0)).abs() < 0.1, "volume {} vs {}", m.volume, vol(30.0));
+        // The far end (20 mm along the neutral plane) turns phi = 2/3 rad: the inside face rises to
+        // R (1 - cos phi), the outside reaches out to (R + 1.2) sin phi.
+        let phi = 20.0_f64 / 30.0;
+        assert!((m.bbox.max.y - 30.0 * (1.0 - phi.cos())).abs() < 0.01, "{:?}", m.bbox);
+        assert!(m.bbox.min.x.abs() < 1e-6 && (m.bbox.max.x - 31.2 * phi.sin()).abs() < 0.01, "{:?}", m.bbox);
+
+        run(&mut s, "parameters.change", json!({"name": "R", "expression": "45 mm"}));
+        let m = solidcraft_kernel::measure(&s.model.state().body("Plate").unwrap().body).unwrap();
+        assert!((m.volume - vol(45.0)).abs() < 0.1, "volume {} vs {}", m.volume, vol(45.0));
+
+        run(&mut s, "edit.undo", json!({}));
+        run(&mut s, "edit.undo", json!({}));
+        let m = solidcraft_kernel::measure(&s.model.state().body("Plate").unwrap().body).unwrap();
+        assert!((m.volume - 192.0).abs() < 1e-6 && m.bbox.max.y.abs() < 1e-9, "{:?}", m.bbox);
+    }
+
+    /// The same plate bent by a sketch: a circle of diameter 10 centred at (0, 30) on XY gives
+    /// the axis (its own radius is not used) and a line along y = 0 gives the neutral plane, so
+    /// the bend is the one of radius 30. Moving the circle moves the axis and so the radius.
+    #[test]
+    fn body_bend_takes_its_axis_from_a_circle_and_its_plane_from_a_line() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        let vol = |r: f64| 20.0 * 8.0 * 1.2 * (1.0 + 1.2 / (2.0 * r));
+        run(&mut s, "solid.box", json!({"corner": [0, -1.2, -4], "length": 20, "width": 1.2, "height": 8, "body_name": "Plate"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Wrap"}));
+        let circle = run(&mut s, "sketch.circle.center", json!({"center": [0, 30], "diameter": 10}));
+        let circle = circle["created"]["curves"][0].as_str().unwrap().to_string();
+        let line = run(&mut s, "sketch.line", json!({"points": [[-5, 0], [25, 0]]}));
+        let line = line["created"]["curves"][0].as_str().unwrap().to_string();
+        run(&mut s, "sketch.finish", json!({}));
+        let out = run(
+            &mut s,
+            "body.bend",
+            json!({"bodies": ["Plate"], "axis": {"curve": circle, "sketch": "Wrap"}, "neutral": {"curve": line, "sketch": "Wrap"}, "tolerance": 0.001, "name": "Bend1"}),
+        );
+        assert_eq!(out["note"], "The neutral radius is 30 mm.", "{out}");
+        let m = solidcraft_kernel::measure(&s.model.state().body("Plate").unwrap().body).unwrap();
+        assert!((m.volume - vol(30.0)).abs() < 0.1, "volume {} vs {}", m.volume, vol(30.0));
+        let feature = run(&mut s, "timeline.inspect", json!({"feature": "Bend1"}));
+        assert_eq!(feature["definition"]["neutral"]["type"], "sketch_line", "{feature}");
+    }
+
+    /// A washer from a sketch (circles of diameter 20 and 5 on XZ, extruded 5 mm to +y), bent
+    /// round the Z-parallel axis through (0, -30), with its sketch-plane face (y = 0) as the
+    /// neutral plane. The sketch's plane faces are trimmed by circles that reach the edges of
+    /// their trims' box, and their trims could not be certified when only that box was refitted;
+    /// at 1e-4 the outer side's certificate ran out of cells, then its trim's ran out of depth at
+    /// the seam. Every slice lies `y` outside the neutral plane, so the volume is the flat one
+    /// times the mean `(30 + y) / 30`, `1 + 2.5 / 30`; the outside face (radius 35) reaches out to
+    /// `35 sin(10 / 30)`. A bend given no tolerance keeps the default, 0.005 mm, in its feature.
+    #[test]
+    fn body_bend_bends_a_sketched_washer_by_its_face() {
+        let exact = std::f64::consts::PI * (100.0 - 6.25) * 5.0 * (1.0 + 2.5 / 30.0);
+        for tolerance in [None, Some(0.001), Some(0.0001)] {
+            let mut s = Session::new(solidcraft_doc::Document::new("test"));
+            run(&mut s, "sketch.create", json!({"plane": "XZ"}));
+            run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 20}));
+            run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 5}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"distance": 5, "body_name": "Washer"}));
+            let mut bend =
+                json!({"bodies": ["Washer"], "axis": {"origin": [0, -30, 0], "dir": [0, 0, 1]}, "neutral": {"face": [0, 0, 6]}, "name": "Bend1"});
+            if let Some(t) = tolerance {
+                bend["tolerance"] = json!(t);
+            }
+            run(&mut s, "body.bend", bend);
+            if tolerance.is_none() {
+                let feature = run(&mut s, "timeline.inspect", json!({"feature": "Bend1"}));
+                assert_eq!(feature["definition"]["tolerance"], json!("0.005 mm"), "{feature}");
+            }
+            let tolerance = tolerance.unwrap_or(0.005);
+            let m = solidcraft_kernel::measure(&s.model.state().body("Washer").unwrap().body).unwrap();
+            assert!((m.volume - exact).abs() < 0.01, "at {tolerance}: volume {} vs {exact}", m.volume);
+            let reach = 35.0 * (10.0_f64 / 30.0).sin();
+            assert!((m.bbox.max.x - reach).abs() < 0.01 && (m.bbox.min.x + reach).abs() < 0.01, "at {tolerance}: {:?}", m.bbox);
+        }
+    }
+
+    /// A closed spline profile sketched on YZ and extruded 20 mm along x, the direction the bend
+    /// wraps: every slice square to x turns rigidly, so the extrusion's side bends exactly to the
+    /// profile swept round the axis and its ends turn as planes. A bend's volume is the flat one
+    /// times `(R - d) / R` at the centroid's depth `d` (here its `y`), so with every face exact
+    /// the volume matches to rounding even at a loose 0.05 mm tolerance, where a fitted side
+    /// would be off by far more.
+    #[test]
+    fn body_bend_bends_a_profile_extruded_along_the_bend_exactly() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "sketch.create", json!({"plane": "YZ"}));
+        run(&mut s, "sketch.spline.fit_point", json!({"points": [[-1.5, -0.4], [0.5, -1.2], [1.6, 0.3], [0.2, 1.1], [-1.1, 0.8]], "periodic": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance": 20, "body_name": "Bar"}));
+        let flat = run(&mut s, "inspect.measure", json!({}));
+        let body = &flat["bodies"][0];
+        let (volume, centroid_y) = (body["volume_mm3"].as_f64().unwrap(), body["center_of_mass"][1].as_f64().unwrap());
+        run(
+            &mut s,
+            "body.bend",
+            json!({"bodies": ["Bar"], "axis": {"origin": [0, 30, 0], "dir": [0, 0, 1]}, "neutral": "XZ", "tolerance": 0.05, "name": "Bend1"}),
+        );
+        let exact = volume * (30.0 - centroid_y) / 30.0;
+        let m = solidcraft_kernel::measure(&s.model.state().body("Bar").unwrap().body).unwrap();
+        assert!((m.volume - exact).abs() < 1e-6 * exact, "volume {} vs {exact} (flat {volume}, centroid y {centroid_y})", m.volume);
+    }
+
+    #[test]
+    fn body_bend_refuses_bad_params() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "solid.box", json!({"corner": [0, -1, -4], "length": 20, "width": 1, "height": 8, "body_name": "Plate"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Wrap"}));
+        let line = run(&mut s, "sketch.line", json!({"points": [[0, 0], [0, 10]]}));
+        let line = line["created"]["curves"][0].as_str().unwrap().to_string();
+        run(&mut s, "sketch.finish", json!({}));
+        let plane = json!({"origin": [0, 0, 0], "normal": [0, 1, 0]});
+        let axis = |r: f64| json!({"origin": [0, r, 0], "dir": [0, 0, 1]});
+        for p in [
+            json!({"bodies": [], "neutral": plane, "axis": axis(30.0)}),
+            json!({"bodies": ["Nope"], "neutral": plane, "axis": axis(30.0)}),
+            // no neutral plane, or the old form with a radius
+            json!({"bodies": ["Plate"], "axis": axis(30.0)}),
+            json!({"bodies": ["Plate"], "plane": plane, "axis": "Z", "radius": 30}),
+            // a plane tilted from the axis by a millionth of a degree, or square to it
+            json!({"bodies": ["Plate"], "neutral": {"origin": [0, 0, 0], "normal": [0, 1, 1.7e-8]}, "axis": axis(30.0)}),
+            json!({"bodies": ["Plate"], "neutral": plane, "axis": "Y"}),
+            // the axis in the neutral plane
+            json!({"bodies": ["Plate"], "neutral": plane, "axis": "Z"}),
+            // a neutral line along the axis (the sketch line runs along y, as the axis does)
+            json!({"bodies": ["Plate"], "neutral": {"curve": line, "sketch": "Wrap"}, "axis": {"origin": [5, 0, 0], "dir": [0, 1, 0]}}),
+            // a sketch line with no sketch, as an axis or a neutral line
+            json!({"bodies": ["Plate"], "neutral": {"curve": line}, "axis": axis(30.0)}),
+            json!({"bodies": ["Plate"], "neutral": plane, "axis": line}),
+            // tighter than the part: it reaches 1 mm towards an axis 0.5 mm away
+            json!({"bodies": ["Plate"], "neutral": plane, "axis": axis(-0.5)}),
+            // a full turn: 20 mm at radius 3 is more than 2 pi 3
+            json!({"bodies": ["Plate"], "neutral": plane, "axis": axis(3.0)}),
+        ] {
+            assert!(s.execute("body.bend", &p).is_err(), "accepted {p}");
+            assert!(s.model.state().body("Plate").is_some());
+        }
+    }
+
+    /// A bend saved before the axis line set the radius (its neutral plane under `plane`, with
+    /// `flip` and `radius`) reads with no neutral plane, and is refused until picked again.
+    #[test]
+    fn a_bend_saved_with_a_radius_asks_for_its_plane_again() {
+        let old = json!({"type": "bend_body", "bodies": ["Plate"], "plane": {"type": "origin", "name": "XZ"}, "axis": {"type": "world", "axis": "Z"}, "radius": "30 mm", "tolerance": "0.005 mm"});
+        let kind: solidcraft_doc::FeatureKind = serde_json::from_value(old).unwrap();
+        assert!(matches!(kind, solidcraft_doc::FeatureKind::BendBody { neutral: None, .. }), "{kind:?}");
+    }
+}

@@ -1,0 +1,34 @@
+{
+  "en": {
+    "cmd.body.bend": "Bend Body",
+    "feature_name.Bend": "Bend"
+  },
+  "ar": {
+    "cmd.body.bend": "ثني الجسم",
+    "feature_name.Bend": "ثني"
+  },
+  "de": {
+    "cmd.body.bend": "Körper biegen",
+    "feature_name.Bend": "Biegung"
+  },
+  "he": {
+    "cmd.body.bend": "כיפוף גוף",
+    "feature_name.Bend": "כיפוף"
+  },
+  "ja": {
+    "cmd.body.bend": "ボディを曲げる",
+    "feature_name.Bend": "曲げ"
+  },
+  "ko": {
+    "cmd.body.bend": "바디 구부리기",
+    "feature_name.Bend": "구부리기"
+  },
+  "vi": {
+    "cmd.body.bend": "Uốn thân",
+    "feature_name.Bend": "Uốn"
+  },
+  "zh": {
+    "cmd.body.bend": "弯曲实体",
+    "feature_name.Bend": "弯曲"
+  }
+}

@@ -117,6 +117,78 @@ pub(super) fn eval_refined_weld(
     Ok(())
 }
 
+/// A bend's axis line and its neutral plane (origin, normal, `true`) or neutral line (origin,
+/// direction, `false`) in component `component`'s frame, as `axis` and `neutral` pick them: a
+/// circle or arc of a sketch gives its own axis, a line of a sketch the line itself.
+pub(crate) fn bend_axis_and_neutral(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    st: &ModelState,
+    component: u64,
+    axis: &crate::AxisRef,
+    neutral: &crate::BendNeutral,
+) -> Result<(Vec3, Vec3, (Vec3, Vec3, bool))> {
+    let (axis_origin, axis_dir) = match axis {
+        crate::AxisRef::World { axis } => match axis.to_ascii_uppercase().as_str() {
+            "X" => (Vec3::ZERO, Vec3::X),
+            "Y" => (Vec3::ZERO, Vec3::Y),
+            "Z" => (Vec3::ZERO, Vec3::Z),
+            other => return Err(DocError::Unknown(format!("axis `{other}`"))),
+        },
+        crate::AxisRef::Line { origin, dir } => (point(vals, origin)?, dir.0),
+        crate::AxisRef::Model { geo } => {
+            let state = super::axis_state(doc, st, component, axis)?;
+            crate::construct::model_axis_in(Some(doc), &state, geo, component)?
+        }
+        crate::AxisRef::Construction { feature } => construction_axis_in(Some(doc), st, *feature, component)?,
+        crate::AxisRef::SketchLine { curve, sketch: Some(owner) } => {
+            let solved = super::require_sketch(doc, st, *owner, "sketch")?;
+            let framed = sketch_in_feature_frame(doc, solved, component)?;
+            match super::sketch_round_axis(&framed, curve) {
+                Ok(round) => round,
+                Err(_) => sketch_line_world(&framed, curve)?,
+            }
+        }
+        crate::AxisRef::SketchLine { sketch: None, .. } | crate::AxisRef::SketchAxis { .. } => {
+            return Err(DocError::Invalid(
+                "Bend: the axis must be a world axis, a construction axis, a circle, arc or line of a sketch, a round or straight edge, a round face or a line".into(),
+            ));
+        }
+    };
+    let neutral = match neutral {
+        crate::BendNeutral::Plane { plane } => {
+            let pl = doc.resolve_plane_in(vals, plane, 0, component, Some(st))?;
+            (pl.origin, pl.normal(), true)
+        }
+        crate::BendNeutral::SketchLine { sketch, curve } => {
+            let solved = super::require_sketch(doc, st, *sketch, "sketch")?;
+            let (o, d) = sketch_line_world(&sketch_in_feature_frame(doc, solved, component)?, curve)?;
+            (o, d, false)
+        }
+    };
+    Ok((axis_origin, axis_dir, neutral))
+}
+
+/// The neutral radius of a bend round `axis` keeping lengths on `neutral` in component
+/// `component`, as the model `st` stands: the axis's distance from the neutral plane. The
+/// refusal a bend would meet when the plane is not parallel to the axis or holds it.
+///
+/// # Errors
+///
+/// A pick that cannot be found, or the kernel's refusal of the axis and plane.
+pub fn bend_radius(doc: &Document, st: &ModelState, component: u64, axis: &crate::AxisRef, neutral: &crate::BendNeutral) -> Result<f64> {
+    let (vals, _) = doc.param_values();
+    let (o, d, n) = bend_axis_and_neutral(doc, &vals, st, component, axis, neutral)?;
+    let surface = if n.2 {
+        kernel::services::bend::Neutral::Plane { origin: [n.0.x, n.0.y, n.0.z], normal: [n.1.x, n.1.y, n.1.z] }
+    } else {
+        kernel::services::bend::Neutral::Line { origin: [n.0.x, n.0.y, n.0.z], dir: [n.1.x, n.1.y, n.1.z] }
+    };
+    kernel::services::bend::BendOptions::round_axis([o.x, o.y, o.z], [d.x, d.y, d.z], surface, 1.0)
+        .map(|opts| opts.radius)
+        .map_err(|e| DocError::Invalid(format!("Bend: {e}")))
+}
+
 pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut ModelState, warning: &mut Option<String>) -> Result<()> {
     match &f.kind {
         FeatureKind::Patch { sketch, profiles, profiles_3d, body, edges, crown, continuity, points, shown_pick } => {
@@ -1246,6 +1318,123 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             let name = new_name(st, f, 0);
             st.bodies.push(ModelBody::traced_new(name, made, f.id));
             stays_a_surface(st, *stays_surface);
+            Ok(())
+        }
+        FeatureKind::BendBody { bodies, axis, neutral, tolerance } => {
+            let tol = val(vals, tolerance, Kind::Length)?;
+            if !(tol.is_finite() && tol > 0.0) {
+                return Err(DocError::Invalid("Bend: the tolerance must be above zero".into()));
+            }
+            if bodies.is_empty() {
+                return Err(DocError::Invalid("Bend: no bodies to bend".into()));
+            }
+            let Some(neutral) = neutral else {
+                return Err(DocError::Invalid(
+                    "Bend: this bend was saved before the axis set the radius: pick its axis line and neutral plane again".into(),
+                ));
+            };
+            let (axis_origin, axis_dir, neutral) = bend_axis_and_neutral(doc, vals, st, f.component, axis, neutral)?;
+            let comp_world = doc.component_transform(f.component);
+            for name in bodies {
+                let i = st.bodies.iter().position(|b| &b.name == name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
+                let Some(mb) = st.bodies.get(i).cloned() else {
+                    return Err(DocError::Invalid("body".into()));
+                };
+                // The axis and the neutral plane in the body's own frame.
+                let m = doc.component_transform(doc.model_body_component(&mb));
+                let body_world = doc.model_body_offset(&mb).map(|o| crate::mat_mul(&m, o)).unwrap_or(m);
+                let inv = crate::mat_inverse(&body_world).ok_or_else(|| DocError::Invalid("Bend: the body's placement cannot be inverted".into()))?;
+                let to_body_point = |p: Vec3| crate::apply_point(&inv, crate::apply_point(&comp_world, p));
+                let to_body_vec = |v: Vec3| crate::apply_vector(&inv, crate::apply_vector(&comp_world, v));
+                let (ao, ad) = (to_body_point(axis_origin), to_body_vec(axis_dir));
+                let (no, nv) = (to_body_point(neutral.0), to_body_vec(neutral.1));
+                let surface = if neutral.2 {
+                    kernel::services::bend::Neutral::Plane { origin: [no.x, no.y, no.z], normal: [nv.x, nv.y, nv.z] }
+                } else {
+                    kernel::services::bend::Neutral::Line { origin: [no.x, no.y, no.z], dir: [nv.x, nv.y, nv.z] }
+                };
+                let opts = kernel::services::bend::BendOptions::round_axis([ao.x, ao.y, ao.z], [ad.x, ad.y, ad.z], surface, tol)
+                    .map_err(|e| DocError::Invalid(format!("Bend: {e}")))?;
+                let bent = kernel::bend_body(&mb.body, &opts)?;
+                if let Some(slot) = st.bodies.get_mut(i) {
+                    *slot = ModelBody { sheet: mb.sheet, component: mb.component, ..ModelBody::new(mb.name, bent, mb.feature) };
+                }
+            }
+            Ok(())
+        }
+        FeatureKind::TwistBody { bodies, axis, start, length, angle, tolerance, continuity, formula } => {
+            let start = val(vals, start, Kind::Length)?;
+            let len = val(vals, length, Kind::Length)?;
+            let ang = val(vals, angle, Kind::Angle)?;
+            let tol = val(vals, tolerance, Kind::Length)?;
+            if !start.is_finite() {
+                return Err(DocError::Invalid("Twist: the start must be a finite distance".into()));
+            }
+            if !(len.is_finite() && len > 0.0) {
+                return Err(DocError::Invalid("Twist: the length must be above zero".into()));
+            }
+            if !ang.is_finite() {
+                return Err(DocError::Invalid("Twist: the angle must be finite".into()));
+            }
+            if !(tol.is_finite() && tol > 0.0) {
+                return Err(DocError::Invalid("Twist: the tolerance must be above zero".into()));
+            }
+            if bodies.is_empty() {
+                return Err(DocError::Invalid("Twist: no bodies to twist".into()));
+            }
+            let profile = crate::expr::twist_law::twist_profile(vals, continuity, formula.as_deref())?;
+            // The axis line, in the feature's component frame.
+            let (axis_origin, axis_dir) = match axis {
+                crate::AxisRef::World { axis } => match axis.to_ascii_uppercase().as_str() {
+                    "X" => (Vec3::ZERO, Vec3::X),
+                    "Y" => (Vec3::ZERO, Vec3::Y),
+                    "Z" => (Vec3::ZERO, Vec3::Z),
+                    other => return Err(DocError::Unknown(format!("axis `{other}`"))),
+                },
+                crate::AxisRef::Line { origin, dir } => (point(vals, origin)?, dir.0),
+                crate::AxisRef::Model { geo } => {
+                    let state = super::axis_state(doc, st, f.component, axis)?;
+                    crate::construct::model_axis_in(Some(doc), &state, geo, f.component)?
+                }
+                crate::AxisRef::Construction { feature } => construction_axis_in(Some(doc), st, *feature, f.component)?,
+                crate::AxisRef::SketchLine { curve, sketch: Some(owner) } => {
+                    let solved = super::require_sketch(doc, st, *owner, "sketch")?;
+                    sketch_line_world(&sketch_in_feature_frame(doc, solved, f.component)?, curve)?
+                }
+                crate::AxisRef::SketchLine { sketch: None, .. } | crate::AxisRef::SketchAxis { .. } => {
+                    return Err(DocError::Invalid(
+                        "Twist: the axis must be a world axis, a construction axis, a line of a sketch, an edge of the model or a line".into(),
+                    ));
+                }
+            };
+            let axis_dir = crate::unit_direction(axis_dir).ok_or_else(|| DocError::Invalid("Twist: the axis has no direction".into()))?;
+            let first = axis_origin + axis_dir * start;
+            let comp_world = doc.component_transform(f.component);
+            for name in bodies {
+                let i = st.bodies.iter().position(|b| &b.name == name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
+                let Some(mb) = st.bodies.get(i).cloned() else {
+                    return Err(DocError::Invalid("body".into()));
+                };
+                // The axis in the body's own frame.
+                let m = doc.component_transform(doc.model_body_component(&mb));
+                let body_world = doc.model_body_offset(&mb).map(|o| crate::mat_mul(&m, o)).unwrap_or(m);
+                let inv =
+                    crate::mat_inverse(&body_world).ok_or_else(|| DocError::Invalid("Twist: the body's placement cannot be inverted".into()))?;
+                let o = crate::apply_point(&inv, crate::apply_point(&comp_world, first));
+                let a = crate::apply_vector(&inv, crate::apply_vector(&comp_world, axis_dir));
+                let opts = kernel::services::twist::TwistOptions {
+                    origin: [o.x, o.y, o.z],
+                    axis: [a.x, a.y, a.z],
+                    length: len,
+                    angle: ang,
+                    profile: profile.clone(),
+                    tolerance: tol,
+                };
+                let twisted = kernel::twist_body(&mb.body, &opts)?;
+                if let Some(slot) = st.bodies.get_mut(i) {
+                    *slot = ModelBody { sheet: mb.sheet, component: mb.component, ..ModelBody::new(mb.name, twisted, mb.feature) };
+                }
+            }
             Ok(())
         }
         FeatureKind::SurfaceMidsurface {
