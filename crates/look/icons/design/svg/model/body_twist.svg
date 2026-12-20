@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Twist body</title>
+  <path d="M48.00 50.00 L32.00 57.20 L20.69 21.09 L43.31 21.09 Z"  fill="#8e9faf"/>
+  <path d="M32.00 57.20 L16.00 50.00 L20.69 10.91 L20.69 21.09 Z"  fill="#b8c3cf"/>
+  <path d="M43.31 21.09 L20.69 21.09 L20.69 10.91 L43.31 10.91 Z"  fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32.00 42.80 L48.00 50.00 L32.00 57.20 L16.00 50.00"  fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M48.00 50.00 C48.00 36.00 49.31 35.09 43.31 21.09" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32.00 57.20 C32.00 43.20 16.69 35.09 20.69 21.09" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M16.00 50.00 C16.00 36.00 14.69 24.91 20.69 10.91" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M10 8 A24 7 0 0 1 54 8" fill="none" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M49 4 L54 8 L48 11"  fill="none" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

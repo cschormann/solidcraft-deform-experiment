@@ -1,0 +1,26 @@
+{
+  "en": {
+    "ui.deform_body.twist_title": "TWIST BODY",
+    "ui.deform_body.taper_title": "TAPER BODY",
+    "ui.deform_body.bend_title": "BEND BODY",
+    "ui.deform_body.start": "Start",
+    "ui.deform_body.start_auto": "where the bodies start",
+    "ui.deform_body.length": "Length",
+    "ui.deform_body.length_auto": "to where the bodies end",
+    "ui.deform_body.angle": "Angle",
+    "ui.deform_body.scale": "End scale",
+    "ui.deform_body.start_cont": "Start",
+    "ui.deform_body.end_cont": "End",
+    "ui.deform_body.g0": "Even (G0)",
+    "ui.deform_body.g1": "Tangent (G1)",
+    "ui.deform_body.g2": "Curvature (G2)",
+    "ui.deform_body.formula": "Formula in u",
+    "ui.deform_body.formula_hint": "optional, e.g. (2*u - 1)^3",
+    "ui.deform_body.tolerance": "Tolerance",
+    "ui.deform_body.bend_hint": "The radius is the axis's distance from the neutral plane; the bend goes towards the axis.",
+    "ui.deform_body.pick_bodies": "Select the bodies to deform",
+    "ui.deform_body.pick_axis": "Select an axis",
+    "ui.deform_body.pick_neutral": "Select the neutral plane",
+    "ui.deform_body.give_range": "Give Start and Length: the bodies' extent along this axis is not known"
+  }
+}

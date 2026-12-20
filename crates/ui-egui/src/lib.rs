@@ -120,6 +120,8 @@ pub mod dialogs_sweep;
 pub mod dialogs_tab_slot;
 mod dialogs_thread;
 pub mod dialogs_tspline;
+/// Twist, Taper and Bend Body dialogs (deform fork prototype).
+pub mod dialogs_deform_body;
 pub mod dialogs_urdf;
 pub mod dialogs_view_dxf;
 pub mod dialogs_weld;
@@ -315,6 +317,8 @@ pub use file_load::running_summary as file_load_running_summary;
 pub use file_picker::{FilePickerFuture, FilesPickerFuture, OpenFilter};
 #[cfg(test)]
 mod blend_arrow_tests;
+#[cfg(test)]
+mod dialogs_deform_body_tests;
 #[cfg(test)]
 mod blend_dialog_tests;
 #[cfg(test)]

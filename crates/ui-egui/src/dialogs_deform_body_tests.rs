@@ -1,0 +1,138 @@
+//! Twist, Taper and Bend Body dialogs (deform fork prototype): the picks and values become
+//! jamnut's commands, an empty Start or Length covers the bodies along the axis, the features
+//! they make reopen with their values and picks, and the three sit under MODEL › MODIFY › Deform.
+
+use crate::dialogs::{self, Dialog, Kind};
+use crate::scenario::Harness;
+use serde_json::{Value, json};
+use solidcraft_engine::Sel;
+use solidcraft_engine::doc::FeatureKind;
+
+/// A 20 × 20 × 40 box from z 0 to 40, named `Bar`, centred on the Z axis.
+fn bar() -> Harness {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"corner": [-10, -10, 0], "length": 20, "width": 20, "height": 40, "body_name": "Bar"})).unwrap();
+    h
+}
+
+fn dialog(h: &Harness, command: &str, picks: Vec<Vec<Sel>>) -> Dialog {
+    let mut d = Dialog::for_command(&h.app, command).expect("a dialog");
+    for (input, items) in d.inputs.iter_mut().zip(picks) {
+        input.items = items;
+    }
+    d
+}
+
+fn body(name: &str) -> Sel {
+    Sel::Body { name: name.into() }
+}
+
+fn axis(name: &str) -> Sel {
+    Sel::Axis { name: name.into(), feature: None }
+}
+
+fn params(h: &Harness, d: &Dialog) -> Value {
+    let cmds = dialogs::apply_commands(&h.app, d).expect("commands");
+    assert_eq!(cmds.len(), 1, "{cmds:?}");
+    cmds[0].1.clone()
+}
+
+fn mm(v: &Value) -> f64 {
+    let s = v.as_str().unwrap_or_default();
+    s.trim_end_matches("mm").trim().parse().unwrap_or(f64::NAN)
+}
+
+#[test]
+fn twist_covers_the_bodies_when_start_and_length_are_empty() {
+    let h = bar();
+    let d = dialog(&h, "body.twist", vec![vec![body("Bar")], vec![axis("Z")]]);
+    let p = params(&h, &d);
+    assert_eq!(p["bodies"], json!(["Bar"]));
+    assert_eq!(p["axis"], json!("Z"));
+    assert!(mm(&p["start"]).abs() < 1e-9, "{p}");
+    assert!((mm(&p["length"]) - 40.0).abs() < 1e-9, "{p}");
+    assert_eq!(p["angle"], json!("90 deg"));
+}
+
+#[test]
+fn a_typed_start_keeps_the_end_where_the_bodies_end() {
+    let h = bar();
+    let mut d = dialog(&h, "body.twist", vec![vec![body("Bar")], vec![axis("Z")]]);
+    let Kind::DeformBody(k) = &mut d.kind else { panic!("deform dialog") };
+    k.start = "10 mm".into();
+    let p = params(&h, &d);
+    assert_eq!(p["start"], json!("10 mm"));
+    assert!((mm(&p["length"]) - 30.0).abs() < 1e-9, "{p}");
+}
+
+#[test]
+fn each_dialog_asks_for_what_its_command_needs() {
+    let h = bar();
+    let no_bodies = dialog(&h, "body.taper", vec![vec![], vec![axis("Z")]]);
+    assert!(dialogs::apply_commands(&h.app, &no_bodies).is_err());
+    let no_axis = dialog(&h, "body.twist", vec![vec![body("Bar")]]);
+    assert!(dialogs::apply_commands(&h.app, &no_axis).is_err());
+    let no_plane = dialog(&h, "body.bend", vec![vec![body("Bar")], vec![axis("Y")]]);
+    assert!(dialogs::apply_commands(&h.app, &no_plane).is_err());
+}
+
+#[test]
+fn the_three_make_their_features_and_reopen_with_their_values() {
+    let mut h = bar();
+    // Twist over the middle, eased in.
+    let mut d = dialog(&h, "body.twist", vec![vec![body("Bar")], vec![axis("Z")]]);
+    let Kind::DeformBody(k) = &mut d.kind else { panic!("deform dialog") };
+    (k.start, k.length, k.angle, k.ends) = ("10 mm".into(), "20 mm".into(), "45 deg".into(), [1, 0]);
+    dialogs::run_dialog(&mut h.app, &d).expect("twist runs");
+    // Taper to 0.8 along the whole bar.
+    let d = dialog(&h, "body.taper", vec![vec![body("Bar")], vec![axis("Z")]]);
+    let Kind::DeformBody(_) = &d.kind else { panic!("deform dialog") };
+    let mut d = d;
+    if let Kind::DeformBody(k) = &mut d.kind {
+        k.scale = "0.8".into();
+    }
+    dialogs::run_dialog(&mut h.app, &d).expect("taper runs");
+    let ids: Vec<(u64, &'static str)> = h
+        .app
+        .session
+        .doc
+        .features
+        .iter()
+        .filter_map(|f| match &f.kind {
+            FeatureKind::TwistBody { .. } => Some((f.id, "body.twist")),
+            FeatureKind::TaperBody { .. } => Some((f.id, "body.taper")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids.iter().map(|(_, c)| *c).collect::<Vec<_>>(), ["body.twist", "body.taper"]);
+    let twist = dialogs::for_feature(&h.app, ids[0].0, None).expect("twist reopens");
+    let Kind::DeformBody(k) = &twist.kind else { panic!("deform dialog") };
+    assert_eq!((k.start.as_str(), k.length.as_str(), k.angle.as_str(), k.ends), ("10 mm", "20 mm", "45 deg", [1, 0]));
+    assert_eq!(twist.inputs[0].items, vec![body("Bar")]);
+    assert_eq!(twist.inputs[1].items, vec![axis("Z")]);
+    let taper = dialogs::for_feature(&h.app, ids[1].0, None).expect("taper reopens");
+    let Kind::DeformBody(k) = &taper.kind else { panic!("deform dialog") };
+    assert_eq!(k.scale, "0.8");
+}
+
+#[test]
+fn bend_runs_with_a_neutral_plane() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"corner": [0, -10, 0], "length": 10, "width": 20, "height": 40, "body_name": "Plate"})).unwrap();
+    let plane = Sel::Plane { name: "YZ".into(), feature: None };
+    let mut d = dialog(&h, "body.bend", vec![vec![body("Plate")], vec![], vec![plane]]);
+    // The bend axis: a line along Y at x 30, z 20 (radius 30 from the YZ plane).
+    d.extra.insert("deform_axis".into(), json!({"origin": [30, 0, 20], "dir": [0, 1, 0]}));
+    let p = params(&h, &d);
+    assert!(p.get("neutral").is_some(), "{p}");
+    dialogs::run_dialog(&mut h.app, &d).expect("bend runs");
+    assert!(h.app.session.doc.features.iter().any(|f| matches!(f.kind, FeatureKind::BendBody { .. })));
+}
+
+#[test]
+fn the_three_sit_under_modify_deform() {
+    for id in ["body.twist", "body.taper", "body.bend"] {
+        let c = solidcraft_engine_app::find_command(id).expect(id);
+        assert_eq!(c.icon, id.replace('.', "_"));
+    }
+}

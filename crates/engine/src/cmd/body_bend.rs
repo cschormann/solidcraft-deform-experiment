@@ -16,6 +16,8 @@ const CONTRACT: TypedContract<BendBodyParams> = TypedContract::new();
 
 pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.bend", "Bend Body", crate::checked!("body.bend", bend_body))
     .begins_edit()
+    .at("MODEL", "MODIFY")
+    .icon("body_bend")
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(

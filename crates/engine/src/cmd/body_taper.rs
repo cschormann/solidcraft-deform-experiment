@@ -21,6 +21,8 @@ const CONTRACT: TypedContract<TaperBodyParams> = TypedContract::new();
 
 pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.taper", "Taper Body", crate::checked!("body.taper", taper_body))
     .begins_edit()
+    .at("MODEL", "MODIFY")
+    .icon("body_taper")
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(

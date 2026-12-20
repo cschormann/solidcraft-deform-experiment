@@ -31,7 +31,13 @@ The workspace pins Rust 1.99.1 (`rust-toolchain.toml`); with Homebrew's rustup:
 `export PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
 
 - Kernel side: `cd solidcore && cargo test --release -p solidcore-lattice -p solidcore-deform`
-- App: `cargo run --release -p solidcraft` (see README.md and CONTRIBUTING.md for the rest)
+- App, while iterating: `cargo build --profile profiling -p solidcraft`, then
+  `target/profiling/solidcraft` (release speed without thin LTO, incremental: an edit rebuilds in
+  seconds to a couple of minutes instead of 15+). The first build in a profile is a full one.
+- Tests, while iterating: the default dev profile, filtered to what changed, e.g.
+  `cargo test -p solidcraft-ui-egui --lib deform_body`. Not `--release`, and not the whole
+  ~11,700-test `ui-egui` suite per change: this fork is experimental and never released, so it is
+  tuned for quick UI iteration.
 
 Checked on 2026-12-20: the kernel tests pass (`solidcore-deform` 41, `solidcore-lattice` 18), the
 app and CLI build (release, 17 minutes from clean), and jamnut's three features run on this
