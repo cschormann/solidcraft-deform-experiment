@@ -235,6 +235,19 @@ fn ring_handles(
 ) {
     let t = Tokens::get();
     let pad = 0.15 * r.span;
+    // The neutral plane: through the centre line, along the bend axis; the layer that keeps its
+    // length. Drawn over the bodies' length and across their reach, faint, so the bend shows
+    // through it.
+    let c0 = r.centre - r.u * (r.centre - r.base).dot(r.u);
+    let w = r.reach * 1.15;
+    let quad = polyline(proj, [(-pad, -w), (r.span + pad, -w), (r.span + pad, w), (-pad, w)].into_iter().map(|(a, b)| c0 + r.u * a + r.t * b));
+    if quad.len() == 4 {
+        let fill = egui::Color32::from_rgba_unmultiplied(t.accent.r(), t.accent.g(), t.accent.b(), 40);
+        painter.add(Shape::convex_polygon(quad.clone(), fill, Stroke::NONE));
+        let mut edge = quad;
+        edge.push(edge[0]);
+        dashed(painter, &edge, Stroke::new(1.0, t.accent));
+    }
     dashed(painter, &polyline(proj, [r.base - r.u * pad, r.base + r.u * (r.span + pad)].into_iter()), thin);
     painter.add(Shape::line(circle(proj, r.centre, r.e1, r.e2, r.radius), Stroke::new(1.5, t.manipulator)));
     // The radius to the touching point, and the bend axis: the ring's tangent there.
