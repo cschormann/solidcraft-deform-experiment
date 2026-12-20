@@ -1,0 +1,195 @@
+//! `body.taper`: taper bodies along an axis, each slice square to it scaled about it by a factor
+//! changing over a length: evenly, eased at either end, or as a formula in `u` says; both ways
+//! across the axis, or one way for a wedge. The reply's `note` says how smoothly the taper
+//! starts and ends.
+
+use serde_json::{Value, json};
+use solidcraft_doc::expr::Kind;
+use solidcraft_doc::expr::twist_law::{taper_profile, taper_report};
+use solidcraft_doc::kernel::Continuity;
+use solidcraft_doc::{AxisRef, BodyName, Expr, FeatureKind};
+
+use super::CommandSpec;
+use super::features::{add_feature, axis_param};
+use crate::params::{bad, expr, string_list};
+use crate::schema::body_taper::TaperBodyParams;
+use crate::schema::features::FeatureResult;
+use crate::schema::{TypedContract, output_schema_for};
+use crate::{Result, Session};
+
+const CONTRACT: TypedContract<TaperBodyParams> = TypedContract::new();
+
+pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.taper", "Taper Body", crate::checked!("body.taper", taper_body))
+    .begins_edit()
+    .contract(&CONTRACT)
+    .output(output_schema_for::<FeatureResult>)
+    .params(
+        "bodies: [body names]; axis: X|Y|Z, a construction axis, {origin?, dir}, {sketch, curve} (a line of a sketch) or {edge: [x,y,z]} (the taper axis, a line); start?: length or expr (where the taper starts, along the axis from its origin; default 0); length: length or expr (how far along the axis it runs); scale: number or expr (the end slice's size as a ratio of the start's, above zero; past the end the body stays scaled by it); direction?: an axis as `axis` takes, square to it (a wedge: only that way across the axis is scaled; default both ways); tolerance?: length or expr (default 0.005 mm); start_continuity?, end_continuity?: g0|g1|g2 (how smoothly the taper starts and ends: g0 position, an even taper, the default; g1 tangent; g2 curvature); formula?: an expression in u, 0 at the start to 1 at the end, giving the share of the change from 1 to `scale` made there (`u` is the even taper); smooth functions only (sin, cos, tan, exp, ln, log, sqrt, sinh, cosh, tanh, atan, asinh, pow, ^); it sets the continuity aside",
+    )];
+
+/// The axis forms a deform feature takes: not a sketch line without its sketch, nor a sketch axis.
+fn line_axis(axis: AxisRef, cmd: &str, key: &str) -> Result<AxisRef> {
+    if matches!(axis, AxisRef::SketchLine { sketch: None, .. } | AxisRef::SketchAxis { .. }) {
+        return Err(bad(cmd, format!("`{key}` must be X, Y, Z, a construction axis, {{origin, dir}}, {{sketch, curve}} or {{edge: [x,y,z]}}")));
+    }
+    Ok(axis)
+}
+
+fn taper_body(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "body.taper";
+    let bodies = string_list(cmd, p, "bodies")?;
+    if bodies.is_empty() {
+        return Err(bad(cmd, "`bodies` must name at least one body"));
+    }
+    if bodies.len() > 1024 {
+        return Err(bad(cmd, "too many bodies"));
+    }
+    for b in &bodies {
+        if s.model.state().body(b).is_none() {
+            return Err(bad(cmd, format!("no body `{b}`")));
+        }
+    }
+    let axis = line_axis(axis_param(s, 0, p, cmd)?, cmd, "axis")?;
+    let direction = match p.get("direction") {
+        None | Some(Value::Null) => None,
+        Some(d) => Some(line_axis(axis_param(s, 0, &json!({ "axis": d }), cmd)?, cmd, "direction")?),
+    };
+    let start = expr(p, "start").unwrap_or_else(|| Expr::from("0 mm"));
+    let length = expr(p, "length").ok_or_else(|| bad(cmd, "`length` is required"))?;
+    let scale = expr(p, "scale").ok_or_else(|| bad(cmd, "`scale` is required"))?;
+    let tolerance = expr(p, "tolerance").unwrap_or_else(|| Expr::from("0.005 mm"));
+    let end = |key: &str| -> Result<Continuity> {
+        match p.get(key) {
+            None | Some(Value::Null) => Ok(Continuity::G0),
+            Some(v) => v
+                .as_str()
+                .and_then(Continuity::parse)
+                .filter(|g| *g <= Continuity::G2)
+                .ok_or_else(|| bad(cmd, format!("`{key}` must be g0, g1 or g2"))),
+        }
+    };
+    let continuity = [end("start_continuity")?, end("end_continuity")?];
+    let formula = match p.get("formula") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(f)) if f.trim().is_empty() => None,
+        Some(Value::String(f)) => {
+            // Checked here, so the error names the formula's own fault, not the evaluation's.
+            let (vals, _) = s.doc.param_values();
+            taper_profile(&vals, &continuity, Some(f)).map_err(|e| bad(cmd, e.to_string()))?;
+            Some(f.clone())
+        }
+        Some(_) => return Err(bad(cmd, "`formula` must be an expression in u")),
+    };
+    let (vals, _) = s.doc.param_values();
+    let note = taper_profile(&vals, &continuity, formula.as_deref())
+        .ok()
+        .zip(solidcraft_doc::expr::eval_with(&scale, &|n| vals.get(n).copied().ok_or_else(|| solidcraft_doc::DocError::Expr(n.into()))).ok())
+        .and_then(|(law, k)| k.to_kind(Kind::Unitless).ok().map(|k| taper_report(&law, k)));
+    let bodies = bodies.into_iter().map(BodyName::from).collect();
+    let mut out = add_feature(s, p, FeatureKind::TaperBody { bodies, axis, start, length, scale, tolerance, direction, continuity, formula })?;
+    if let (Some(note), Some(o)) = (note, out.as_object_mut())
+        && o.get("note").is_none_or(Value::is_null)
+    {
+        o.insert("note".into(), Value::String(note));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Session;
+    use serde_json::{Value, json};
+
+    fn run(s: &mut Session, c: &str, p: Value) -> Value {
+        s.execute(c, &p).unwrap_or_else(|e| panic!("{c}: {e}"))
+    }
+
+    /// The body's volume and its box's least and greatest corners.
+    fn measure(s: &Session, body: &str) -> (f64, [f64; 3], [f64; 3]) {
+        let m = solidcraft_kernel::measure(&s.model.state().body(body).unwrap().body).unwrap();
+        (m.volume, [m.bbox.min.x, m.bbox.min.y, m.bbox.min.z], [m.bbox.max.x, m.bbox.max.y, m.bbox.max.z])
+    }
+
+    /// A 4 x 4 x 30 bar along Z tapered to half size over 10 mm from z = 10: 160 mm³ below the
+    /// start, a frustum of 160 (1 + 1/2 + 1/4) / 3 and 40 past the end, whose square is half as
+    /// wide. It follows a scale parameter (at 1 the bar is as it was), and undo takes the taper
+    /// away.
+    #[test]
+    fn body_taper_narrows_a_bar_and_follows_its_scale() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "parameters.add", json!({"name": "K", "expression": "0.5", "unit": ""}));
+        run(&mut s, "solid.box", json!({"corner": [-2, -2, 0], "length": 4, "width": 4, "height": 30, "body_name": "Bar"}));
+        let out = run(&mut s, "body.taper", json!({"bodies": ["Bar"], "axis": "Z", "start": 10, "length": 10, "scale": "K", "name": "Taper1"}));
+        assert_eq!(out["note"], "The taper starts position (G0) and ends position (G0) continuous.", "{out}");
+        let want = 160.0 + 160.0 * 1.75 / 3.0 + 40.0;
+        let (v, lo, hi) = measure(&s, "Bar");
+        assert!((v - want).abs() < want * 1e-5, "volume {v} want {want}");
+        assert!((hi[0] - 2.0).abs() < 1e-9 && (lo[1] + 2.0).abs() < 1e-9 && (hi[2] - 30.0).abs() < 1e-9, "{lo:?} {hi:?}");
+
+        run(&mut s, "parameters.change", json!({"name": "K", "expression": "1.5"}));
+        let want = 160.0 + 160.0 * (1.0 + 1.5 + 2.25) / 3.0 + 16.0 * 2.25 * 10.0;
+        let (v, _, hi) = measure(&s, "Bar");
+        assert!((v - want).abs() < want * 1e-5, "volume {v} want {want}");
+        assert!((hi[0] - 3.0).abs() < 1e-6, "{hi:?}");
+
+        run(&mut s, "edit.undo", json!({}));
+        run(&mut s, "edit.undo", json!({}));
+        let (v, _, hi) = measure(&s, "Bar");
+        assert!((v - 480.0).abs() < 1e-6 && (hi[0] - 2.0).abs() < 1e-9, "{v} {hi:?}");
+    }
+
+    /// A wedge along X: the bar narrows to half in x only, so past the end it is 2 x 4.
+    #[test]
+    fn body_taper_makes_a_wedge_along_a_direction() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "solid.box", json!({"corner": [-2, -2, 0], "length": 4, "width": 4, "height": 30, "body_name": "Bar"}));
+        run(&mut s, "body.taper", json!({"bodies": ["Bar"], "axis": "Z", "start": 10, "length": 10, "scale": 0.5, "direction": "X"}));
+        let want = 160.0 + 120.0 + 80.0;
+        let (v, lo, hi) = measure(&s, "Bar");
+        assert!((v - want).abs() < want * 1e-5, "volume {v} want {want}");
+        assert!((hi[1] - 2.0).abs() < 1e-9 && (lo[1] + 2.0).abs() < 1e-9, "{lo:?} {hi:?}");
+    }
+
+    /// Eased at both ends, the reply says so, and the end is still half size.
+    #[test]
+    fn body_taper_eases_its_ends_and_says_so() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "solid.box", json!({"corner": [-2, -2, 0], "length": 4, "width": 4, "height": 30, "body_name": "Bar"}));
+        let out = run(
+            &mut s,
+            "body.taper",
+            json!({"bodies": ["Bar"], "axis": "Z", "start": 10, "length": 10, "scale": 0.5, "start_continuity": "g2", "end_continuity": "g1"}),
+        );
+        assert_eq!(out["note"], "The taper starts curvature (G2) and ends tangent (G1) continuous.", "{out}");
+        let (v, _, _) = measure(&s, "Bar");
+        // between the even taper's volume and the untapered bar's, past the end 40 as before
+        assert!(v > 160.0 + 70.0 + 40.0 && v < 160.0 + 160.0 + 40.0, "volume {v}");
+    }
+
+    #[test]
+    fn body_taper_refuses_bad_params() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "solid.box", json!({"corner": [-2, -2, 0], "length": 4, "width": 4, "height": 30, "body_name": "Bar"}));
+        for p in [
+            json!({"bodies": [], "axis": "Z", "length": 10, "scale": 0.5}),
+            json!({"bodies": ["Nope"], "axis": "Z", "length": 10, "scale": 0.5}),
+            json!({"bodies": ["Bar"], "axis": "Z", "scale": 0.5}),
+            json!({"bodies": ["Bar"], "axis": "Z", "length": 10}),
+            json!({"bodies": ["Bar"], "axis": "Z", "length": 0, "scale": 0.5}),
+            json!({"bodies": ["Bar"], "axis": "Z", "length": 10, "scale": 0}),
+            json!({"bodies": ["Bar"], "axis": "Z", "length": 10, "scale": -2}),
+            json!({"bodies": ["Bar"], "axis": "Z", "length": 10, "scale": 0.5, "tolerance": 0}),
+            json!({"bodies": ["Bar"], "axis": "Z", "length": 10, "scale": 0.5, "direction": "Z"}),
+            json!({"bodies": ["Bar"], "axis": "Z", "length": 10, "scale": 0.5, "start_continuity": "g3"}),
+            json!({"bodies": ["Bar"], "axis": "Z", "length": 10, "scale": 0.5, "formula": "sqrt(u - 0.5)"}),
+            json!({"bodies": ["Bar"], "axis": "Z", "length": 10, "scale": 0.5, "formula": "u mm"}),
+            // shrinks the middle slice to nothing: 1 - 2 sin(180 u) at u = 1/2
+            json!({"bodies": ["Bar"], "axis": "Z", "length": 10, "scale": 0.5, "formula": "2 * sin(180 * u)"}),
+        ] {
+            assert!(s.execute("body.taper", &p).is_err(), "accepted {p}");
+            assert!(s.model.state().body("Bar").is_some());
+            let (v, ..) = measure(&s, "Bar");
+            assert!((v - 480.0).abs() < 1e-6, "{p} changed the bar: {v}");
+        }
+    }
+}

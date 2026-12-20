@@ -1062,6 +1062,17 @@ pub enum ScaleAbout {
     Pick { at: GeoRef },
 }
 
+/// The surface whose lengths a bend keeps ([`FeatureKind::BendBody`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum BendNeutral {
+    /// A plane: an origin, construction or explicit plane, or a picked planar face.
+    Plane { plane: PlaneRef },
+    /// The plane through a line of a 2D sketch along the bend axis: the neutral plane seen
+    /// edge on in a sketch square to the axis.
+    SketchLine { sketch: u64, curve: String },
+}
+
 /// Revolve axis.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -4364,6 +4375,82 @@ pub enum FeatureKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_original: bool,
     },
+    /// Bend bodies round the axis line `axis` (`body.bend`), keeping lengths on the neutral
+    /// plane `neutral`, which must be parallel to the axis: it wraps onto the cylinder about the
+    /// axis through it, so the radius is the axis's distance from the plane and the bend goes
+    /// towards the axis. The line of the plane nearest the axis stays put. Material on the far
+    /// side of the plane from the axis stretches, on the near side shrinks; faces and edges are
+    /// refitted within `tolerance`. `neutral` is `None` in a bend saved before the axis line
+    /// set the radius (plane, axis direction and radius): it is refused until picked again.
+    BendBody {
+        bodies: Vec<BodyName>,
+        axis: AxisRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        neutral: Option<BendNeutral>,
+        #[walk(length = "Tolerance")]
+        tolerance: Expr,
+    },
+    /// Twist bodies about an axis (`body.twist`): from the point `start` along `axis` from the
+    /// axis's own origin, each slice square to the axis turns about it by an angle growing to
+    /// `angle` (right-handed about the axis) over `length`: evenly, eased at the ends as
+    /// `continuity` says, or as `formula` says. Before the start and past the end the body turns
+    /// rigidly, by the angle there. Faces crossing the start or end plane are
+    /// split there; faces and edges are refitted within `tolerance`.
+    TwistBody {
+        bodies: Vec<BodyName>,
+        axis: AxisRef,
+        #[walk(length = "Start")]
+        start: Expr,
+        #[walk(length = "Length")]
+        length: Expr,
+        #[walk(angle = "Angle")]
+        angle: Expr,
+        #[walk(length = "Tolerance")]
+        tolerance: Expr,
+        /// How smoothly the twist starts and ends (`format/pending/twist-body.rs`): `g0`, an
+        /// even twist with a crease at each end (twists saved before it); `g1`, the twist grows
+        /// from nothing (tangent); `g2`, from nothing at no rate either (curvature). Set aside
+        /// by a `formula`.
+        #[serde(default = "loft_plain_continuity", skip_serializing_if = "loft_continuity_is_plain")]
+        continuity: [Continuity; 2],
+        /// How the angle grows along the twist instead, as a formula in `u` (0 where the twist
+        /// starts, 1 where it ends) whose value is a share of `angle` (`expr::twist_law`): `u` is
+        /// the even twist, `(2*u - 1)^3` a cuff. It may read parameters.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        formula: Option<String>,
+    },
+    /// Taper bodies along an axis (`body.taper`): from the point `start` along `axis` from the
+    /// axis's own origin, each slice square to the axis is scaled about it by a factor changing
+    /// from 1 to `scale` over `length`: evenly, eased at the ends as `continuity` says, or as
+    /// `formula` says. With a `direction` (an axis whose direction is square to `axis`) only
+    /// that way across the axis is scaled, for a wedge. Before the start and past the end the
+    /// body is scaled by the factor there. Faces crossing the start or end plane are split
+    /// there; faces and edges are refitted within `tolerance`.
+    TaperBody {
+        bodies: Vec<BodyName>,
+        axis: AxisRef,
+        #[walk(length = "Start")]
+        start: Expr,
+        #[walk(length = "Length")]
+        length: Expr,
+        #[walk(unitless = "Scale")]
+        scale: Expr,
+        #[walk(length = "Tolerance")]
+        tolerance: Expr,
+        /// The one direction across the axis to scale (`format/pending/taper-body.rs`); left out
+        /// to scale both ways.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<AxisRef>,
+        /// How smoothly the taper starts and ends: `g0`, an even taper with a crease at each end;
+        /// `g1` tangent; `g2` curvature. Set aside by a `formula`.
+        #[serde(default = "loft_plain_continuity", skip_serializing_if = "loft_continuity_is_plain")]
+        continuity: [Continuity; 2],
+        /// How the scale changes along the taper instead, as a formula in `u` (0 where the
+        /// taper starts, 1 where it ends) whose value is the share of the change from 1 to
+        /// `scale` made there (`expr::twist_law`). It may read parameters.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        formula: Option<String>,
+    },
     /// A surface body trimmed by a plane, a complete bounded sheet (`tool_body`), a face of a
     /// body (`tool`, its surface extended), or sketch curves swept onto it (`curves`). A sheet
     /// keeps the connected region of `keep`; a plane or face keeps its side. With `keep_more`,
@@ -6117,6 +6204,9 @@ impl FeatureKind {
             FeatureKind::SurfaceRebuild { .. } => "RebuildFeature",
             FeatureKind::EditFace { .. } => "EditFaceFeature",
             FeatureKind::SurfaceMorph { .. } => "MorphFeature",
+            FeatureKind::BendBody { .. } => "BendBodyFeature",
+            FeatureKind::TwistBody { .. } => "TwistBodyFeature",
+            FeatureKind::TaperBody { .. } => "TaperBodyFeature",
             FeatureKind::Stitch { .. } => "StitchFeature",
             FeatureKind::Thicken { .. } => "ThickenFeature",
             FeatureKind::SurfaceTrim { .. } => "TrimFeature",
@@ -6241,6 +6331,9 @@ impl FeatureKind {
             FeatureKind::SurfaceRebuild { .. } => "surface_rebuild",
             FeatureKind::EditFace { .. } => "edit_face",
             FeatureKind::SurfaceMorph { .. } => "surface_morph",
+            FeatureKind::BendBody { .. } => "bend_body",
+            FeatureKind::TwistBody { .. } => "twist_body",
+            FeatureKind::TaperBody { .. } => "taper_body",
             FeatureKind::SurfaceTrim { .. } => "surface_trim",
             FeatureKind::SurfaceFillet { .. } => "surface_fillet",
             FeatureKind::SurfaceChamfer { .. } => "surface_chamfer",
@@ -6483,6 +6576,9 @@ impl FeatureKind {
             FeatureKind::SurfaceRebuild { .. } => DefaultFeatureKind::Rebuild,
             FeatureKind::EditFace { .. } => DefaultFeatureKind::EditFace,
             FeatureKind::SurfaceMorph { .. } => DefaultFeatureKind::Morph,
+            FeatureKind::BendBody { .. } => DefaultFeatureKind::Bend,
+            FeatureKind::TwistBody { .. } => DefaultFeatureKind::Twist,
+            FeatureKind::TaperBody { .. } => DefaultFeatureKind::Taper,
             FeatureKind::Stitch { .. } => DefaultFeatureKind::Stitch,
             FeatureKind::Thicken { .. } => DefaultFeatureKind::Thicken,
             FeatureKind::SurfaceTrim { .. } => DefaultFeatureKind::Trim,
@@ -6738,6 +6834,9 @@ define_default_feature_kinds!(
     Rebuild => ("Rebuild", "feature_name.Rebuild", Some("cmd.surface_rebuild")),
     EditFace => ("EditFace", "feature_name.EditFace", Some("cmd.surface_edit_face")),
     Morph => ("Morph", "feature_name.Morph", Some("cmd.surface.morph")),
+    Bend => ("Bend", "feature_name.Bend", Some("cmd.body.bend")),
+    Twist => ("Twist", "feature_name.Twist", Some("cmd.body.twist")),
+    Taper => ("Taper", "feature_name.Taper", Some("cmd.body.taper")),
     Stitch => ("Stitch", "feature_name.Stitch", Some("cmd.surface_stitch")),
     Thicken => ("Thicken", "feature_name.Thicken", Some("cmd.surface_thicken")),
     Trim => ("Trim", "feature_name.Trim", Some("ui.trim")),

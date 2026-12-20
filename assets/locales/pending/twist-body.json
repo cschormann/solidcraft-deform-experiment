@@ -1,0 +1,34 @@
+{
+  "en": {
+    "cmd.body.twist": "Twist Body",
+    "feature_name.Twist": "Twist"
+  },
+  "ar": {
+    "cmd.body.twist": "لي الجسم",
+    "feature_name.Twist": "لي"
+  },
+  "de": {
+    "cmd.body.twist": "Körper verdrehen",
+    "feature_name.Twist": "Verdrehung"
+  },
+  "he": {
+    "cmd.body.twist": "פיתול גוף",
+    "feature_name.Twist": "פיתול"
+  },
+  "ja": {
+    "cmd.body.twist": "ボディをねじる",
+    "feature_name.Twist": "ねじり"
+  },
+  "ko": {
+    "cmd.body.twist": "바디 비틀기",
+    "feature_name.Twist": "비틀기"
+  },
+  "vi": {
+    "cmd.body.twist": "Xoắn thân",
+    "feature_name.Twist": "Xoắn"
+  },
+  "zh": {
+    "cmd.body.twist": "扭转实体",
+    "feature_name.Twist": "扭转"
+  }
+}
