@@ -1195,8 +1195,10 @@ pub(crate) fn colors(app: &SolveApp) -> Colors {
         colors.glass_new = true;
     }
     // Scale shows only its result, in the body's own colour: every face of a scaled body is new.
-    // Align too: the part itself is shown where it lands, with nothing left where it was.
-    if app.dialog.as_ref().is_some_and(|d| matches!(d.kind, crate::dialogs::Kind::Scale { .. } | crate::dialogs::Kind::Align { .. })) {
+    // Align too: the part itself is shown where it lands, with nothing left where it was. And
+    // Twist, Taper and Bend Body (deform fork): every face is reshaped, a fit's hair of lost
+    // volume is not cut material, and a ghost of the old shape shows through a gentle bend.
+    if app.dialog.as_ref().is_some_and(|d| matches!(d.kind, crate::dialogs::Kind::Scale { .. } | crate::dialogs::Kind::Align { .. } | crate::dialogs::Kind::DeformBody(_))) {
         colors.replaced_ghost = false;
         colors.tint_new = false;
     }

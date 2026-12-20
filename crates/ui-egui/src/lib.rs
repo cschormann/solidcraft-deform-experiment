@@ -5084,7 +5084,14 @@ impl SolveApp {
             }
         }
         if let Some(d) = &self.dialog {
-            v.extend(d.highlighted(&self.session));
+            let mut lit = d.highlighted(&self.session);
+            // Deform fork: a Twist, Taper or Bend Body preview stands in for the picked bodies;
+            // their blue would show through it wherever the old shape lies in front of the new one
+            // (a gentle bend). Before there is a preview the pick is lit as usual.
+            if matches!(d.kind, dialogs::Kind::DeformBody(_)) && self.preview.active {
+                lit.retain(|sel| !matches!(sel, solidcraft_engine::Sel::Body { name } if self.preview.replaced.contains(name)));
+            }
+            v.extend(lit);
         }
         v.extend(agent_chat::hovered_chip(self).iter().cloned());
         v.extend(agent_chat::model_changes_targets(self));
