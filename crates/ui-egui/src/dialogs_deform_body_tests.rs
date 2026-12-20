@@ -136,3 +136,43 @@ fn the_three_sit_under_modify_deform() {
         assert_eq!(c.icon, id.replace('.', "_"));
     }
 }
+
+/// A deformed body keeps its faces' names: a sketch attaches to the twisted bar's top face (it
+/// was refused, "this face can't keep an attachment"), and moves with it when the twist changes.
+#[test]
+fn a_sketch_attaches_to_a_face_of_the_deformed_body() {
+    let mut h = bar();
+    for (cmd, extra) in [("body.twist", json!({"angle": "30 deg"})), ("body.taper", json!({"scale": "0.8"}))] {
+        let mut p = json!({"bodies": ["Bar"], "axis": "Z", "start": "0 mm", "length": "40 mm"});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        h.app.run(cmd, p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    }
+    h.app.run("sketch.create", json!({"plane": {"face": [0, 0, 40]}, "name": "OnTop"})).expect("a sketch on the deformed top face");
+    let side = h.app.run("sketch.create", json!({"plane": {"face": [0, -8, 20]}, "name": "OnSide"}));
+    assert!(side.is_err(), "the side is no longer flat: {side:?}");
+}
+
+/// A twist over part of the body splits its sides at the range's ends: the pieces are named
+/// after the faces they were split from, so the top face and a sketch on it keep their names,
+/// also when the range changes afterwards.
+#[test]
+fn a_sketch_on_a_face_survives_a_twist_over_part_of_the_body() {
+    let mut h = bar();
+    h.app.run("body.twist", json!({"bodies": ["Bar"], "axis": "Z", "start": "0 mm", "length": "40 mm", "angle": "45 deg"})).unwrap();
+    h.app.run("sketch.create", json!({"plane": {"face": [0, 0, 40]}, "name": "OnTop"})).expect("a sketch on the twisted top");
+    let twist = h.app.session.doc.features.iter().find(|f| matches!(f.kind, FeatureKind::TwistBody { .. })).unwrap().id;
+    for (start, length) in [("0 mm", "30 mm"), ("10 mm", "20 mm")] {
+        h.app
+            .run(
+                "timeline.redefine",
+                json!({"feature": twist, "command": "body.twist",
+                       "params": {"bodies": ["Bar"], "axis": "Z", "start": start, "length": length, "angle": "45 deg"}}),
+            )
+            .unwrap();
+        let errors: Vec<String> = h.app.session.model.results.iter().filter_map(|r| r.error.clone()).collect();
+        assert!(errors.is_empty(), "twist over {start} + {length}: {errors:?}");
+        let sketch = h.app.session.doc.features.iter().find(|f| f.name == "OnTop").unwrap().id;
+        let status = h.app.session.doc.sketch_face_attachment(sketch, &h.app.session.model);
+        assert!(!matches!(status, solidcraft_engine::doc::FaceAttachmentStatus::Lost { .. }), "twist over {start} + {length}: {status:?}");
+    }
+}

@@ -1419,7 +1419,8 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                     .map_err(|e| DocError::Invalid(format!("Bend: {e}")))?;
                 let bent = kernel::bend_body(&mb.body, &opts)?;
                 if let Some(slot) = st.bodies.get_mut(i) {
-                    *slot = ModelBody { sheet: mb.sheet, component: mb.component, ..ModelBody::new(mb.name, bent, mb.feature) };
+                    // Deform fork: the faces keep their names (the kernel op records them one to one).
+                    *slot = mb.remade(crate::lineage::Traced::step(bent, &[&mb.traced()]));
                 }
             }
             Ok(())
@@ -1469,9 +1470,12 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                     profile: profile.clone(),
                     tolerance: tol,
                 };
-                let twisted = kernel::twist_body(&mb.body, &opts)?;
+                // Deform fork: split at the range's ends first, with history, so the op splits nothing
+                // and maps the faces one to one: every face keeps its name.
+                let cut = split_at_range(mb.traced(), o, a, len);
+                let twisted = kernel::twist_body(&cut.body, &opts)?;
                 if let Some(slot) = st.bodies.get_mut(i) {
-                    *slot = ModelBody { sheet: mb.sheet, component: mb.component, ..ModelBody::new(mb.name, twisted, mb.feature) };
+                    *slot = mb.remade(crate::lineage::Traced::step(twisted, &[&cut]));
                 }
             }
             Ok(())
@@ -1527,9 +1531,12 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                     profile: profile.clone(),
                     tolerance: tol,
                 };
-                let tapered = kernel::taper_body(&mb.body, &opts)?;
+                // Deform fork: split at the range's ends first, with history, so the op splits nothing
+                // and maps the faces one to one: every face keeps its name.
+                let cut = split_at_range(mb.traced(), o, a, len);
+                let tapered = kernel::taper_body(&cut.body, &opts)?;
                 if let Some(slot) = st.bodies.get_mut(i) {
-                    *slot = ModelBody { sheet: mb.sheet, component: mb.component, ..ModelBody::new(mb.name, tapered, mb.feature) };
+                    *slot = mb.remade(crate::lineage::Traced::step(tapered, &[&cut]));
                 }
             }
             Ok(())
@@ -3165,4 +3172,40 @@ mod tests {
         assert_eq!(super::super::feature_failure_code(&err), None, "{err}");
         kernel::failure::clear();
     }
+}
+
+/// Deform fork: `body` split where the planes square to `axis` at `origin` and `length` along it
+/// pass through it, each split a step of its history, so a Twist or Taper over part of the body
+/// keeps every face's name (the pieces are named after the face they were split from). A plane
+/// the body does not reach past on both sides, or that crosses no face, is left out.
+fn split_at_range(body: crate::lineage::Traced, origin: Vec3, axis: Vec3, length: f64) -> crate::lineage::Traced {
+    let size = axis.length();
+    let Ok(bounds) = body.body.exact_bounds() else { return body };
+    if !(size > 0.0 && size.is_finite()) {
+        return body;
+    }
+    let unit = axis * (1.0 / size);
+    let (lo, hi) = (bounds.min, bounds.max);
+    let along: Vec<f64> = (0..8)
+        .map(|c: u32| Vec3::new(if c & 1 == 0 { lo.x } else { hi.x }, if c & 2 == 0 { lo.y } else { hi.y }, if c & 4 == 0 { lo.z } else { hi.z }))
+        .map(|p| (p - origin).dot(unit))
+        .collect();
+    let (z_lo, z_hi) = along.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), z| (l.min(*z), h.max(*z)));
+    let gap = 1e-7 * (1.0 + (hi - lo).length());
+    let seed = if unit.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+    let x = seed - unit * seed.dot(unit);
+    let x = x * (1.0 / x.length());
+    let y = unit.cross(x);
+    let mut body = body;
+    for t in [0.0, length] {
+        if !(t > z_lo + gap && t < z_hi - gap) {
+            continue;
+        }
+        let plane = Plane { origin: origin + unit * t, x, y };
+        let faces: Vec<usize> = (0..body.body.face_count()).collect();
+        if let Ok((split, _, _)) = kernel::split_faces_where_crossed(&body.body, &faces, &kernel::SplitTool::Plane(plane)) {
+            body = crate::lineage::Traced::step(split, &[&body]);
+        }
+    }
+    body
 }
