@@ -1,0 +1,79 @@
+# SolidCraft deform fork: prototype notes
+
+A local SolidCraft fork for prototyping deform features with real UI: programmed deformations
+(twist, taper, bend, shear over a range) and lattice/curve-guide deformations, on our modified
+kernel, with our maps and jamnut's side by side.
+
+Local only: no remote here can be pushed to (each push URL is `DISABLED`). A private build
+for our own use is fine; a modified build must not be distributed under the SolidCraft name
+without the maintainers' permission (LICENSE-BRAND §3c).
+
+## What branch `deform` holds
+
+| Layer | From |
+|---|---|
+| SolidCraft | `upstream/main` (tangency-labs/solidcraft) at `aedad533f4`, 2026-12-20 |
+| jamnut's features and maps | `jamnut/taper` at `0580e89628` (contains `bend-twist`): Twist Body, Bend Body, Taper Body (`body.twist`, `body.bend`, `body.taper`), his twist, bend and taper maps, `Law`, and the SpaceMap hooks (pieces, exact images) in `solidcore-deform` |
+| Our kernel changes | `kernel/lattice-deform` (cschormann/solidcore) at `4075c544da`: `deform.rs`, `deform/brep.rs`, `deform/surface_map.rs` copied (upstream has not touched them apart from jamnut's code, which they already contain); `solidcore-kernel/.../brep/mirror.rs` merged three ways |
+| Our maps | `solidcore/crates/solidcore-lattice` (library name `lattice_deform`): the lattice (cage) map and the programmed map (`ProcMap`, `ExactThenLattice`) from brep-deform-prototype's `lattice-deform` crate at `8bec9bd`, unchanged |
+
+Remotes: `upstream` (tangency-labs/solidcraft), `jamnut` (jamnut/solidcraft), `kernel`
+(cschormann/solidcore, our kernel fork). To take newer work: `git fetch upstream jamnut`, then
+merge `upstream/main` or `jamnut/<branch>` into `deform`.
+
+In SolidCraft the kernel is developed in `solidcore/`; tangency-labs/solidcore is a mirror of it.
+Our kernel fork branched from that mirror, so kernel commits move between the two with paths
+prefixed by `solidcore/` (`git cherry-pick -Xsubtree=solidcore`, or by file as above).
+
+## Build and run
+
+The workspace pins Rust 1.99.1 (`rust-toolchain.toml`); with Homebrew's rustup:
+`export PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
+
+- Kernel side: `cd solidcore && cargo test --release -p solidcore-lattice -p solidcore-deform`
+- App: `cargo run --release -p solidcraft` (see README.md and CONTRIBUTING.md for the rest)
+
+## Where a deform feature goes
+
+The layers one feature crosses, following jamnut's Twist Body (CONTRIBUTING.md: kernel operations
+in `solidcore/`; features reach the kernel only through the router):
+
+| Layer | Twist Body's piece | Ours to add |
+|---|---|---|
+| Kernel maps | `solidcore-deform/src/deform/twist_map.rs` | `solidcore-lattice` (there) |
+| Kernel operation | `solidcore-ops` `twist::twist_body(record, options, contract)` | `solidcore-ops` entry points for the programmed map and the lattice: split at the range planes, `exact_deform` / `lattice_deform`, certified |
+| Adapter | `crates/kernel-solidcore/src/surfaces.rs`, `services.rs` | the same, for ours |
+| Router | `crates/kernel/src/surface_ops.rs` `twist_body` (cancellable, `held_kernel::reran`) | the same |
+| Document | `FeatureKind::TwistBody` in `crates/doc/src/document.rs`; evaluation in `eval_surface.rs`; file format in `format/pending/twist-body.rs`; params in `params.rs`; profile law in `expr/twist_law.rs` | `FeatureKind`s for the two features; their stored values (ops, range, profile; lattice box, counts, displacements, guides) |
+| Engine command | `crates/engine/src/cmd/body_twist.rs`, schema `schema/body_twist.rs`, registered in `cmd/mod.rs` | two commands |
+| Locales | `assets/locales/pending/twist-body.json` | the same |
+| App dialog and handles | none: jamnut's three features have no dialog, toolbar entry or handles in the app yet (only the command console and MCP) | `crates/ui-egui`: a dialog per feature and its canvas handles |
+
+Patterns in `crates/ui-egui/src` to follow for the handles:
+
+- `loft_handles.rs`: handles that the engine places (`Session::loft_handles`), dragged on screen,
+  written back into the dialog's values, reverted with a reason when the preview refuses. The
+  model for the range's start and end, the axis and the "stays put" position.
+- `gizmo.rs`: the move/rotate triad (arrows, plane squares, rings, ball; snapping; change since
+  the drag began). The model for moving lattice points and their selection.
+- `drag_extrude.rs`, `joint_handles.rs`, `insert_handles.rs`: smaller single-value drags.
+- `dialogs.rs` with `dialog_descriptor.rs`: the dialogs themselves; `dialog_drag_undo.rs`: undo of
+  handle drags.
+
+## The two features (first cut)
+
+1. **Programmed deformations** (Deform Body): a list of twist, taper, bend and shear steps
+   applied in order over a range along an axis, with a shared profile (ease at the start and
+   end, the section that stays put), held past the range's ends. A prototype switch picks the
+   map: ours (`ProcMap`, one chain, faces split at the range planes) or jamnut's (his operations
+   one after the other). Handles: the axis line, the range's start and end, the stays-put
+   position, and per step its amount (angle, scale, bend angle).
+2. **Lattice and curve guides** (Lattice Deform): a lattice box fitted to the bodies, points per
+   axis and knots, the moved control points (displacements), soft selection, and guide curves
+   (bones, curve guides) that drive the lattice. Handles: the lattice points with the gizmo,
+   box select, the guides' pivots.
+
+Open questions: whether jamnut's three features stay as they are beside these two, or the
+programmed feature takes them over; how a lattice's displacements are stored so that they
+survive a change of the bodies' box; whether the lattice feature may follow a programmed one in
+one feature (`ExactThenLattice` does both in one map).
