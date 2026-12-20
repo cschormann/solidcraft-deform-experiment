@@ -17,10 +17,15 @@
     "ui.deform_body.formula": "Formula in u",
     "ui.deform_body.formula_hint": "optional, e.g. (2*u - 1)^3",
     "ui.deform_body.tolerance": "Tolerance",
-    "ui.deform_body.bend_hint": "The radius is the axis's distance from the neutral plane; the bend goes towards the axis.",
+    "ui.deform_body.bend_hint": "Drag the ring in the view: along the body to move the bend, its edge to set the radius, the dot where the axis touches it to turn the bend. Pick a direction to align the ring to something other than the body's longest side.",
     "ui.deform_body.pick_bodies": "Select the bodies to deform",
     "ui.deform_body.pick_axis": "Select an axis",
-    "ui.deform_body.pick_neutral": "Select the neutral plane",
-    "ui.deform_body.give_range": "Give Start and Length: the bodies' extent along this axis is not known"
+    "ui.deform_body.give_range": "Give Start and Length: the bodies' extent along this axis is not known",
+    "ui.deform_body.height": "Ring height",
+    "ui.deform_body.height_auto": "middle of the bodies",
+    "ui.deform_body.radius": "Bend radius",
+    "ui.deform_body.radius_auto": "the bodies' length",
+    "ui.deform_body.turn": "Turn",
+    "ui.deform_body.ring": "The ring needs the bodies and a bend radius above zero"
   }
 }

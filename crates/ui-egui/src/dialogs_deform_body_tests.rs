@@ -72,8 +72,8 @@ fn each_dialog_asks_for_what_its_command_needs() {
     assert!(dialogs::apply_commands(&h.app, &no_bodies).is_err());
     let no_axis = dialog(&h, "body.twist", vec![vec![body("Bar")]]);
     assert!(dialogs::apply_commands(&h.app, &no_axis).is_err());
-    let no_plane = dialog(&h, "body.bend", vec![vec![body("Bar")], vec![axis("Y")]]);
-    assert!(dialogs::apply_commands(&h.app, &no_plane).is_err());
+    let no_bodies = dialog(&h, "body.bend", vec![vec![]]);
+    assert!(dialogs::apply_commands(&h.app, &no_bodies).is_err());
 }
 
 #[test]
@@ -115,18 +115,35 @@ fn the_three_make_their_features_and_reopen_with_their_values() {
     assert_eq!(k.scale, "0.8");
 }
 
+/// Bend from the ring alone: the bar's longest side (Z) is the centre line, the ring sits half way
+/// up (z 20) with the bar's length (40) as its radius, touching at +X; the axis is its tangent
+/// there (along Y through (40, 0, 20)), the neutral plane the YZ plane through the centre line.
+/// Edit Feature opens on the same ring, and a picked direction turns the centre line.
 #[test]
-fn bend_runs_with_a_neutral_plane() {
-    let mut h = Harness::new();
-    h.app.run("solid.box", json!({"corner": [0, -10, 0], "length": 10, "width": 20, "height": 40, "body_name": "Plate"})).unwrap();
-    let plane = Sel::Plane { name: "YZ".into(), feature: None };
-    let mut d = dialog(&h, "body.bend", vec![vec![body("Plate")], vec![], vec![plane]]);
-    // The bend axis: a line along Y at x 30, z 20 (radius 30 from the YZ plane).
-    d.extra.insert("deform_axis".into(), json!({"origin": [30, 0, 20], "dir": [0, 1, 0]}));
+fn bend_runs_from_the_ring_and_reopens_on_it() {
+    let mut h = bar();
+    let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
     let p = params(&h, &d);
-    assert!(p.get("neutral").is_some(), "{p}");
+    let close = |v: &Value, want: [f64; 3]| {
+        let a: Vec<f64> = v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+        a.iter().zip(want).all(|(x, w)| (x - w).abs() < 1e-9)
+    };
+    assert!(close(&p["axis"]["origin"], [40.0, 0.0, 20.0]) && close(&p["axis"]["dir"], [0.0, 1.0, 0.0]), "{p}");
+    assert!(close(&p["neutral"]["origin"], [0.0, 0.0, 20.0]) && close(&p["neutral"]["normal"], [1.0, 0.0, 0.0]), "{p}");
+    let Kind::DeformBody(k) = &mut d.kind else { panic!("deform dialog") };
+    (k.height, k.radius, k.turn) = ("10 mm".into(), "60 mm".into(), "90 deg".into());
     dialogs::run_dialog(&mut h.app, &d).expect("bend runs");
-    assert!(h.app.session.doc.features.iter().any(|f| matches!(f.kind, FeatureKind::BendBody { .. })));
+    let id = h.app.session.doc.features.iter().find(|f| matches!(f.kind, FeatureKind::BendBody { .. })).unwrap().id;
+    // Edit Feature shows the model before the bend: roll back as it does.
+    h.app.run("timeline.rollback", json!({"feature": id})).ok();
+    let again = dialogs::for_feature(&h.app, id, None).expect("bend reopens");
+    let Kind::DeformBody(k) = &again.kind else { panic!("deform dialog") };
+    assert_eq!((k.height.as_str(), k.radius.as_str(), k.turn.as_str()), ("10 mm", "60 mm", "90 deg"));
+    // A picked direction: the centre line along X, the ring half way along the bar's 20 mm.
+    let h = bar();
+    let d = dialog(&h, "body.bend", vec![vec![body("Bar")], vec![axis("X")]]);
+    let p = params(&h, &d);
+    assert!(close(&p["neutral"]["origin"], [0.0, 0.0, 20.0]), "{p}");
 }
 
 #[test]

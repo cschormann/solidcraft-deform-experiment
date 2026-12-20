@@ -122,6 +122,7 @@ mod dialogs_thread;
 pub mod dialogs_tspline;
 /// Twist, Taper and Bend Body dialogs (deform fork prototype).
 pub mod dialogs_deform_body;
+pub(crate) mod deform_handles;
 pub mod dialogs_urdf;
 pub mod dialogs_view_dxf;
 pub mod dialogs_weld;
