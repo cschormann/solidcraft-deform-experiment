@@ -33,6 +33,38 @@ The workspace pins Rust 1.99.1 (`rust-toolchain.toml`); with Homebrew's rustup:
 - Kernel side: `cd solidcore && cargo test --release -p solidcore-lattice -p solidcore-deform`
 - App: `cargo run --release -p solidcraft` (see README.md and CONTRIBUTING.md for the rest)
 
+Checked on 2026-12-20: the kernel tests pass (`solidcore-deform` 41, `solidcore-lattice` 18), the
+app and CLI build (release, 17 minutes from clean), and jamnut's three features run on this
+kernel from a CLI script (`target/release/solidcraft-cli eval script.json`, a script being
+`{"commands":[{"command":"body.twist","params":{...}}]}`) on a 20×20×40 box: twist over z
+10…30 by 90° gives 16000.055 mm³ (the testbed's figure for his twist), taper to 0.5 over 40 mm
+9333.333 (exactly 400·40·(1 + 0.5 + 0.25)/3), bend at R 25.5 with the box on the axis side
+9725.49 (16000·(1 − 10/25.5)).
+
+## A feature to copy: T-spline Surface
+
+Commit `424797673d` (upstream, 2026-12-15) adds T-spline Surface through every layer in one
+change, and its canvas editor is close to what the lattice feature needs:
+
+- Dialog: `crates/ui-egui/src/dialogs_tspline.rs` (84 lines): the form's values as strings (so
+  expressions work), `open(id)` giving the dialog's `Kind` and its picks, and the form turned
+  into `(command, params)`. Around it: a `Kind` variant in `dialogs.rs`, the `Kind` → command line
+  in `dialogs_dense.rs`, `tool_definitions.rs`, the timeline icon in `timeline.rs`, an Edit entry
+  in `context_menu.rs`, `command_help.rs`.
+- Toolbar: the engine command's `CommandSpec::new(..).begins_edit().at("SURFACE", "CREATE").icon(..)`,
+  the ribbon sections in `crates/ui-egui/src/workspace.rs` (documented in `docs/ribbon-layout.md`),
+  the icon in `crates/look/icons/design/svg/model/` with its line in `aliases.toml`, strings in
+  `assets/locales/pending/`.
+- Canvas editing: `crates/ui-egui/src/tspline_edit.rs`: the cage drawn over the sheet, hover,
+  click, Shift/Ctrl-click and box picks, the triad on the picks, one undoable command per drag
+  (`surface.tspline.move_points`), Enter finishes, Escape cancels.
+- Document, evaluation, file format, engine schema and tests, and UI scenarios
+  (`tests/scenarios/surface_tspline_*.json`).
+
+jamnut's Twist Body has the engine and document halves already; giving it the `ui-egui` half
+(dialog, toolbar button, handles after `loft_handles.rs`) is a small first step that proves the
+route.
+
 ## Where a deform feature goes
 
 The layers one feature crosses, following jamnut's Twist Body (CONTRIBUTING.md: kernel operations
