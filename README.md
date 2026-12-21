@@ -1,3 +1,22 @@
+> [!WARNING]
+> **Unofficial experimental fork — not for any serious use.**
+>
+> This is a personal fork of [SolidCraft](https://github.com/tangency-labs/solidcraft) for
+> experimenting with deform features (Twist, Taper and Bend Body with on-screen handles, and
+> lattice deformation). It is **not** SolidCraft, is not made, reviewed, endorsed or supported by the
+> SolidCraft maintainers, and will never be released. It may be broken, out of date with upstream,
+> rewritten or deleted at any time, and it can damage or lose designs. Do not use it for real work.
+>
+> - Branch `deform` holds the experiment; see [DEFORM.md](DEFORM.md) for what it contains and how to
+>   build it. Other branches are upstream's as they were when forked.
+> - No builds or releases are published from this fork. Please build it only for development,
+>   testing and learning, and do not distribute builds of it: the SolidCraft name, logo and icons
+>   are covered by [LICENSE-BRAND](LICENSE-BRAND), which needs the maintainers' permission for that.
+> - Report problems with this fork here, never to the SolidCraft project. For SolidCraft itself, use
+>   [tangency-labs/solidcraft](https://github.com/tangency-labs/solidcraft).
+>
+> Everything below is upstream SolidCraft's README, unchanged.
+
 <p align="center">
   <img src="assets/icons/app/linux/exports/hicolor/256x256/apps/io.tangencylabs.solidcraft.png" width="96" height="96" alt="SolidCraft" />
 </p>

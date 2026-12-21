@@ -4,9 +4,16 @@ A local SolidCraft fork for prototyping deform features with real UI: programmed
 (twist, taper, bend, shear over a range) and lattice/curve-guide deformations, on our modified
 kernel, with our maps and jamnut's side by side.
 
-Local only: no remote here can be pushed to (each push URL is `DISABLED`). A private build
-for our own use is fine; a modified build must not be distributed under the SolidCraft name
-without the maintainers' permission (LICENSE-BRAND §3c).
+Experimental only, never to be released: see the notice at the top of README.md. The source is
+public for collaborators at cschormann/solidcraft-deform-experiment (a GitHub fork of tangency-labs/solidcraft);
+`upstream`, `jamnut` and `kernel` stay fetch-only (each push URL is `DISABLED`). Builds are for
+development, testing and learning; a modified build must not be distributed under the SolidCraft
+name without the maintainers' permission (LICENSE-BRAND §3c), so no builds or releases are
+published.
+
+The kernel is the copy in `solidcore/` (SolidCraft's own subtree), not a link to
+cschormann/solidcore: its deform files are the same as `kernel/lattice-deform` at `4075c544da`
+(see the table below).
 
 ## What branch `deform` holds
 
