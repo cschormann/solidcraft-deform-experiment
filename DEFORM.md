@@ -11,6 +11,9 @@ development, testing and learning; a modified build must not be distributed unde
 name without the maintainers' permission (LICENSE-BRAND §3c), so no builds or releases are
 published.
 
+[DEFORM-sketch-attachment.md](DEFORM-sketch-attachment.md) compares jamnut's fix for sketches on
+deformed faces with ours (his is the one in this branch).
+
 The kernel is the copy in `solidcore/` (SolidCraft's own subtree), not a link to
 cschormann/solidcore: its deform files are the same as `kernel/lattice-deform` at `4075c544da`
 (see the table below).
