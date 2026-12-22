@@ -96,12 +96,16 @@ towards.
 | Key | What it does |
 |---|---|
 | None | Angles move in steps of 5 degrees, and End scale in steps of 0.05. |
-| Option or Cmd while dragging (Alt or Ctrl on Windows and Linux) | Turns off these steps, and the axis origin's snapping. |
+| Option while dragging (Alt on Windows and Linux) | Turns off these steps, and the axis origin's snapping. |
 | Cmd while not dragging (Ctrl on Windows and Linux) | Hides the preview, so that you can select on the original body. |
-| Cmd-Z (Ctrl-Z) while the dialog is open | Takes back the last drag or pick. Typing a value clears this list, so earlier drags can then no longer be taken back. |
 
 Two preferences change these keys: **Alt / Option also frees manipulator arrows** and **Hide preview
 for reselect**.
+
+**Known issues.** Cmd (Ctrl) also turns off the steps during a drag, but if you still hold it when you
+release the mouse button, the preview disappears until you let go of the key. Use Option (Alt) instead.
+Do not use Cmd-Z (Ctrl-Z) to take back a change in the open dialog: it can undo the last step of the
+History instead. Drag the point back or type the earlier value.
 
 Because Cmd hides the preview, screenshot shortcuts that contain Cmd show the original body. On a Mac,
 start the Screenshot app from Spotlight instead.

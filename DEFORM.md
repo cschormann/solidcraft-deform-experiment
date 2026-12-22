@@ -172,6 +172,31 @@ Twist and Taper work the same way:
   `length` still works, and opens in the dialog as the same range in insets.
 - The fast preview cuts the mesh at slices square to the axis, and at both ends of the range.
 
+## Known issues, for later
+
+Recorded, not being worked on.
+
+Found by hand in the app (build `eab60f7c63`):
+
+- **Cmd is unreliable for freeing a drag; Option works.** Cmd also hides the preview at rest ("Hide
+  preview for reselect"), so if it is still held when the drag ends, the deformed shape goes away. It
+  has to be let go before the mouse button.
+- **Cmd-Z with the dialog open undoes the last step of the History**, not the last change in the
+  dialog. The test `cmd_frees_a_dots_drag_and_keeps_the_preview` passes all the same, so it does not
+  reproduce what happens in the app. Cause not looked into.
+
+Behaviour that may need cleaning up:
+
+- **Bend's Axis distance left empty** is stored on OK as the bodies' length at that moment, and does
+  not follow the body afterwards.
+- **Direction left empty** is stored on OK as the longest side at that moment. It was meant to adapt
+  when another side becomes the longest.
+- **Undo in the dialog**: by the code, typing a value clears the list of drags and picks it can take
+  back.
+- **Labels** that may confuse a new user: "Turn" (reads as the bend angle), "Axis distance" (does not
+  say it sets how tight the bend is), "Even (G0)" (means no easing), "Formula in u" (`u` is not
+  explained).
+
 ## Requested, for later
 
 Recorded, not started: feedback on what is there comes first.
