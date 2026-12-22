@@ -151,8 +151,9 @@ Twist and Taper work the same way:
   its ring. Dots on the axis itself still meet when looking along it.
 - A handle under a resting pointer shows the name of its field for two seconds, by SolidCraft's own
   tooltip (`brief_tip`), as Loft's points and the placement handles have one.
-- Later: arrows that show which way each handle is dragged, as Extrude and Fillet have, may take the
-  place of the dots.
+- Angles are dragged in 5° steps and Taper's size in steps of 0.05, free while the key that frees
+  SolidCraft's manipulators is held (Option on a Mac): the convention of Revolve, Loft and the Move
+  rings, so it stays although a twist far from its axis visibly jumps.
 - The dialogs have no help text, as SolidCraft's others have none. Help in the app, such as an (i)
   button with a card, should be agreed with the maintainer first so that all tools do it alike.
   Known limit: the Voronoi part, tilted 10° and twisted 60°, is refused at 0.005 mm and runs at
@@ -170,6 +171,18 @@ Twist and Taper work the same way:
   `body.taper`'s `range`), so it follows the bodies. A feature made with jamnut's `start` and
   `length` still works, and opens in the dialog as the same range in insets.
 - The fast preview cuts the mesh at slices square to the axis, and at both ends of the range.
+
+## Requested, for later
+
+Recorded, not started: feedback on what is there comes first.
+
+- **Easing sliders**: per end a slider from -100 % to +100 % in place of the G1 choice, with
+  "Continuity G2" for the curvature one.
+- **Non-circular bend**.
+- **Snapping the axis's location to the body**: its edges, corners, planes and so on.
+- **Set insets to body size**.
+- **Arrows in place of the dots**, showing which way each handle is dragged, as Extrude and Fillet
+  have.
 
 ## The two features (first cut)
 
