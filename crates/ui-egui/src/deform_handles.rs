@@ -363,7 +363,13 @@ fn grip(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
         return None;
     }
     // A press that has not moved yet leaves the value as it was typed.
-    Some(r.interact_pointer_pos().filter(|_| ui.input(|i| i.pointer.is_decidedly_dragging())))
+    let at = r.interact_pointer_pos().filter(|_| ui.input(|i| i.pointer.is_decidedly_dragging()));
+    if at.is_some() {
+        // As every other handle: Cmd then frees the drag instead of hiding the preview, and Undo
+        // takes the drag back.
+        crate::tool_modifiers::set_manipulator_dragging(true);
+    }
+    Some(at)
 }
 
 /// Where the pointer's ray meets the plane through `c` square to `n`.

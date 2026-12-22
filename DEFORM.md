@@ -152,7 +152,7 @@ Twist and Taper work the same way:
 - A handle under a resting pointer shows the name of its field for two seconds, by SolidCraft's own
   tooltip (`brief_tip`), as Loft's points and the placement handles have one.
 - Angles are dragged in 5° steps and Taper's size in steps of 0.05, free while the key that frees
-  SolidCraft's manipulators is held (Option on a Mac): the convention of Revolve, Loft and the Move
+  SolidCraft's manipulators is held (Option or Cmd on a Mac; at rest, Cmd hides the preview to pick again): the convention of Revolve, Loft and the Move
   rings, so it stays although a twist far from its axis visibly jumps.
 - The dialogs have no help text, as SolidCraft's others have none. Help in the app, such as an (i)
   button with a card, should be agreed with the maintainer first so that all tools do it alike.

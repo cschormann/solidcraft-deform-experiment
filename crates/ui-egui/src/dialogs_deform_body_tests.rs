@@ -619,3 +619,35 @@ fn a_handles_name_shows_for_a_moment() {
     h.frames(240);
     assert_eq!(shown(&h), 1, "and gone");
 }
+
+/// Cmd held while a dot is dragged frees it of its steps and leaves the preview up, as on
+/// SolidCraft's own handles (at rest it hides the preview to pick again), and Undo takes the drag back.
+#[test]
+fn cmd_frees_a_dots_drag_and_keeps_the_preview() {
+    let mut h = bar();
+    h.app.dialog = Some(dialog(&h, "body.twist", vec![vec![body("Bar")]]));
+    h.frames(4);
+    let [x, y] = h.at(&json!({"handle": "deform:angle"})).unwrap();
+    let at = |d: f32| egui::pos2(x as f32 + d, y as f32 + d);
+    let cmd = egui::Modifiers { command: true, mac_cmd: true, ..Default::default() };
+    let button = |pos, pressed, modifiers| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
+    h.frame_with(vec![egui::Event::PointerMoved(at(0.0))]);
+    h.frame_with(vec![button(at(0.0), true, egui::Modifiers::NONE)]);
+    for i in 1..=6 {
+        h.frame_with(vec![egui::Event::PointerMoved(at(i as f32 * 4.0))]);
+    }
+    let stepped = bend(h.app.dialog.as_mut().unwrap()).angle.clone();
+    let degrees = |t: &str| t.trim_end_matches(" deg").parse::<f64>().unwrap();
+    assert!(stepped != "90 deg" && degrees(&stepped) % 5.0 == 0.0, "{stepped}");
+    for i in 7..=12 {
+        h.frame_with_modifiers(vec![egui::Event::PointerMoved(at(i as f32 * 4.0 + 1.0))], cmd);
+        assert!(i == 7 || !h.app.preview.rolled_back, "the preview stays up");
+    }
+    let free = bend(h.app.dialog.as_mut().unwrap()).angle.clone();
+    assert!(degrees(&free) % 5.0 != 0.0, "{free}");
+    h.frame_with(vec![button(at(49.0), false, egui::Modifiers::NONE)]);
+    h.frames(3);
+    h.step(&json!({"key": "Z", "cmd": true})).unwrap();
+    h.frames(3);
+    assert_eq!(bend(h.app.dialog.as_mut().expect("the dialog stays open")).angle, "90 deg");
+}
