@@ -57,6 +57,8 @@ body.taper .range<DeformRangeParams>.direction<RevolveAxis>.origin<PointExpr3>.y
 body.taper .range<DeformRangeParams>.direction<RevolveAxis>.origin<PointExpr3>.z LengthExpr
 body.taper .range<DeformRangeParams>.direction<RevolveAxis>.origin<PointExpr3>[] LengthExpr
 body.taper .range<DeformRangeParams>.end LengthExpr
+body.taper .range<DeformRangeParams>.placement<AxisPlacementParams>.offset_1 LengthExpr
+body.taper .range<DeformRangeParams>.placement<AxisPlacementParams>.offset_2 LengthExpr
 body.taper .range<DeformRangeParams>.start LengthExpr
 body.taper .start LengthExpr
 body.taper .tolerance LengthExpr
@@ -76,6 +78,8 @@ body.twist .range<DeformRangeParams>.direction<RevolveAxis>.origin<PointExpr3>.y
 body.twist .range<DeformRangeParams>.direction<RevolveAxis>.origin<PointExpr3>.z LengthExpr
 body.twist .range<DeformRangeParams>.direction<RevolveAxis>.origin<PointExpr3>[] LengthExpr
 body.twist .range<DeformRangeParams>.end LengthExpr
+body.twist .range<DeformRangeParams>.placement<AxisPlacementParams>.offset_1 LengthExpr
+body.twist .range<DeformRangeParams>.placement<AxisPlacementParams>.offset_2 LengthExpr
 body.twist .range<DeformRangeParams>.start LengthExpr
 body.twist .start LengthExpr
 body.twist .tolerance LengthExpr

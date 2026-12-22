@@ -2,7 +2,9 @@
 //!
 //! Twist and Taper: the axis through the bodies, a dot where the range starts and one where it
 //! ends (dragged along the axis), and at the end a ring with a dot for the twist's angle (dragged
-//! round) or the taper's end size (dragged out from the axis, the end ring shows it).
+//! round) or the taper's end size (dragged out from the axis, the end ring shows it). Interactive,
+//! a click on the axis shows the move gizmo's arrows and rings where it passes the bodies' middle:
+//! they move the axis off the middle and tilt it ([`Placed`]).
 //!
 //! Bend, Interactive: the ring of [`crate::dialogs_deform_body::Ring`] round the centre line, with
 //! the bend axis drawn as its tangent and the neutral plane. The ring's centre dot moves the bend
@@ -13,8 +15,9 @@
 //! alone.
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};
-use crate::dialogs_deform_body::{BendMode, DeformBody, Op, Range, Ring, explicit_ring, range, ring};
+use crate::dialogs_deform_body::{BendMode, DeformBody, Op, Placed, Range, Ring, explicit_ring, range, ring};
 use crate::viewport::Proj;
+use cad_geom::det::DetMath;
 use cad_values::Vec3;
 use egui::{Pos2, Shape, Stroke, vec2};
 use solidcraft_engine::geom::prelude::*;
@@ -98,10 +101,115 @@ fn value(app: &SolveApp, text: &str, kind: ValueKind) -> Option<f64> {
 /// Whether a press at `p` takes one of the handles (so it does not turn the view).
 pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, d: &Dialog, p: Pos2) -> bool {
     let grips = match shown(app, d) {
-        Some(Shown::Range(_, g) | Shown::Ring(_, g)) => g,
+        Some(Shown::Range(g, grips)) => {
+            let placing = matches!(&d.kind, Kind::DeformBody(k) if k.placing);
+            let on_gizmo =
+                g.placed.as_ref().filter(|_| placing).is_some_and(|at| place_triads(at, at.tilt[0]).iter().any(|t| crate::gizmo::contains_pointer(proj, t, p)));
+            if on_gizmo {
+                return true;
+            }
+            grips
+        }
+        Some(Shown::Ring(_, grips)) => grips,
         None => return false,
     };
     grips.iter().any(|(_, w)| proj.to_screen(*w).is_some_and(|s| s.distance(p) < 11.0))
+}
+
+/// The two gizmos on a placed axis: the arrows that move it, and the rings that tilt it, the second
+/// turned with the first's angle `first` so that each ring adds to its own tilt.
+fn place_triads(at: &Placed, first: f64) -> [crate::gizmo::Triad; 2] {
+    let [a, b] = at.across;
+    let u = a.cross(b);
+    let center = at.middle + a * at.offset[0] + b * at.offset[1];
+    let (sin, cos) = first.det_sin_cos();
+    let show = [true, true, false];
+    let triad = |translate: bool, frame: [Vec3; 3]| crate::gizmo::Triad { center, translate, rotate: !translate, frame, axes: show, rings: show };
+    [triad(true, [a, b, u]), triad(false, [a, b * cos + u * sin, u * cos - b * sin])]
+}
+
+/// The size of the spots a click on the axis is taken by, and how far apart they lie at most (px).
+const AXIS_SPOT: f32 = 12.0;
+
+/// Takes a click on the axis's drawn range: whether the pointer is over it, and whether it was
+/// clicked. Spots all along the line, there before the click, so a pen or finger that never
+/// hovers hits it too. A drag there turns the view as beside it.
+fn axis_click(ui: &egui::Ui, proj: &Proj, g: &Range) -> (bool, bool) {
+    let at = |s: f64| proj.to_screen(g.origin + g.dir * s);
+    let (Some(a), Some(b)) = (at(g.start), at(g.start + g.length)) else { return (false, false) };
+    let n = (a.distance(b) / (AXIS_SPOT * 0.75)).ceil().clamp(1.0, 300.0) as usize;
+    let (mut over, mut clicked) = (false, false);
+    for i in 0..=n {
+        let rect = egui::Rect::from_center_size(a + (b - a) * (i as f32 / n as f32), vec2(AXIS_SPOT, AXIS_SPOT));
+        if !rect.intersects(proj.rect) {
+            continue;
+        }
+        let r = crate::motion::handle(ui, rect, egui::Id::unique(("sc_deform_axis", i)), egui::Sense::click());
+        over |= r.hovered();
+        clicked |= r.clicked();
+    }
+    (over, clicked)
+}
+
+/// The gizmo that moves and tilts the axis; its drag writes the offsets and tilts. A press on one
+/// of `grips` goes to that dot.
+#[allow(clippy::too_many_arguments)]
+fn place_handles(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    proj: &Proj,
+    k: &mut DeformBody,
+    at: &Placed,
+    grips: &[(&'static str, Vec3)],
+    step: f64,
+    len: &dyn Fn(f64) -> String,
+) {
+    let [move_id, tilt_id, from_id] = ["move", "tilt", "from"].map(|n| egui::Id::unique(("sc_deform_place", n)));
+    // The values the drag set out from.
+    let from: Option<Placed> = ui.data(|d| d.get_temp(from_id));
+    let [arrows, rings] = place_triads(at, from.unwrap_or(*at).tilt[0]);
+    let press = ui.input(|i| if i.pointer.primary_down() { i.pointer.press_origin() } else { i.pointer.hover_pos() });
+    let on_grip = press.is_some_and(|p| grips.iter().any(|(_, w)| proj.to_screen(*w).is_some_and(|s| s.distance(p) < 9.0)));
+    let on_arrows = press.is_some_and(|p| crate::gizmo::contains_pointer(proj, &arrows, p));
+    crate::gizmo::give_way(on_grip || on_arrows);
+    let tilt = crate::gizmo::show_sticky_rings(ui, painter, proj, tilt_id, &rings, step);
+    crate::gizmo::give_way(on_grip);
+    let moved = crate::gizmo::show(ui, painter, proj, move_id, &arrows, step);
+    let Some(drag) = moved.or(tilt) else {
+        ui.data_mut(|d| d.remove::<Placed>(from_id));
+        return;
+    };
+    let from = if drag.started { *at } else { from.unwrap_or(*at) };
+    ui.data_mut(|d| {
+        if drag.done {
+            d.remove::<Placed>(from_id);
+        } else {
+            d.insert_temp(from_id, from);
+        }
+    });
+    let [o1, o2, t1, t2] = &mut k.place;
+    match drag.change {
+        crate::gizmo::Change::Translate(by) => {
+            // Within a few pixels of the middle or a side of the bodies, exactly there.
+            let near = if crate::tool_modifiers::manipulator_free() { 0.0 } else { crate::gizmo::mm_per_px(proj, arrows.center).unwrap_or(0.0) * 7.0 };
+            for (i, text) in [o1, o2].into_iter().enumerate() {
+                let along = by.dot(at.across[i]);
+                if along.abs() < 1e-9 && from.offset[i] == at.offset[i] {
+                    continue;
+                }
+                let v = from.offset[i] + along;
+                let stop = [0.0, at.half[i], -at.half[i]].into_iter().find(|s| (v - s).abs() < near);
+                *text = match stop {
+                    Some(s) => format!("{} mm", crate::dialogs_deform_body::round(s)),
+                    None => len(v),
+                };
+            }
+        }
+        crate::gizmo::Change::Rotate { axis, angle } => {
+            let (text, start) = if axis == 0 { (t1, from.tilt[0]) } else { (t2, from.tilt[1]) };
+            *text = deg_text(start + angle);
+        }
+    }
 }
 
 fn polyline(proj: &Proj, pts: impl Iterator<Item = Vec3>) -> Vec<Pos2> {
@@ -170,7 +278,7 @@ pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, p
     let len = |v: f64| crate::canvas::format_len_drag(&app.session.doc, v, step, 2);
     let Kind::DeformBody(k) = &mut d.kind else { return };
     match shown {
-        Shown::Range(g, grips) => range_handles(app, ui, painter, proj, k, &g, &grips, thin, &len),
+        Shown::Range(g, grips) => range_handles(app, ui, painter, proj, k, &g, &grips, thin, step, &len),
         Shown::Ring(r, grips) => ring_handles(ui, painter, proj, k, &r, &grips, thin, &len),
     }
 }
@@ -185,6 +293,7 @@ fn range_handles(
     g: &Range,
     grips: &[(&'static str, Vec3)],
     thin: Stroke,
+    step: f64,
     len: &dyn Fn(f64) -> String,
 ) {
     let t = Tokens::get();
@@ -193,8 +302,17 @@ fn range_handles(
     let pad = 0.15 * (g.bodies.1 - g.bodies.0).abs().max(g.reach);
     let (lo, hi) = (g.bodies.0.min(g.start) - pad, g.bodies.1.max(g.start + g.length) + pad);
     dashed(painter, &polyline(proj, [at(lo), at(hi)].into_iter()), thin);
-    // The range itself, solid.
-    painter.add(Shape::line(polyline(proj, [at(g.start), at(g.start + g.length)].into_iter()), Stroke::new(2.0, t.manipulator)));
+    // The range itself, solid; a click on it shows the gizmo that moves the axis.
+    let (over, clicked) = if g.placed.is_some() && !k.placing { axis_click(ui, proj, g) } else { (false, false) };
+    let line = if over { Stroke::new(3.5, t.accent) } else { Stroke::new(2.0, t.manipulator) };
+    painter.add(Shape::line(polyline(proj, [at(g.start), at(g.start + g.length)].into_iter()), line));
+    if over {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    k.placing |= clicked;
+    if let Some(from) = g.placed.as_ref().filter(|_| k.placing) {
+        place_handles(ui, painter, proj, k, from, grips, step, len);
+    }
     let end = at(g.start + g.length);
     let span = (g.bodies.1 - g.bodies.0).abs();
     match k.op {

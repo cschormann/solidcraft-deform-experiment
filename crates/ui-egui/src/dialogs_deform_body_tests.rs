@@ -54,7 +54,7 @@ fn twist_and_taper_run_round_the_body_without_an_axis() {
 }
 
 /// Switching Twist's mode: Explicit starts on the line through the middle, a picked axis takes its
-/// place, and Interactive keeps that axis's direction. The insets stay as they are throughout,
+/// place, and Interactive places its axis on that one. The insets stay as they are throughout,
 /// and Taper's own pick stays the last one.
 #[test]
 fn switching_the_axis_mode_keeps_the_range_and_the_direction() {
@@ -85,7 +85,42 @@ fn switching_the_axis_mode_keeps_the_range_and_the_direction() {
     assert_eq!((&params(&h, &d)["axis"], &params(&h, &d)["range"]), (&json!("Pin"), &json!({"start": "5 mm", "end": "8 mm"})));
     switch_mode(&h.app, &mut d, BendMode::Interactive);
     let (a, b) = at(&h, &d);
-    assert!(near(a, [0.0, 5.0, 20.0]) && near(b, [0.0, -2.0, 20.0]), "{a:?} {b:?}");
+    assert!(near(a, [10.0, 5.0, 0.0]) && near(b, [10.0, -2.0, 0.0]), "{a:?} {b:?}");
+}
+
+/// A placed axis: moved and tilted from the bar's middle, sent as its placement, kept when the
+/// dialog reopens and through Explicit and back; one put back to 0 sends none.
+#[test]
+fn a_placed_axis_reopens_and_keeps_its_place() {
+    use crate::dialogs_deform_body::{BendMode, range, switch_mode};
+    let mut h = bar();
+    h.app.run("parameters.add", json!({"name": "S", "expression": "6 mm"})).unwrap();
+    let mut d = dialog(&h, "body.twist", vec![vec![body("Bar")]]);
+    assert!(params(&h, &d)["range"].get("placement").is_none());
+    let k = bend(&mut d);
+    k.angle = "20 deg".into();
+    k.place = ["S".into(), "2 mm".into(), "10 deg".into(), String::new()];
+    let sent = json!({"offset_1": "S", "offset_2": "2 mm", "tilt_1": "10 deg", "tilt_2": "0 deg"});
+    assert_eq!(params(&h, &d)["range"]["placement"], sent);
+    let line = |h: &Harness, d: &Dialog| {
+        let Kind::DeformBody(k) = &d.kind else { panic!("deform dialog") };
+        let g = range(&h.app, k, &d.inputs, &d.extra).expect("a range");
+        (g.origin, g.dir)
+    };
+    let (o, u) = line(&h, &d);
+    let (sin, cos) = 10.0_f64.to_radians().sin_cos();
+    assert!((o - cad_values::Vec3::new(6.0, 2.0, 20.0)).length() < 1e-9 && (u - cad_values::Vec3::new(0.0, -sin, cos)).length() < 1e-9, "{o:?} {u:?}");
+    dialogs::run_dialog(&mut h.app, &d).expect("the twist runs");
+    let id = h.app.session.doc.features.last().unwrap().id;
+    let mut d = dialogs::for_feature(&h.app, id, None).expect("twist reopens");
+    assert_eq!(params(&h, &d)["range"]["placement"], sent);
+    h.app.run("edit.undo", json!({})).unwrap();
+    for mode in [BendMode::Explicit, BendMode::Interactive] {
+        switch_mode(&h.app, &mut d, mode);
+        let (p, v) = line(&h, &d);
+        assert!((p - o).cross(u).length() < 1e-6 && v.dot(u) > 1.0 - 1e-9, "{mode:?}: {p:?} {v:?}");
+    }
+    assert_eq!(params(&h, &d)["range"]["placement"], sent, "the same line keeps its values");
 }
 
 /// A twist made by the command with a start and a length opens as the same range measured from
@@ -354,26 +389,41 @@ fn the_fast_bend_preview_matches_the_kernel() {
     fast_matches_kernel(&mut h, &d, &frame, 2e-3);
 }
 
-/// Over part of the bar, eased or by a formula, both ways across and as a wedge.
+/// Over part of the bar, eased or by a formula, both ways across and as a wedge, and about an axis
+/// moved to the bar's side and tilted.
 #[test]
 fn the_fast_twist_and_taper_previews_match_the_kernel() {
-    let cases: [(&str, &str, [usize; 2], &str, Option<&str>); 5] = [
-        ("body.twist", "70 deg", [0, 0], "", None),
-        ("body.twist", "-50 deg", [1, 2], "", None),
-        ("body.taper", "0.5", [0, 0], "", None),
-        ("body.taper", "1.6", [1, 1], "", Some("Y")),
-        ("body.taper", "0.6", [0, 0], "u^2", None),
+    let straight = ["0 mm", "0 mm", "0 deg", "0 deg"];
+    let cases: [(&str, &str, [usize; 2], &str, Option<&str>, [&str; 4]); 8] = [
+        ("body.twist", "70 deg", [0, 0], "", None, straight),
+        ("body.twist", "-50 deg", [1, 2], "", None, straight),
+        ("body.taper", "0.5", [0, 0], "", None, straight),
+        ("body.taper", "1.6", [1, 1], "", Some("Y"), straight),
+        ("body.taper", "0.6", [0, 0], "u^2", None, straight),
+        ("body.twist", "40 deg", [0, 0], "", None, ["10 mm", "0 mm", "10 deg", "-15 deg"]),
+        ("body.taper", "0.7", [0, 0], "", None, ["10 mm", "-3 mm", "20 deg", "0 deg"]),
+        ("body.taper", "0.7", [0, 0], "", Some("Y"), ["0 mm", "0 mm", "20 deg", "5 deg"]),
     ];
-    for (command, amount, ends, formula, wedge) in cases {
+    for (command, amount, ends, formula, wedge, place) in cases {
         let mut h = bar();
         let mut d = dialog(&h, command, vec![vec![body("Bar")], vec![], wedge.map(axis).into_iter().collect()]);
         let k = bend(&mut d);
         (k.start, k.end, k.angle, k.scale, k.ends, k.formula) = ("6 mm".into(), "9 mm".into(), amount.into(), amount.into(), ends, formula.into());
+        k.place = place.map(Into::into);
+        if place != straight {
+            // The kernel refuses a tilted axis whose range ends within the bodies (DEFORM.md).
+            (k.start, k.end) = ("0 mm".into(), "0 mm".into());
+        }
         let Kind::DeformBody(k) = &d.kind else { panic!("deform dialog") };
         let map = crate::deform_preview::axis_map(&h.app, k, &d.inputs, &d.extra).unwrap_or_else(|| panic!("{command} {amount}"));
         // The flats between a twist's slices lie outside the hollow sides: 0.3 % here at 70°,
         // half that with slices half as thick.
-        fast_matches_kernel(&mut h, &d, &map, if command == "body.twist" { 4e-3 } else { 2e-3 });
+        fast_matches_kernel(&mut h, &d, &map, match (command, place == straight) {
+            ("body.twist", true) => 4e-3,
+            // Slices at a slant to the sides: 0.52 %, and half that with half as thick.
+            ("body.twist", false) => 6e-3,
+            _ => 2e-3,
+        });
     }
 }
 

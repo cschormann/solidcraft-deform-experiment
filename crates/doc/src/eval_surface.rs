@@ -1619,6 +1619,17 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 Some(d) => Some(deform_axis_line(doc, vals, f, st, d, "Taper")?.1),
                 None => None,
             };
+            // A tilted axis takes the direction with it: its share square to the axis.
+            let across = match across {
+                Some(d) if range.as_ref().is_some_and(|r| r.placement.is_some()) => {
+                    let square = d - axis_dir * d.dot(axis_dir);
+                    if square.length() < 1e-6 {
+                        return Err(DocError::Invalid("Taper: the direction to scale along runs along the axis".into()));
+                    }
+                    Some(square * (1.0 / square.length()))
+                }
+                d => d,
+            };
             let comp_world = doc.component_transform(f.component);
             for name in bodies {
                 let i = st.bodies.iter().position(|b| &b.name == name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
@@ -1814,6 +1825,26 @@ pub fn box_along((min, max): (Vec3, Vec3), origin: Vec3, dir: Vec3) -> (f64, f64
     (mid - half, mid + half)
 }
 
+/// The two directions a [`crate::AxisPlacement`] moves and tilts an axis along `u` by: square to
+/// `u` and each other, right-handed in the order first, second, `u`. For an axis along X, Y or Z
+/// they are the other two, the positive way.
+#[must_use]
+pub fn place_across(u: Vec3) -> (Vec3, Vec3) {
+    let seed = if u.x.abs() > 0.9 { Vec3::Y } else if u.y.abs() > 0.9 { Vec3::Z } else { Vec3::X };
+    let v = seed - u * seed.dot(u);
+    let first = v * (1.0 / v.length());
+    (first, u.cross(first))
+}
+
+/// An axis along `u` moved by `offset` (mm) and tilted by `tilt` (radians) as
+/// [`crate::AxisPlacement`] says: how far from the bodies' middle it lies, and its unit direction.
+#[must_use]
+pub fn placed_axis(u: Vec3, offset: [f64; 2], tilt: [f64; 2]) -> (Vec3, Vec3) {
+    let (a, b) = place_across(u);
+    let ((s1, c1), (s2, c2)) = (tilt[0].det_sin_cos(), tilt[1].det_sin_cos());
+    (a * offset[0] + b * offset[1], a * s2 + (u * c1 - b * s1) * c2)
+}
+
 /// Where a twist or taper runs, in the feature's component frame: the axis's unit direction, the
 /// point of the axis it starts at and its length. By `range` measured from the bodies' ends,
 /// else `along`: the start from the axis's own origin, and the length.
@@ -1837,6 +1868,18 @@ fn deform_run(
         let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
         let around = bend_ring_box(doc, st, f.component, &names)?;
         let origin = if range.centred { (around.0 + around.1) * 0.5 } else { origin };
+        let (origin, dir) = match range.placement.as_ref().filter(|_| range.centred) {
+            Some(p) => {
+                let offset = [val(vals, &p.offset_1, Kind::Length)?, val(vals, &p.offset_2, Kind::Length)?];
+                let tilt = [val(vals, &p.tilt_1, Kind::Angle)?, val(vals, &p.tilt_2, Kind::Angle)?];
+                if offset.iter().chain(&tilt).any(|v| !v.is_finite()) {
+                    return Err(DocError::Invalid(format!("{feature}: the axis's offsets and tilts must be finite")));
+                }
+                let (by, dir) = placed_axis(dir, offset, tilt);
+                (origin + by, dir)
+            }
+            None => (origin, dir),
+        };
         let (lo, hi) = box_along(around, origin, dir);
         let start = finite(lo + val(vals, &range.start, Kind::Length)?)?;
         let len = hi - val(vals, &range.end, Kind::Length)? - start;

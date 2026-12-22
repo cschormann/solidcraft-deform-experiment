@@ -73,6 +73,29 @@ pub struct DeformRangeParams {
     /// How far inside the bodies' last end it ends (default `0 mm`); below zero, past it.
     #[serde(default)]
     pub end: Option<LengthExpr>,
+    /// Moves and tilts the axis through the middle, which it then keeps to when the bodies change.
+    /// Not with `axis`.
+    #[serde(default)]
+    pub placement: Option<AxisPlacementParams>,
+}
+
+/// An axis moved off the middle of the bodies' box and tilted, by the two directions square to it:
+/// for an axis along X they are Y and Z, along Y they are Z and X, along Z they are X and Y.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AxisPlacementParams {
+    /// How far the axis lies from the middle along the first direction (default `0 mm`).
+    #[serde(default)]
+    pub offset_1: Option<LengthExpr>,
+    /// How far along the second (default `0 mm`).
+    #[serde(default)]
+    pub offset_2: Option<LengthExpr>,
+    /// Its turn about the first direction, right-handed (default 0).
+    #[serde(default)]
+    pub tilt_1: Option<AngleExpr>,
+    /// Its turn about the second, made before the first (default 0).
+    #[serde(default)]
+    pub tilt_2: Option<AngleExpr>,
 }
 
 /// How smoothly a twist starts or ends.

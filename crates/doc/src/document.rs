@@ -1077,6 +1077,28 @@ pub struct DeformRange {
     /// From where the range ends to where the bodies end.
     #[walk(length = "End inset")]
     pub end: Expr,
+    /// With `centred`: the axis moved off the middle and tilted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<AxisPlacement>,
+}
+
+/// Where a twist's or taper's axis runs instead of straight through the middle of the bodies' box:
+/// moved and tilted about the two directions square to its own ([`crate::place_across`]), so it
+/// keeps its place on bodies that change ([`crate::placed_axis`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+pub struct AxisPlacement {
+    /// How far the axis lies from the middle along the first direction.
+    #[walk(length = "Axis offset 1")]
+    pub offset_1: Expr,
+    /// How far along the second.
+    #[walk(length = "Axis offset 2")]
+    pub offset_2: Expr,
+    /// Its turn about the first direction, where it passes the middle.
+    #[walk(angle = "Axis tilt 1")]
+    pub tilt_1: Expr,
+    /// Its turn about the second, made before the first.
+    #[walk(angle = "Axis tilt 2")]
+    pub tilt_2: Expr,
 }
 
 /// A bend set by a ring round the bodies instead of by an axis and a neutral plane
