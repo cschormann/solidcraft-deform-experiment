@@ -287,7 +287,7 @@ fn is_placed(app: &SolveApp, k: &DeformBody) -> bool {
 }
 
 /// The names of the directions an axis along `u` is placed by, its own last: X, Y or Z, else 1, 2, 3.
-fn place_names(u: Vec3) -> [&'static str; 3] {
+pub(crate) fn place_names(u: Vec3) -> [&'static str; 3] {
     let (a, b) = solidcraft_engine::doc::place_across(u);
     let name = |v: Vec3, other: &'static str| [("X", v.x), ("Y", v.y), ("Z", v.z)].into_iter().find(|(_, c)| *c > 1.0 - 1e-9).map_or(other, |(n, _)| n);
     [name(a, "1"), name(b, "2"), name(u, "3")]

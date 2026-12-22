@@ -145,6 +145,14 @@ Twist and Taper work the same way:
   stays picked (`deform_handles::dismiss`). The offsets, tilts and *Reset axis* are in a foldout,
   *Axis*, closed to begin with and called *Axis (moved)* while any is set. Only a click on it opens
   or closes it, and that shows or hides the gizmo too. *Formula* and *Tolerance* are in *Advanced*.
+- The dots off the axis sit at a slant, so that in the standard views none hides another: Bend's
+  distance dot 35° round the ring from where the axis touches it, its neutral plane's dot a quarter of
+  the length up, Twist's angle measured from 25° off the first direction, Taper's size dot 25° round
+  its ring. Dots on the axis itself still meet when looking along it.
+- A handle under a resting pointer shows the name of its field for two seconds, by SolidCraft's own
+  tooltip (`brief_tip`), as Loft's points and the placement handles have one.
+- Later: arrows that show which way each handle is dragged, as Extrude and Fillet have, may take the
+  place of the dots.
 - The dialogs have no help text, as SolidCraft's others have none. Help in the app, such as an (i)
   button with a card, should be agreed with the maintainer first so that all tools do it alike.
   Known limit: the Voronoi part, tilted 10° and twisted 60°, is refused at 0.005 mm and runs at

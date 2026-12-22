@@ -8,14 +8,19 @@
 //!
 //! Bend, Interactive: the ring of [`crate::dialogs_deform_body::Ring`] round the centre line, with
 //! the bend axis drawn as its tangent and the neutral plane. The ring's centre dot moves the bend
-//! along the centre line (Bend position), the dot a quarter turn on moves the axis (Axis
+//! along the centre line (Bend position), a dot further round the ring moves the axis (Axis
 //! distance), the square dot where the axis touches the ring turns it (Turn), and the dot on the
 //! neutral plane's edge moves the plane towards the axis or away (Neutral plane offset). Each drag
 //! writes the dialog's field, as typing there does. Explicit: the picked axis and plane, drawn
 //! alone.
+//!
+//! The dots off the axis lie at a slant to it and to each other ([`DOT_TURN`], [`RING_DOT_TURN`]), so
+//! that looking straight along X, Y or Z does not put one on top of another. Resting on a handle
+//! names its field for a moment ([`brief_tip`]).
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};
 use crate::dialogs_deform_body::{BendMode, DeformBody, Op, Placed, Range, Ring, explicit_ring, range, ring};
+use crate::ui_kit::BackingTooltipExt as _;
 use crate::viewport::Proj;
 use cad_geom::det::DetMath;
 use cad_values::Vec3;
@@ -36,6 +41,24 @@ enum Shown {
 /// How far out from the axis the twist's angle dot sits, as a share of the bodies' reach.
 const TWIST_RING: f64 = 1.3;
 
+/// How far round from the first direction across the axis Twist's angle starts and Taper's size dot
+/// sits: with the common angles the dot then lies clear of X, Y and Z.
+const DOT_TURN: f64 = 25.0 * std::f64::consts::PI / 180.0;
+
+/// How far round Bend's ring its distance dot sits from where the axis touches it.
+const RING_DOT_TURN: f64 = 35.0 * std::f64::consts::PI / 180.0;
+
+/// The way out from Bend's centre line to the distance dot.
+fn distance_way(r: &Ring) -> Vec3 {
+    r.e * RING_DOT_TURN.det_cos() + r.t * RING_DOT_TURN.det_sin()
+}
+
+/// Where Taper's size dot is dragged from, and by how much it moves out per unit of scale: along
+/// `e1` on the end ring. One-way, only `e1` scales, so the dot keeps its place along `e2`.
+fn scale_way(g: &Range, end: Vec3, e2: Vec3) -> (Vec3, f64) {
+    if g.across.is_some() { (end + e2 * (g.reach * DOT_TURN.det_sin()), g.reach * DOT_TURN.det_cos()) } else { (end, g.reach) }
+}
+
 fn shown(app: &SolveApp, d: &Dialog) -> Option<Shown> {
     let Kind::DeformBody(k) = &d.kind else { return None };
     if k.op == Op::Bend {
@@ -43,12 +66,13 @@ fn shown(app: &SolveApp, d: &Dialog) -> Option<Shown> {
             return Some(Shown::Ring(explicit_ring(app, &d.inputs, &d.extra)?, Vec::new()));
         }
         let r = ring(app, k, &d.inputs, &d.extra)?;
-        let quarter = r.u.cross(r.e);
+        // The last is on top: seen along the bend's radius the ring is edge-on, where the turn
+        // cannot be dragged but the position under it can.
         let grips = vec![
-            ("deform:position", r.centre),
-            ("deform:distance", r.centre + quarter * r.distance),
+            ("deform:distance", r.centre + distance_way(&r) * r.distance),
             ("deform:turn", r.touch()),
             ("deform:offset", offset_grip(&r)),
+            ("deform:position", r.centre),
         ];
         return Some(Shown::Ring(r, grips));
     }
@@ -63,13 +87,15 @@ fn shown(app: &SolveApp, d: &Dialog) -> Option<Shown> {
         }
         _ => {
             let sc = value(app, &k.scale, ValueKind::Unitless).unwrap_or(1.0);
-            grips.push(("deform:scale", e + e1 * (g.reach * sc)));
+            let (from, per) = scale_way(&g, e, e2);
+            grips.push(("deform:scale", from + e1 * (per * sc)));
         }
     }
     Some(Shown::Range(g, grips))
 }
 
-/// The two directions across the axis the handles use: Taper's one way first, where it has one.
+/// The two directions across the axis the handles use: Taper's one way first, where it has one,
+/// else turned by [`DOT_TURN`].
 fn across(g: &Range) -> (Vec3, Vec3) {
     let square = g.across.map(|w| w - g.dir * w.dot(g.dir)).filter(|w| w.length() > 1e-6);
     match square {
@@ -77,14 +103,19 @@ fn across(g: &Range) -> (Vec3, Vec3) {
             let e1 = w * (1.0 / w.length());
             (e1, g.dir.cross(e1))
         }
-        None => crate::dialogs_deform_body::ring_across(g.dir),
+        None => {
+            let (a, b) = crate::dialogs_deform_body::ring_across(g.dir);
+            let (sin, cos) = DOT_TURN.det_sin_cos();
+            (a * cos + b * sin, b * cos - a * sin)
+        }
     }
 }
 
-/// Where the neutral plane's dot sits: on the plane's edge along the bend axis, clear of the
-/// centre line's dot, on the side away from the ring's own quarter dot.
+/// Where the neutral plane's dot sits: on the plane's edge along the bend axis, on the side away
+/// from the ring's distance dot, and up from the centre line's dot (down where the plane ends).
 fn offset_grip(r: &Ring) -> Vec3 {
-    r.centre + r.e * r.offset - r.t * plane_half_width(r)
+    let up = if (r.centre - r.base).dot(r.u) > 0.75 * r.span { -0.25 } else { 0.25 };
+    r.centre + r.u * (up * r.span) + r.e * r.offset - r.t * plane_half_width(r)
 }
 
 /// How far the neutral plane is drawn out from the centre line.
@@ -181,6 +212,7 @@ fn axis_click(ui: &egui::Ui, proj: &Proj, g: &Range) -> (bool, bool) {
 /// of `grips` goes to that dot.
 #[allow(clippy::too_many_arguments)]
 fn place_handles(
+    app: &SolveApp,
     ui: &mut egui::Ui,
     painter: &egui::Painter,
     proj: &Proj,
@@ -201,6 +233,13 @@ fn place_handles(
     let tilt = crate::gizmo::show_sticky_rings(ui, painter, proj, tilt_id, &rings, step);
     crate::gizmo::give_way(on_grip);
     let moved = crate::gizmo::show(ui, painter, proj, move_id, &arrows, step);
+    // The arrows' and the centre's names go before a ring's under them, as their presses do.
+    for (id, triad, key) in [(move_id, &arrows, "move"), (tilt_id, &rings, "tilt")] {
+        let r = ui.ctx().read_response(id.with("hit"));
+        let on = ui.input(|i| i.pointer.hover_pos().filter(|_| !i.pointer.any_down())).filter(|_| r.as_ref().is_some_and(|r| r.hovered()) && !on_grip && (key == "move" || !on_arrows));
+        let text = on.and_then(|p| crate::gizmo::handle_at(proj, triad, p)).and_then(|h| gizmo_label(app, at, h));
+        brief_tip(ui, r.as_ref(), key, text);
+    }
     let Some(drag) = moved.or(tilt) else {
         ui.data_mut(|d| d.remove::<Placed>(from_id));
         return;
@@ -253,14 +292,63 @@ fn dashed(painter: &egui::Painter, pts: &[Pos2], stroke: Stroke) {
     painter.extend(crate::ui_kit::dashed_line(pts, painter.clip_rect(), stroke, 6.0, 4.0));
 }
 
+/// How long a handle's name stays up while the pointer rests on it (s).
+const TIP_TIME: f64 = 2.0;
+
+/// Names the handle `r` under a resting pointer for [`TIP_TIME`]; `None` where the pointer is not on
+/// one, so the next time starts afresh. `key` keeps the time.
+fn brief_tip(ui: &egui::Ui, r: Option<&egui::Response>, key: &'static str, text: Option<String>) {
+    let id = egui::Id::unique(("sc_deform_tip", key));
+    let (Some(r), Some(text)) = (r, text) else {
+        ui.data_mut(|d| d.remove::<(String, f64)>(id));
+        return;
+    };
+    let now = ui.input(|i| i.time);
+    let since = ui.data(|d| d.get_temp::<(String, f64)>(id)).filter(|(was, _)| *was == text).map_or(now, |(_, t)| t);
+    ui.data_mut(|d| d.insert_temp(id, (text.clone(), since)));
+    let left = since + TIP_TIME + f64::from(ui.style().interaction.tooltip_delay) - now;
+    if left > 0.0 {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+        let _ = r.clone().backing_on_hover_text(text);
+    }
+}
+
+/// The dialog's name for what the dot `name` sets.
+fn dot_label(app: &SolveApp, name: &str) -> &'static str {
+    match name {
+        "deform:start" => tr!(app, "ui.deform_body.start"),
+        "deform:end" => tr!(app, "ui.deform_body.end"),
+        "deform:angle" => tr!(app, "ui.deform_body.angle"),
+        "deform:scale" => tr!(app, "ui.deform_body.scale"),
+        "deform:position" => tr!(app, "ui.deform_body.position"),
+        "deform:distance" => tr!(app, "ui.deform_body.distance"),
+        "deform:turn" => tr!(app, "ui.deform_body.turn"),
+        _ => tr!(app, "ui.deform_body.offset"),
+    }
+}
+
+/// The dialog's name for what a handle of the axis's gizmo sets; the squares have none.
+fn gizmo_label(app: &SolveApp, at: &Placed, h: crate::gizmo::Handle) -> Option<String> {
+    use crate::gizmo::Handle;
+    let names = crate::dialogs_deform_body::place_names(at.across[2]);
+    match h {
+        Handle::Axis(i) => names.get(i).map(|n| tr!(app, "ui.deform_body.axis_offset", axis = *n)),
+        Handle::Ring(i) => names.get(i).map(|n| tr!(app, "ui.deform_body.axis_tilt", axis = *n)),
+        Handle::Ball => Some(tr!(app, "ui.deform_body.axis_origin").to_string()),
+        Handle::Plane(_) => None,
+    }
+}
+
 /// A dot handle at `at`: drawn, published for scenarios, and while pressed `Some`, with the pointer
 /// once that has moved.
-fn grip(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, name: &'static str, at: Vec3, square: bool) -> Option<Option<Pos2>> {
+fn grip(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, name: &'static str, at: Vec3, square: bool) -> Option<Option<Pos2>> {
     let t = Tokens::get();
     let s = proj.to_screen(at)?;
     crate::scenario::publish_handle(name, s);
     let r = crate::motion::handle(ui, egui::Rect::from_center_size(s, vec2(18.0, 18.0)), egui::Id::unique(("sc_deform", name)), egui::Sense::DRAG);
     let hot = r.hovered() || r.dragged();
+    let resting = r.hovered() && !ui.input(|i| i.pointer.any_down());
+    brief_tip(ui, Some(&r), name, resting.then(|| dot_label(app, name).to_string()));
     let col = if hot { t.accent } else { t.manipulator };
     let size = if hot { 6.5 } else { 5.0 };
     if square {
@@ -315,7 +403,7 @@ pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, p
             }
             range_handles(app, ui, painter, proj, k, &g, &grips, thin, step, &len);
         }
-        Shown::Ring(r, grips) => ring_handles(ui, painter, proj, k, &r, &grips, thin, &len),
+        Shown::Ring(r, grips) => ring_handles(app, ui, painter, proj, k, &r, &grips, thin, &len),
     }
 }
 
@@ -347,7 +435,7 @@ fn range_handles(
     }
     k.placing |= clicked;
     if let Some(from) = g.placed.as_ref().filter(|_| k.placing) {
-        place_handles(ui, painter, proj, k, from, grips, step, len);
+        place_handles(app, ui, painter, proj, k, from, grips, step, len);
     }
     let end = at(g.start + g.length);
     let span = (g.bodies.1 - g.bodies.0).abs();
@@ -372,7 +460,7 @@ fn range_handles(
         }
     }
     for (name, w) in grips {
-        let Some(p) = grip(ui, painter, proj, name, *w, false) else { continue };
+        let Some(p) = grip(app, ui, painter, proj, name, *w, false) else { continue };
         // On to another handle: done with the axis.
         k.placing = false;
         let Some(p) = p else { continue };
@@ -396,8 +484,9 @@ fn range_handles(
                 }
             }
             "deform:scale" => {
-                if let Some(s) = crate::canvas::along(proj, p, end, e1) {
-                    let mut sc = (s / g.reach).max(0.01);
+                let (from, per) = scale_way(g, end, e2);
+                if let Some(s) = crate::canvas::along(proj, p, from, e1) {
+                    let mut sc = (s / per).max(0.01);
                     if !crate::tool_modifiers::manipulator_free() {
                         sc = ((sc / 0.05).round() * 0.05).max(0.05);
                     }
@@ -417,6 +506,7 @@ fn settled(v: f64, near: f64) -> f64 {
 
 #[allow(clippy::too_many_arguments)]
 fn ring_handles(
+    app: &SolveApp,
     ui: &mut egui::Ui,
     painter: &egui::Painter,
     proj: &Proj,
@@ -450,7 +540,7 @@ fn ring_handles(
     let half = r.reach.max(r.distance) * 1.2;
     painter.add(Shape::line(polyline(proj, [r.touch() - r.t * half, r.touch() + r.t * half].into_iter()), Stroke::new(2.5, t.accent)));
     for (name, w) in grips {
-        let Some(Some(p)) = grip(ui, painter, proj, name, *w, *name == "deform:turn") else { continue };
+        let Some(Some(p)) = grip(app, ui, painter, proj, name, *w, *name == "deform:turn") else { continue };
         match *name {
             "deform:position" => {
                 if let Some(s) = crate::canvas::along(proj, p, r.middle, r.u) {
@@ -458,13 +548,12 @@ fn ring_handles(
                 }
             }
             "deform:distance" => {
-                let quarter = r.u.cross(r.e);
-                if let Some(s) = crate::canvas::along(proj, p, r.centre, quarter) {
+                if let Some(s) = crate::canvas::along(proj, p, r.centre, distance_way(r)) {
                     k.distance = len(s.max(r.offset + 1e-2 * r.span));
                 }
             }
             "deform:offset" => {
-                if let Some(s) = crate::canvas::along(proj, p, r.centre - r.t * plane_half_width(r), r.e) {
+                if let Some(s) = crate::canvas::along(proj, p, offset_grip(r) - r.e * r.offset, r.e) {
                     k.offset = len(settled(s, 0.03 * r.reach).min(r.distance - 1e-2 * r.span));
                 }
             }

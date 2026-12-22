@@ -532,3 +532,90 @@ fn an_axis_stored_as_numbers_shows_in_its_box_and_can_be_cleared() {
     h.frames(4);
     assert!(h.widget("Custom Axis").is_none());
 }
+
+/// Looking straight along X, Y or Z there is a view in which no handle lies on another, and none
+/// but the dots on one line with the view hide each other in the rest.
+#[test]
+fn the_handles_keep_clear_of_each_other_in_the_standard_views() {
+    use solidcraft_viewport::StandardView;
+    // What may meet: dots along the axis seen from its end, and the ring's turn dot seen edge-on.
+    let meet = |view: StandardView, a: &str, b: &str| match view {
+        StandardView::Top => [a, b].iter().all(|n| ["deform:start", "deform:end"].contains(n)),
+        StandardView::Right => [a, b].iter().all(|n| ["deform:turn", "deform:position"].contains(n)),
+        _ => false,
+    };
+    for (command, names) in [
+        ("body.bend", vec!["deform:position", "deform:distance", "deform:turn", "deform:offset"]),
+        ("body.twist", vec!["deform:start", "deform:end", "deform:angle"]),
+        ("body.taper", vec!["deform:start", "deform:end", "deform:scale"]),
+    ] {
+        for wedge in [false, true] {
+            if wedge && command != "body.taper" {
+                continue;
+            }
+            for view in [StandardView::Top, StandardView::Front, StandardView::Right] {
+                let mut h = bar();
+                h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")], vec![], if wedge { vec![axis("X")] } else { vec![] }]));
+                h.app.cam.set_view(view);
+                h.app.cam.fit(&solidcraft_engine::render::view_bounds(&solidcraft_engine::product_scene::extract(&h.app.session).unwrap().bounds));
+                h.app.cam.distance *= 2.0;
+                h.frames(4);
+                let at: Vec<_> = names.iter().map(|n| (*n, h.at(&json!({"handle": n})).unwrap())).collect();
+                for (i, (a, p)) in at.iter().enumerate() {
+                    for (b, q) in &at[i + 1..] {
+                        let apart = (p[0] - q[0]).hypot(p[1] - q[1]);
+                        assert!(meet(view, a, b) || apart > 12.0, "{command} {view:?} wedge {wedge}: {a} {b} {apart:.1} px");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Bend's distance and Taper's one-way size follow a drag of their slanted dots.
+#[test]
+fn the_slanted_dots_follow_their_drag() {
+    for (command, name, wedge) in [("body.bend", "deform:distance", None), ("body.taper", "deform:scale", None), ("body.taper", "deform:scale", Some("X"))] {
+        let mut h = bar();
+        h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")], vec![], wedge.map(axis).into_iter().collect()]));
+        h.app.cam.set_view(solidcraft_viewport::StandardView::Top);
+        h.app.cam.fit(&solidcraft_engine::render::view_bounds(&solidcraft_engine::product_scene::extract(&h.app.session).unwrap().bounds));
+        h.app.cam.distance *= 4.0;
+        h.frames(4);
+        let at = |h: &mut Harness| h.at(&json!({"handle": name})).unwrap();
+        let from = at(&mut h);
+        // Straight right on the screen, a way each of them moves by.
+        let to = [from[0] + 40.0, from[1]];
+        h.step(&json!({"drag": [from, to]})).unwrap();
+        h.frames(3);
+        let now = at(&mut h);
+        assert!(now[0] > from[0] + 10.0, "{command} {wedge:?}: {from:?} {now:?}");
+    }
+}
+
+/// Resting on a handle names its field, and the name goes by itself.
+#[test]
+fn a_handles_name_shows_for_a_moment() {
+    let mut h = bar();
+    h.ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
+    h.app.dialog = Some(dialog(&h, "body.twist", vec![vec![body("Bar")]]));
+    h.frames(4);
+    // The dialog's own label is one; the name is the second.
+    let shown = |h: &Harness| {
+        let mut n = 0;
+        for clipped in &h.shapes {
+            crate::test_support::each_shape(&clipped.shape, &mut |shape| {
+                if let egui::Shape::Text(text) = shape {
+                    n += usize::from(text.galley.job.text == "Angle");
+                }
+            });
+        }
+        n
+    };
+    assert_eq!(shown(&h), 1);
+    h.step(&json!({"move": {"handle": "deform:angle"}})).unwrap();
+    h.frames(6);
+    assert_eq!(shown(&h), 2, "the name is up");
+    h.frames(240);
+    assert_eq!(shown(&h), 1, "and gone");
+}

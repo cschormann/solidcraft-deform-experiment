@@ -30,6 +30,7 @@
     "ui.deform_body.end": "End inset",
     "ui.deform_body.axis_offset": "Axis offset {axis}",
     "ui.deform_body.axis_tilt": "Axis tilt about {axis}",
+    "ui.deform_body.axis_origin": "Axis origin",
     "ui.deform_body.axis_reset": "Reset axis",
     "ui.deform_body.axis_group": "Axis",
     "ui.deform_body.axis_moved": "Axis (moved)",
