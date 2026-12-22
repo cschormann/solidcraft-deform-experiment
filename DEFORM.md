@@ -135,6 +135,9 @@ Twist and Taper work the same way:
   bodies' middle and the axis's own direction (`AxisPlacement`, `range.placement`), so a placed
   axis still follows the bodies. A drag stops at the middle and at the bodies' sides, where a taper
   keeps that side straight. Taper's *Scale only along* tilts with the axis.
+  The gizmo goes away at a click anywhere else, in the view or on another field of the dialog; the
+  click in the view does nothing more, so the body stays picked (`deform_handles::dismiss`). *Reset
+  axis*, shown while the axis is moved or tilted, takes the offsets and tilts back to 0.
   Known limit: the Voronoi part, tilted 10° and twisted 60°, is refused at 0.005 mm and runs at
   0.05 mm, the tolerance limit Bend has too.
 - **Kernel fix: a range that cuts faces at a slant.** The faces are split at the range's ends and

@@ -13062,7 +13062,9 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             && !canvas_dragging
             && !app.viewport.draw_drag_handled
         {
-            if crate::sketch_move_ui::anchor_click(app, &proj, p) {
+            if crate::deform_handles::dismiss(app, &proj, p) {
+                // The click puts away the gizmo of Twist's or Taper's axis and picks nothing (deform fork).
+            } else if crate::sketch_move_ui::anchor_click(app, &proj, p) {
                 // Setting the anchor must never replace the entity selection.
             } else if crate::browser_canvas::click(app, &proj, p, add, allow_toggle) {
                 // Calibrate Canvas: the click sets Point A or B on the image (#9108); Trace Region: it picks a

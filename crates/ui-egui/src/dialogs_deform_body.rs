@@ -103,7 +103,7 @@ pub struct DeformBody {
     /// Twist and Taper, Interactive: the axis's two offsets from the bodies' middle and its two
     /// tilts, by the directions of `place_across`.
     pub place: [String; 4],
-    /// The gizmo that moves and tilts the axis is shown.
+    /// The gizmo that moves and tilts the axis is shown, until a click anywhere else.
     pub placing: bool,
     /// Bend: where the bodies stay put, along the centre line from their middle.
     pub position: String,
@@ -652,6 +652,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs
         Field::expr("deform_end", tr!(app, "ui.deform_body.end"), &mut k.end, ""),
     ]);
     if k.mode == BendMode::Interactive {
+        let top = host.next_top();
         enter |= host.show([Field::toggle("deform_placing", tr!(app, "ui.deform_body.placing"), &mut k.placing)]);
         if k.placing || is_placed(app, k) {
             let u = bend_box(app, &picked_bodies(inputs)).and_then(|b| ring_dir(app, inputs, extra, b));
@@ -663,6 +664,17 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs
                 Field::expr("deform_tilt_1", &tr!(app, "ui.deform_body.axis_tilt", axis = a), t1, ""),
                 Field::expr("deform_tilt_2", &tr!(app, "ui.deform_body.axis_tilt", axis = b), t2, ""),
             ]);
+        }
+        if is_placed(app, k) {
+            let mut reset = false;
+            enter |= host.show([Field::action("deform_axis_reset", tr!(app, "ui.deform_body.axis_reset"), true, &mut reset)]);
+            if reset {
+                k.place = UNPLACED.map(Into::into);
+            }
+        }
+        // A click on another field is done with the axis (one in the view: `deform_handles::dismiss`).
+        if host.clicked_off(top) {
+            k.placing = false;
         }
     }
     enter |= match k.op {

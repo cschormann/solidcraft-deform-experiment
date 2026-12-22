@@ -116,6 +116,19 @@ pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, d: &Dialog, p: Pos2) -> 
     grips.iter().any(|(_, w)| proj.to_screen(*w).is_some_and(|s| s.distance(p) < 11.0))
 }
 
+/// A click at `p` in the view beside the handles puts the axis's gizmo away. True while the gizmo is
+/// shown: that click does nothing else, so it does not take the body out of the picks.
+pub(crate) fn dismiss(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
+    let on_handle = match &app.dialog {
+        Some(d) if matches!(&d.kind, Kind::DeformBody(k) if k.placing && k.mode == BendMode::Interactive && k.op != Op::Bend) => owns_pointer(app, proj, d, p),
+        _ => return false,
+    };
+    if let Some(Kind::DeformBody(k)) = app.dialog.as_mut().map(|d| &mut d.kind) {
+        k.placing = on_handle;
+    }
+    true
+}
+
 /// The two gizmos on a placed axis: the arrows that move it, and the rings that tilt it, the second
 /// turned with the first's angle `first` so that each ring adds to its own tilt.
 fn place_triads(at: &Placed, first: f64) -> [crate::gizmo::Triad; 2] {

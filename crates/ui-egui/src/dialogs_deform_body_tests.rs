@@ -461,3 +461,44 @@ fn a_bend_shows_at_once_and_a_refused_one_stays_shown() {
     assert!(matches!(h.app.preview.answer(), Some(Err(_))), "{:?}", h.app.preview.answer());
     assert!(h.app.preview.active, "the fast preview stays");
 }
+
+/// The gizmo that moves the axis goes away at a click anywhere else, in the view or in the dialog,
+/// and a click in the view does nothing more: the body stays picked and the dialog open. A click
+/// on the axis's own fields leaves it, and Reset axis takes the offsets and tilts back to 0.
+#[test]
+fn the_axis_gizmo_goes_at_a_click_elsewhere_and_the_axis_resets() {
+    let mut h = bar();
+    h.app.dialog = Some(dialog(&h, "body.twist", vec![vec![body("Bar")]]));
+    h.app.cam.fit(&solidcraft_engine::render::view_bounds(&solidcraft_engine::product_scene::extract(&h.app.session).unwrap().bounds));
+    h.app.cam.distance *= 2.0;
+    h.frames(4);
+    let run = |h: &mut Harness, s: Value| {
+        h.step(&s).unwrap_or_else(|e| panic!("{s}: {e}"));
+        h.frames(2);
+    };
+    let state = |h: &mut Harness| {
+        let d = h.app.dialog.as_mut().expect("the dialog stays open");
+        assert_eq!(d.inputs[0].items, vec![body("Bar")], "the body stays picked");
+        let k = bend(d);
+        (k.placing, k.place.clone())
+    };
+    let unplaced = ["0 mm", "0 mm", "0 deg", "0 deg"].map(String::from);
+    let on_axis = json!({"click": {"world": [0, 0, 8]}});
+    let on_body = json!({"click": {"world": [10, -10, 36]}});
+    // Below the bar, clear of the toolbar and the dialog.
+    let empty = json!({"click": {"world": [0, 0, -20]}});
+    for away in [&on_body, &empty, &json!({"widget": "Angle"})] {
+        run(&mut h, on_axis.clone());
+        assert!(state(&mut h).0, "a click on the axis shows the gizmo");
+        run(&mut h, away.clone());
+        assert_eq!(state(&mut h), (false, unplaced.clone()), "{away}");
+    }
+    run(&mut h, on_axis);
+    bend(h.app.dialog.as_mut().unwrap()).place = ["4 mm", "0 mm", "10 deg", "0 deg"].map(Into::into);
+    h.frames(2);
+    run(&mut h, json!({"widget": "Axis offset X"}));
+    assert!(state(&mut h).0, "the axis's own fields keep it");
+    run(&mut h, json!({"widget": "Reset axis"}));
+    assert_eq!(state(&mut h), (true, unplaced));
+    assert!(h.widget("Reset axis").is_none(), "nothing left to reset");
+}

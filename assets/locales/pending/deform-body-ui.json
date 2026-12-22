@@ -37,6 +37,7 @@
     "ui.deform_body.kept_axis_hint": "The axis stays where it is now. Pick one to replace it.",
     "ui.deform_body.placing": "Move axis",
     "ui.deform_body.axis_offset": "Axis offset {axis}",
-    "ui.deform_body.axis_tilt": "Axis tilt about {axis}"
+    "ui.deform_body.axis_tilt": "Axis tilt about {axis}",
+    "ui.deform_body.axis_reset": "Reset axis"
   }
 }
