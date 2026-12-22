@@ -1,0 +1,284 @@
+# Twist Body, Taper Body and Bend Body
+
+> **Experimental fork.** These tools are part of an unofficial experiment, not of an official
+> SolidCraft release. They may change or break, and they can damage a design. Do not use them for
+> real work.
+
+Three tools change the shape of whole bodies:
+
+- **Twist Body** turns a body progressively around an axis.
+- **Taper Body** makes a body gradually smaller or larger along an axis.
+- **Bend Body** curves a body around an axis.
+
+You find them on the **Model** tab, in the **Modify** menu, under **Deform**. Each one adds a
+feature to the History, which you can edit later like any other.
+
+Contents: [The two modes](#the-two-modes) · [Working in the view](#working-in-the-view) ·
+[Step by step](#step-by-step) · [Parameters](#parameters) ·
+[Limits and troubleshooting](#limits-and-troubleshooting)
+
+## The two modes
+
+All three tools have a **Mode** menu with the same two choices.
+
+| | Interactive (the default) | Explicit |
+|---|---|---|
+| Where the axis comes from | The tool places it on the body. You adjust it with on-screen gizmos or by typing. | You pick it from geometry you already have, such as a construction axis. |
+| For Bend | The neutral plane is placed and adjusted the same way. | You pick the neutral plane too. |
+| When the body changes | The axis moves with the body. | The axis stays with the geometry you picked. |
+| Use it when | You are shaping by eye, or the deformation should stay with the body. | The axis must be in an exact place, or be shared with other features. |
+
+The *neutral plane* is the layer of the body that keeps its length in a bend. Material on the side of
+the axis gets shorter, and material on the other side gets longer.
+
+**Switching modes.** While the dialog is open, each mode keeps its own values and picks, so you can
+switch back and forth without losing anything. The first time you switch to Explicit, it starts from
+the default values with no axis picked, and nothing is deformed until you pick one. The selected
+bodies and the Tolerance are shared by both modes. **OK** stores only the mode you see. The other
+mode's values are dropped.
+
+## Working in the view
+
+### Points
+
+Drag the points on the body to change the values in the dialog. Rest the pointer on a point, and its
+name appears for about two seconds.
+
+| Tool | Point | Changes |
+|---|---|---|
+| Twist, Taper | At the start of the axis | Start inset |
+| Twist, Taper | At the end of the axis | End inset |
+| Twist | On the ring around the end | Angle |
+| Taper | On the ring around the end | End scale |
+| Bend | In the centre of the ring | Bend position |
+| Bend | Round, on the ring | Axis distance |
+| Bend | Square, where the axis touches the ring | Turn |
+| Bend | On the edge of the neutral plane | Neutral plane offset |
+
+Twist and Taper show their points in both modes. Bend shows its points only in Interactive mode. In
+Explicit mode it draws the axis and the neutral plane without points.
+
+### The axis gizmo (Twist and Taper, Interactive)
+
+The gizmo moves and tilts the axis. To open it, click the axis line in the view, or open the **Axis**
+section of the dialog.
+
+| Part | What it does |
+|---|---|
+| Three arrows | Move the axis origin in one direction |
+| Squares | Move the origin in two directions at once |
+| Centre point | Moves the origin freely, in the plane of the screen |
+| Two rings | Tilt the axis around the origin |
+
+- The *axis origin* is the point the axis passes through and tilts around. It starts in the middle of
+  the body.
+- Moving the origin along an axis that is not tilted does not change the shape. It only changes where
+  a later tilt will turn.
+- When you move the origin close to the middle of the body, or to one of its sides or ends, it snaps
+  there.
+- The gizmo goes away when you click anywhere else in the view, click another field of the dialog, use
+  another point, or close the Axis section. The click in the view does nothing else, so the body stays
+  selected.
+- While the gizmo is shown, a point that lies under its centre is hidden. It comes back when the gizmo
+  goes away.
+- **Reset axis**, in the Axis section, puts the axis back through the middle without tilt. The button
+  appears once the axis has been moved or tilted.
+
+### The ring (Bend, Interactive)
+
+A ring is drawn around the *centre line*, which runs lengthwise through the middle of the body. The
+bend axis touches the ring and is drawn as a line. The neutral plane is drawn as a faint sheet. A
+larger ring gives a gentler bend. The side where the axis touches the ring is the side the body bends
+towards.
+
+### Keys
+
+| Key | What it does |
+|---|---|
+| None | Angles move in steps of 5 degrees, and End scale in steps of 0.05. |
+| Option or Cmd while dragging (Alt or Ctrl on Windows and Linux) | Turns off these steps, and the axis origin's snapping. |
+| Cmd while not dragging (Ctrl on Windows and Linux) | Hides the preview, so that you can select on the original body. |
+| Cmd-Z (Ctrl-Z) while the dialog is open | Takes back the last drag or pick. Typing a value clears this list, so earlier drags can then no longer be taken back. |
+
+Two preferences change these keys: **Alt / Option also frees manipulator arrows** and **Hide preview
+for reselect**.
+
+Because Cmd hides the preview, screenshot shortcuts that contain Cmd show the original body. On a Mac,
+start the Screenshot app from Spotlight instead.
+
+### The preview
+
+While you drag or type, you see a fast, approximate preview. When the values have not changed for a
+moment, SolidCraft calculates the exact shape and shows it instead. If the exact shape cannot be made,
+the fast preview stays and the dialog shows the reason. In that case the feature is not ready yet,
+although the picture looks right. See [Limits and troubleshooting](#limits-and-troubleshooting).
+
+## Step by step
+
+### Twist a body
+
+1. Choose **Twist Body** and select one or more bodies.
+2. The axis runs along the longest side of the body. For another direction, pick an axis, an edge or a
+   sketch line under **Direction (optional)**.
+3. Drag the point on the ring to set the **Angle**.
+4. To twist only part of the body, drag the start and end points along the axis.
+5. To move or tilt the axis, click it and use the gizmo.
+6. If the twist should start or end softly, change **Ease at start** and **Ease at end**.
+7. Click **OK**.
+
+### Taper a body
+
+1. Choose **Taper Body** and select one or more bodies.
+2. Pick a **Direction (optional)** if the taper should not run along the longest side.
+3. Drag the point on the end ring towards the axis for a smaller end, or away from it for a larger one.
+4. Drag the start and end points to taper only part of the body.
+5. To keep one side of the body straight, click the axis and move it to that side.
+6. To scale in one direction only, like a wedge, pick a direction under **Scale only along
+   (optional)**.
+7. Click **OK**.
+
+### Bend a body
+
+1. Choose **Bend Body** and select one or more bodies.
+2. Pick a **Direction (optional)** if the centre line should not run along the longest side.
+3. Drag the round point on the ring to set how tight the bend is. The dialog shows the bend radius.
+4. Drag the square point around the ring to choose which way the body bends.
+5. Drag the centre point to choose which part of the body stays in place.
+6. If needed, drag the point on the neutral plane to choose which layer keeps its length.
+7. Click **OK**.
+
+### Use an axis you already have
+
+1. Start the tool, select the bodies and set **Mode** to **Explicit**.
+2. Pick the **Axis**: an origin or construction axis, a straight edge or a sketch line. A round edge or
+   a cylindrical face works too and gives its centre axis.
+3. For Bend, also pick the **Neutral plane**: a plane, a flat face or a sketch line. It must be parallel
+   to the axis, and the axis must not lie in it.
+4. Set the remaining values and click **OK**.
+
+## Parameters
+
+The values accept units and expressions, as elsewhere in SolidCraft. Lengths are shown here in mm and
+angles in degrees.
+
+### All three tools
+
+| Parameter | Mode | Default | What it does |
+|---|---|---|---|
+| **Bodies** | Both | None | The bodies to deform. Several bodies are deformed together, as if they were one. |
+| **Mode** | – | Interactive | How the axis is set. See [The two modes](#the-two-modes). |
+| **Direction (optional)** | Interactive | Longest side | The direction of the axis (Twist, Taper) or of the centre line (Bend). Only the direction of the pick counts, not its position. |
+| **Axis** (pick) | Explicit | None | The axis to twist, taper or bend around. |
+| **Tolerance** | Both | 0.005 mm | How closely the result must match the ideal shape. A larger value is easier to calculate. In Twist and Taper it is in the **Advanced** section. |
+
+If no direction is picked, the longest side is chosen when you click OK. It stays the same afterwards,
+even if another side becomes the longest.
+
+An axis or plane that is stored as plain numbers appears as **Custom Axis** or **A fixed plane**. You can
+clear it and pick another.
+
+### Twist and Taper
+
+| Parameter | Mode | Default | What it does |
+|---|---|---|---|
+| **Start inset** | Both | 0 mm | How far inside the first end of the body the change starts. |
+| **End inset** | Both | 0 mm | How far inside the other end it stops. |
+| **Angle** (Twist only) | Both | 90 deg | How far the end is turned. A negative angle turns the other way. |
+| **End scale** (Taper only) | Both | 0.5 | The size of the end compared with the start. 0.5 is half the size, 1 is no change, 2 is double. It must be above zero. |
+| **Scale only along (optional)** (Taper only) | Both | None | Scales in this one direction only. With nothing picked, both directions across the axis are scaled. |
+| **Ease at start** | Both | Even (G0) | How the change begins. See below. |
+| **Ease at end** | Both | Even (G0) | How the change stops. See below. |
+
+Before the start, the body stays as it was. Past the end, it keeps the full change: a twisted body
+continues at the end angle, and a tapered body continues at the end scale. The exception is a
+**Formula** that is not 0 at the start: the body before the start then takes the change it begins with.
+
+**The Ease menus**
+
+| Choice | Effect |
+|---|---|
+| **Even (G0)** | The change starts or stops at once. This can leave a visible crease. |
+| **Tangent (G1)** | The change starts or stops gradually, without a crease. |
+| **Curvature (G2)** | Softer still. Reflections also run smoothly across the transition. |
+
+**The Axis section (Interactive only)**
+
+The section is closed at first, and SolidCraft remembers whether you left it open. Its title changes to
+**Axis (moved)** when the axis has been moved or
+tilted.
+
+| Parameter | Default | What it does |
+|---|---|---|
+| **Axis offset X**, **Y**, **Z** | 0 mm | Moves the axis origin away from the middle of the body. |
+| **Axis tilt about …** (two fields) | 0 deg | Tilts the axis around its origin. The two fields are named after the two directions square to the axis. For an axis along Z they are X and Y. |
+| **Reset axis** | – | Sets all five values back to zero. |
+
+If the axis does not run along X, Y or Z, some or all of these fields are numbered 1, 2 and 3 instead.
+Number 3 is the direction of the axis itself.
+
+**The Advanced section**
+
+The section is closed at first. Its title changes to **Advanced (formula)** when a formula is set.
+
+| Parameter | Mode | Default | What it does |
+|---|---|---|---|
+| **Formula in u** | Both | Empty | Describes how the change is spread along the axis. It replaces both Ease menus. |
+| **Tolerance** | Both | 0.005 mm | See [All three tools](#all-three-tools). |
+
+In the formula, `u` runs from 0 at the start to 1 at the end. The result is the share of the full change
+at that place: 0 is no change, and 1 is the full Angle or End scale.
+
+| Formula | Result |
+|---|---|
+| `u` | An even change, the same as Even (G0) |
+| `u^2` | Starts slowly and gets stronger towards the end |
+| `(2*u - 1)^3` | For Twist: the middle stays almost still, and the two ends turn in opposite directions |
+
+You can use `sin`, `cos`, `tan`, `exp`, `ln`, `log`, `sqrt`, `sinh`, `cosh`, `tanh`, `atan`, `asinh`,
+`pow` and `^`. Plain numbers inside `sin`, `cos` and `tan` are degrees.
+
+### Bend
+
+| Parameter | Mode | Default | What it does |
+|---|---|---|---|
+| **Bend position** | Interactive | 0 mm | The place along the centre line where the body stays put. 0 is the middle of the body. |
+| **Axis distance** | Interactive | The body's length | How far the bend axis is from the centre line. A smaller distance gives a tighter bend. |
+| **Neutral plane offset** | Interactive | 0 mm | How far the neutral plane is from the centre line. Positive values move it towards the axis. |
+| **Turn** | Interactive | 0 deg | The side the axis is on, as an angle around the centre line. This sets the direction of the bend. |
+| **Neutral plane** (pick) | Explicit | None | The plane that keeps its length. |
+
+**Bend radius** is shown for information. It is the distance between the axis and the neutral plane, so in
+Interactive mode it is Axis distance minus Neutral plane offset.
+
+The whole body is bent, from end to end. Bend has no insets and no Ease menus.
+
+If you leave Axis distance empty, the field shows *the bodies' length* and that length is used. Clicking
+OK stores it as a fixed number, so it does not change when the body gets longer later.
+
+## Limits and troubleshooting
+
+**"surface deformation fit exceeded sample budget before reaching certified tolerance"**
+The exact shape could not be calculated closely enough. Set a larger **Tolerance**, for example 0.02 mm.
+If that is not enough, try 0.05 mm. Detailed bodies and strong deformations need this more often.
+
+**"The axis must lie beyond the neutral plane: make the axis distance greater than the plane's offset"**
+In Bend, the axis is on or behind the neutral plane, so there is no radius to bend around. Increase
+**Axis distance** or reduce **Neutral plane offset**.
+
+**"the start and end insets leave nothing of the bodies' … mm"**
+Together, the insets are as long as the body or longer. Reduce **Start inset** or **End inset**.
+
+**"the direction to scale along runs along the axis"**
+In Taper, **Scale only along** must point across the axis. Pick another direction.
+
+**Nothing happens in Explicit mode**
+Pick an **Axis**. For Bend, also pick a **Neutral plane**.
+
+**The bent body runs into itself**
+A long body with a small bend radius can bend all the way round and overlap itself. The tool does not
+clean this up. Increase **Axis distance**. A body closes to a full circle when its length is about 6.3
+times the bend radius.
+
+**A sketch cannot be placed on a deformed face**
+Sketches need a flat face. Many faces are curved after a deformation. The flat end faces of a twisted
+or tapered body usually stay flat if the axis is not tilted.
