@@ -931,7 +931,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         for rows in crate::dialogs_shaft_spline::shown_picks(&d.inputs) {
             picks_range(host, d, &app.session, rows, PickLayout::Inline);
         }
-    } else if let Some(mode) = crate::dialogs_deform_body::bend_mode(d) {
+    } else if let Some(mode) = crate::dialogs_deform_body::deform_mode(d) {
         // Bodies, then the mode, then the picks it chooses (deform fork).
         use crate::dialogs_deform_body::BendMode;
         picks_range(host, d, &app.session, 0..1, PickLayout::Inline);

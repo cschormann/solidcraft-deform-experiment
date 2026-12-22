@@ -108,10 +108,10 @@ Patterns in `crates/ui-egui/src` to follow for the handles:
 - `dialogs.rs` with `dialog_descriptor.rs`: the dialogs themselves; `dialog_drag_undo.rs`: undo of
   handle drags.
 
-## Bend Body's dialog
+## The dialogs of Twist, Taper and Bend Body
 
 - **Fast preview** (`deform_preview.rs`): while the values change, the bodies' display mesh is
-  bent with the kernel's formula in the same frame. The exact solid is built once they have stood
+  deformed with the kernel's formula in the same frame. The exact solid is built once they have stood
   still for 200 ms, and takes its place. A bend the kernel refuses keeps the fast preview, with
   the reason in the dialog. It is only drawn in a component at the identity placement; elsewhere
   the exact preview comes alone.
@@ -126,8 +126,15 @@ Patterns in `crates/ui-egui/src` to follow for the handles:
 - **Explicit**: the axis and the neutral plane are picked, and followed as references. Switching
   modes carries the bend over.
 
-Twist and Taper are to get the same basis: centre line, optional direction, range measured from
-the bodies.
+Twist and Taper work the same way:
+
+- **Interactive**: the axis runs through the bodies' middle along the picked direction, else their
+  longest side. **Explicit**: the axis is picked, and followed as a reference.
+- In both modes the range is given by a *Start inset* and an *End inset*, how far inside the
+  bodies' own ends along the axis it starts and ends (`DeformRange`, `body.twist` and
+  `body.taper`'s `range`), so it follows the bodies. A feature made with jamnut's `start` and
+  `length` still works, and opens in the dialog as the same range in insets.
+- The fast preview cuts the mesh at slices square to the axis, and at both ends of the range.
 
 ## The two features (first cut)
 

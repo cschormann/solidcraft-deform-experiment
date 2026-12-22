@@ -9039,18 +9039,21 @@ pub(crate) struct ModeDrafts {
 }
 
 impl Dialog {
-    /// Bend Body: shows the picks of its Explicit mode or of its Interactive one, each with what
-    /// was picked while it was last shown (deform fork).
-    pub(crate) fn bend_picks(&mut self, explicit: bool) {
+    /// Twist, Taper and Bend Body: shows the picks of the Explicit mode or of the Interactive one
+    /// (`neutral`: with Bend's plane), each with what was picked while it was last shown (deform fork).
+    pub(crate) fn deform_picks(&mut self, explicit: bool, neutral: bool) {
         use crate::dialogs_deform_body as bend;
+        // Taper's own pick stays, after them.
+        let wedge = self.inputs.iter().position(|i| i.label == bend::WEDGE).map(|at| self.inputs.remove(at));
         let rows = [
             (bend::DIRECTION, bend::DIRECTION_PICKS, !explicit),
             (bend::BEND_AXIS, bend::DIRECTION_PICKS, explicit),
-            (bend::NEUTRAL, bend::NEUTRAL_PICKS, explicit),
+            (bend::NEUTRAL, bend::NEUTRAL_PICKS, explicit && neutral),
         ];
         for (label, accept, on) in rows {
             self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, accept, on);
         }
+        self.inputs.extend(wedge);
         // They stand in the row order right under Mode (`dialogs_dense`), not under a control's row.
         for input in &mut self.inputs {
             input.follows_control = false;

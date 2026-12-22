@@ -3,14 +3,11 @@
     "ui.deform_body.twist_title": "TWIST BODY",
     "ui.deform_body.taper_title": "TAPER BODY",
     "ui.deform_body.bend_title": "BEND BODY",
-    "ui.deform_body.start": "Start",
-    "ui.deform_body.start_auto": "where the bodies start",
-    "ui.deform_body.length": "Length",
-    "ui.deform_body.length_auto": "to where the bodies end",
+    "ui.deform_body.start": "Start inset",
     "ui.deform_body.angle": "Angle",
     "ui.deform_body.scale": "End scale",
-    "ui.deform_body.start_cont": "Start",
-    "ui.deform_body.end_cont": "End",
+    "ui.deform_body.start_cont": "Ease at start",
+    "ui.deform_body.end_cont": "Ease at end",
     "ui.deform_body.g0": "Even (G0)",
     "ui.deform_body.g1": "Tangent (G1)",
     "ui.deform_body.g2": "Curvature (G2)",
@@ -20,7 +17,6 @@
     "ui.deform_body.bend_hint": "Drag in the view: the centre dot slides the bend along the body, the dot on the ring moves the axis, the square dot where the axis touches the ring turns it, and the one on the plane's edge moves the neutral plane. The bend follows the body when it changes.",
     "ui.deform_body.pick_bodies": "Select the bodies to deform",
     "ui.deform_body.pick_axis": "Select an axis",
-    "ui.deform_body.give_range": "Give Start and Length: the bodies' extent along this axis is not known",
     "ui.deform_body.turn": "Turn",
     "ui.deform_body.ring": "The axis must lie beyond the neutral plane: make the axis distance greater than the plane's offset",
     "ui.deform_body.explicit_hint": "Pick the bend axis and a neutral plane parallel to it. The bend goes towards the axis.",
@@ -33,6 +29,11 @@
     "ui.deform_body.distance_auto": "the bodies' length",
     "ui.deform_body.offset": "Neutral plane offset",
     "ui.deform_body.radius_note": "Bend radius: {radius}",
-    "ui.deform_body.pick_neutral": "Select a neutral plane"
+    "ui.deform_body.pick_neutral": "Select a neutral plane",
+    "ui.deform_body.end": "End inset",
+    "ui.deform_body.twist_hint": "The axis runs through the body's middle. Drag in the view: the dots on it set where the twist starts and ends, measured from the body's ends, and the dot on the ring turns the end. The twist follows the body when it changes.",
+    "ui.deform_body.taper_hint": "The axis runs through the body's middle. Drag in the view: the dots on it set where the taper starts and ends, measured from the body's ends, and the dot on the end ring scales the end. The taper follows the body when it changes.",
+    "ui.deform_body.axis_hint": "Pick the axis. The insets are measured from the body's ends along it.",
+    "ui.deform_body.kept_axis_hint": "The axis stays where it is now. Pick one to replace it."
   }
 }

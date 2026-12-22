@@ -10,6 +10,7 @@ use solidcraft_doc::kernel::Continuity;
 use solidcraft_doc::{AxisRef, BodyName, Expr, FeatureKind};
 
 use super::CommandSpec;
+use super::body_twist::{Run, run_params};
 use super::features::{add_feature, axis_param};
 use crate::params::{bad, expr, string_list};
 use crate::schema::body_taper::TaperBodyParams;
@@ -26,7 +27,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.taper", "Taper Bo
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(
-        "bodies: [body names]; axis: X|Y|Z, a construction axis, {origin?, dir}, {sketch, curve} (a line of a sketch) or {edge: [x,y,z]} (the taper axis, a line); start?: length or expr (where the taper starts, along the axis from its origin; default 0); length: length or expr (how far along the axis it runs); scale: number or expr (the end slice's size as a ratio of the start's, above zero; past the end the body stays scaled by it); direction?: an axis as `axis` takes, square to it (a wedge: only that way across the axis is scaled; default both ways); tolerance?: length or expr (default 0.005 mm); start_continuity?, end_continuity?: g0|g1|g2 (how smoothly the taper starts and ends: g0 position, an even taper, the default; g1 tangent; g2 curvature); formula?: an expression in u, 0 at the start to 1 at the end, giving the share of the change from 1 to `scale` made there (`u` is the even taper); smooth functions only (sin, cos, tan, exp, ln, log, sqrt, sinh, cosh, tanh, atan, asinh, pow, ^); it sets the continuity aside",
+        "bodies: [body names]; axis: X|Y|Z, a construction axis, {origin?, dir}, {sketch, curve} (a line of a sketch) or {edge: [x,y,z]} (the taper axis, a line); start?: length or expr (where the taper starts, along the axis from its origin; default 0); length: length or expr (how far along the axis it runs); range?: instead of start and length, {direction?, start?, end?} measured from the bodies' own ends, which it follows: start and end are how far inside each end it runs (default 0), direction?, instead of axis, is the direction of an axis through the middle of the bodies' box (default its longest side); scale: number or expr (the end slice's size as a ratio of the start's, above zero; past the end the body stays scaled by it); direction?: an axis as `axis` takes, square to it (a wedge: only that way across the axis is scaled; default both ways); tolerance?: length or expr (default 0.005 mm); start_continuity?, end_continuity?: g0|g1|g2 (how smoothly the taper starts and ends: g0 position, an even taper, the default; g1 tangent; g2 curvature); formula?: an expression in u, 0 at the start to 1 at the end, giving the share of the change from 1 to `scale` made there (`u` is the even taper); smooth functions only (sin, cos, tan, exp, ln, log, sqrt, sinh, cosh, tanh, atan, asinh, pow, ^); it sets the continuity aside",
     )];
 
 /// The axis forms a deform feature takes: not a sketch line without its sketch, nor a sketch axis.
@@ -51,13 +52,11 @@ fn taper_body(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(cmd, format!("no body `{b}`")));
         }
     }
-    let axis = line_axis(axis_param(s, 0, p, cmd)?, cmd, "axis")?;
+    let Run { axis, start, length, range } = run_params(s, p, cmd, &bodies)?;
     let direction = match p.get("direction") {
         None | Some(Value::Null) => None,
         Some(d) => Some(line_axis(axis_param(s, 0, &json!({ "axis": d }), cmd)?, cmd, "direction")?),
     };
-    let start = expr(p, "start").unwrap_or_else(|| Expr::from("0 mm"));
-    let length = expr(p, "length").ok_or_else(|| bad(cmd, "`length` is required"))?;
     let scale = expr(p, "scale").ok_or_else(|| bad(cmd, "`scale` is required"))?;
     let tolerance = expr(p, "tolerance").unwrap_or_else(|| Expr::from("0.005 mm"));
     let end = |key: &str| -> Result<Continuity> {
@@ -88,7 +87,7 @@ fn taper_body(s: &mut Session, p: &Value) -> Result<Value> {
         .zip(solidcraft_doc::expr::eval_with(&scale, &|n| vals.get(n).copied().ok_or_else(|| solidcraft_doc::DocError::Expr(n.into()))).ok())
         .and_then(|(law, k)| k.to_kind(Kind::Unitless).ok().map(|k| taper_report(&law, k)));
     let bodies = bodies.into_iter().map(BodyName::from).collect();
-    let mut out = add_feature(s, p, FeatureKind::TaperBody { bodies, axis, start, length, scale, tolerance, direction, continuity, formula })?;
+    let mut out = add_feature(s, p, FeatureKind::TaperBody { bodies, axis, start, length, scale, tolerance, direction, continuity, formula, range })?;
     if let (Some(note), Some(o)) = (note, out.as_object_mut())
         && o.get("note").is_none_or(Value::is_null)
     {

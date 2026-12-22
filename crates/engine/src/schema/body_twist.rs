@@ -16,13 +16,21 @@ pub struct TwistBodyParams {
     /// The twist axis, a line: X, Y or Z (through the origin), a construction axis by name,
     /// `{origin?, dir}`, a line of a sketch (`{sketch, curve}`), or a straight edge of the model
     /// (`{edge: [x, y, z]}`). The twist runs along its direction.
-    pub axis: RevolveAxis,
+    ///
+    /// Required unless `range` is given.
+    #[serde(default)]
+    pub axis: Option<RevolveAxis>,
     /// Where the twist starts: the distance along the axis from its origin (a sketch line's
     /// first point; default `0 mm`).
     #[serde(default)]
     pub start: Option<LengthExpr>,
-    /// How far along the axis the twist runs.
-    pub length: LengthExpr,
+    /// How far along the axis the twist runs. Required unless `range` is given.
+    #[serde(default)]
+    pub length: Option<LengthExpr>,
+    /// The range measured from the bodies' own ends, instead of `start` and `length`: the twist
+    /// then follows the bodies when they change.
+    #[serde(default)]
+    pub range: Option<DeformRangeParams>,
     /// The angle the end turns by, right-handed about the axis; past the end the body turns
     /// rigidly by it.
     pub angle: AngleExpr,
@@ -49,6 +57,22 @@ pub struct TwistBodyParams {
     /// Bodies taking part, recorded on the feature.
     #[serde(default)]
     pub participants: Option<StringList>,
+}
+
+/// The part of the bodies a twist or taper runs over, from their own ends along the axis.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct DeformRangeParams {
+    /// Instead of `axis`: the direction of an axis through the middle of the bodies' box, in any of
+    /// the forms `axis` takes. With neither, the longest side of the box when the feature is made.
+    #[serde(default)]
+    pub direction: Option<RevolveAxis>,
+    /// How far inside the bodies' first end it starts (default `0 mm`); below zero, before it.
+    #[serde(default)]
+    pub start: Option<LengthExpr>,
+    /// How far inside the bodies' last end it ends (default `0 mm`); below zero, past it.
+    #[serde(default)]
+    pub end: Option<LengthExpr>,
 }
 
 /// How smoothly a twist starts or ends.

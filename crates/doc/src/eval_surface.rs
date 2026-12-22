@@ -1555,17 +1555,9 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             Ok(())
         }
-        FeatureKind::TwistBody { bodies, axis, start, length, angle, tolerance, continuity, formula } => {
-            let start = val(vals, start, Kind::Length)?;
-            let len = val(vals, length, Kind::Length)?;
+        FeatureKind::TwistBody { bodies, axis, start, length, angle, tolerance, continuity, formula, range } => {
             let ang = val(vals, angle, Kind::Angle)?;
             let tol = val(vals, tolerance, Kind::Length)?;
-            if !start.is_finite() {
-                return Err(DocError::Invalid("Twist: the start must be a finite distance".into()));
-            }
-            if !(len.is_finite() && len > 0.0) {
-                return Err(DocError::Invalid("Twist: the length must be above zero".into()));
-            }
             if !ang.is_finite() {
                 return Err(DocError::Invalid("Twist: the angle must be finite".into()));
             }
@@ -1577,8 +1569,8 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             let profile = crate::expr::twist_law::twist_profile(vals, continuity, formula.as_deref())?;
             // The axis line, in the feature's component frame.
-            let (axis_origin, axis_dir) = deform_axis_line(doc, vals, f, st, axis, "Twist")?;
-            let first = axis_origin + axis_dir * start;
+            let line = deform_axis_line(doc, vals, f, st, axis, "Twist")?;
+            let (axis_dir, first, len) = deform_run(doc, vals, f, st, bodies, line, (start, length), range.as_ref(), "Twist")?;
             let comp_world = doc.component_transform(f.component);
             for name in bodies {
                 let i = st.bodies.iter().position(|b| &b.name == name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
@@ -1607,17 +1599,9 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             Ok(())
         }
-        FeatureKind::TaperBody { bodies, axis, start, length, scale, tolerance, direction, continuity, formula } => {
-            let start = val(vals, start, Kind::Length)?;
-            let len = val(vals, length, Kind::Length)?;
+        FeatureKind::TaperBody { bodies, axis, start, length, scale, tolerance, direction, continuity, formula, range } => {
             let scale = val(vals, scale, Kind::Unitless)?;
             let tol = val(vals, tolerance, Kind::Length)?;
-            if !start.is_finite() {
-                return Err(DocError::Invalid("Taper: the start must be a finite distance".into()));
-            }
-            if !(len.is_finite() && len > 0.0) {
-                return Err(DocError::Invalid("Taper: the length must be above zero".into()));
-            }
             if !(scale.is_finite() && scale > 0.0) {
                 return Err(DocError::Invalid("Taper: the scale must be above zero".into()));
             }
@@ -1629,12 +1613,12 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             let profile = crate::expr::twist_law::taper_profile(vals, continuity, formula.as_deref())?;
             // The axis line and the wedge's direction, in the feature's component frame.
-            let (axis_origin, axis_dir) = deform_axis_line(doc, vals, f, st, axis, "Taper")?;
+            let line = deform_axis_line(doc, vals, f, st, axis, "Taper")?;
+            let (axis_dir, first, len) = deform_run(doc, vals, f, st, bodies, line, (start, length), range.as_ref(), "Taper")?;
             let across = match direction {
                 Some(d) => Some(deform_axis_line(doc, vals, f, st, d, "Taper")?.1),
                 None => None,
             };
-            let first = axis_origin + axis_dir * start;
             let comp_world = doc.component_transform(f.component);
             for name in bodies {
                 let i = st.bodies.iter().position(|b| &b.name == name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
@@ -1819,6 +1803,55 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
 /// reach the extrusion limit. The count only guards against a reach that doesn't grow.
 const SHEET_REACH_TRIES: usize = 64;
 const SHEET_REACH_GROWTH: f64 = 8.0;
+
+/// Where the corners of the box `(min, max)` start and end along the line through `origin` in the
+/// unit direction `dir`, from `origin`.
+#[must_use]
+pub fn box_along((min, max): (Vec3, Vec3), origin: Vec3, dir: Vec3) -> (f64, f64) {
+    let mid = ((min + max) * 0.5 - origin).dot(dir);
+    let size = max - min;
+    let half = 0.5 * ((size.x * dir.x).abs() + (size.y * dir.y).abs() + (size.z * dir.z).abs());
+    (mid - half, mid + half)
+}
+
+/// Where a twist or taper runs, in the feature's component frame: the axis's unit direction, the
+/// point of the axis it starts at and its length. By `range` measured from the bodies' ends,
+/// else `along`: the start from the axis's own origin, and the length.
+#[allow(clippy::too_many_arguments)]
+fn deform_run(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    st: &ModelState,
+    bodies: &[crate::BodyName],
+    (origin, dir): (Vec3, Vec3),
+    along: (&crate::Expr, &crate::Expr),
+    range: Option<&crate::DeformRange>,
+    feature: &str,
+) -> Result<(Vec3, Vec3, f64)> {
+    let finite = |v: f64| if v.is_finite() { Ok(v) } else { Err(DocError::Invalid(format!("{feature}: the start must be a finite distance"))) };
+    if let Some(range) = range {
+        if bodies.is_empty() {
+            return Err(DocError::Invalid(format!("{feature}: no bodies")));
+        }
+        let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
+        let around = bend_ring_box(doc, st, f.component, &names)?;
+        let origin = if range.centred { (around.0 + around.1) * 0.5 } else { origin };
+        let (lo, hi) = box_along(around, origin, dir);
+        let start = finite(lo + val(vals, &range.start, Kind::Length)?)?;
+        let len = hi - val(vals, &range.end, Kind::Length)? - start;
+        if !(len.is_finite() && len > 1e-9) {
+            return Err(DocError::Invalid(format!("{feature}: the start and end insets leave nothing of the bodies' {:.3} mm", hi - lo)));
+        }
+        return Ok((dir, origin + dir * start, len));
+    }
+    let start = finite(val(vals, along.0, Kind::Length)?)?;
+    let len = val(vals, along.1, Kind::Length)?;
+    if !(len.is_finite() && len > 0.0) {
+        return Err(DocError::Invalid(format!("{feature}: the length must be above zero")));
+    }
+    Ok((dir, origin + dir * start, len))
+}
 
 /// The walls of `chains` on `ss`'s plane extruded from `a` to `b` along its normal. With
 /// `whole_curves` each run of spans of one spline or ellipse is one wall, as Extrude's solid walls

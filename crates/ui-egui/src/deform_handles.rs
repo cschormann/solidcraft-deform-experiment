@@ -50,7 +50,7 @@ fn shown(app: &SolveApp, d: &Dialog) -> Option<Shown> {
         return Some(Shown::Ring(r, grips));
     }
     let g = range(app, k, &d.inputs, &d.extra)?;
-    let (e1, e2) = crate::dialogs_deform_body::ring_across(g.dir);
+    let (e1, e2) = across(&g);
     let (s, e) = (g.origin + g.dir * g.start, g.origin + g.dir * (g.start + g.length));
     let mut grips = vec![("deform:start", s), ("deform:end", e)];
     match k.op {
@@ -64,6 +64,18 @@ fn shown(app: &SolveApp, d: &Dialog) -> Option<Shown> {
         }
     }
     Some(Shown::Range(g, grips))
+}
+
+/// The two directions across the axis the handles use: Taper's one way first, where it has one.
+fn across(g: &Range) -> (Vec3, Vec3) {
+    let square = g.across.map(|w| w - g.dir * w.dot(g.dir)).filter(|w| w.length() > 1e-6);
+    match square {
+        Some(w) => {
+            let e1 = w * (1.0 / w.length());
+            (e1, g.dir.cross(e1))
+        }
+        None => crate::dialogs_deform_body::ring_across(g.dir),
+    }
 }
 
 /// Where the neutral plane's dot sits: on the plane's edge along the bend axis, clear of the
@@ -176,7 +188,7 @@ fn range_handles(
     len: &dyn Fn(f64) -> String,
 ) {
     let t = Tokens::get();
-    let (e1, e2) = crate::dialogs_deform_body::ring_across(g.dir);
+    let (e1, e2) = across(g);
     let at = |s: f64| g.origin + g.dir * s;
     let pad = 0.15 * (g.bodies.1 - g.bodies.0).abs().max(g.reach);
     let (lo, hi) = (g.bodies.0.min(g.start) - pad, g.bodies.1.max(g.start + g.length) + pad);
@@ -184,6 +196,7 @@ fn range_handles(
     // The range itself, solid.
     painter.add(Shape::line(polyline(proj, [at(g.start), at(g.start + g.length)].into_iter()), Stroke::new(2.0, t.manipulator)));
     let end = at(g.start + g.length);
+    let span = (g.bodies.1 - g.bodies.0).abs();
     match k.op {
         Op::Twist => {
             let r = g.reach * TWIST_RING;
@@ -201,7 +214,7 @@ fn range_handles(
             let sc = value(app, &k.scale, ValueKind::Unitless).unwrap_or(1.0);
             let start = at(g.start);
             painter.add(Shape::line(circle(proj, start, e1, e2, g.reach), Stroke::new(1.0, t.manipulator.gamma_multiply(0.5))));
-            painter.add(Shape::line(circle(proj, end, e1, e2, g.reach * sc.abs()), Stroke::new(1.5, t.manipulator)));
+            painter.add(Shape::line(circle(proj, end, e1 * sc.abs(), if g.across.is_some() { e2 } else { e2 * sc.abs() }, g.reach), Stroke::new(1.5, t.manipulator)));
         }
     }
     for (name, w) in grips {
@@ -209,18 +222,14 @@ fn range_handles(
         match *name {
             "deform:start" => {
                 if let Some(s) = crate::canvas::along(proj, p, g.origin, g.dir) {
-                    // The end stays where it is.
-                    let end = g.start + g.length;
-                    k.start = len(s);
-                    if !k.length.trim().is_empty() {
-                        let s = value(app, &k.start, ValueKind::Length).unwrap_or(s);
-                        k.length = len(end - s);
-                    }
+                    let s = s.min(g.start + g.length - 0.01 * span);
+                    k.start = len(settled(s - g.bodies.0, 0.01 * span));
                 }
             }
             "deform:end" => {
                 if let Some(s) = crate::canvas::along(proj, p, g.origin, g.dir) {
-                    k.length = len((s - g.start).max(1e-3));
+                    let s = s.max(g.start + 0.01 * span);
+                    k.end = len(settled(g.bodies.1 - s, 0.01 * span));
                 }
             }
             "deform:angle" => {
@@ -244,7 +253,7 @@ fn range_handles(
     }
 }
 
-/// `v`, or 0 within `near` of it, so a drag comes back to the bodies' middle.
+/// `v`, or 0 within `near` of it, so a drag comes back to the bodies' middle or end.
 fn settled(v: f64, near: f64) -> f64 {
     if v.abs() < near { 0.0 } else { v }
 }

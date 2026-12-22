@@ -1062,6 +1062,23 @@ pub enum ScaleAbout {
     Pick { at: GeoRef },
 }
 
+/// The part of the bodies a twist or taper runs over, measured inwards from where the bodies
+/// themselves start and end along the axis, so it follows them ([`crate::deform_range`]). With
+/// it the feature's own `start` and `length` are not used.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+pub struct DeformRange {
+    /// The axis runs through the middle of the bodies' box, and `axis` gives only its direction;
+    /// else `axis` is the line itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub centred: bool,
+    /// From where the bodies start to where the range starts; below zero it starts before them.
+    #[walk(length = "Start inset")]
+    pub start: Expr,
+    /// From where the range ends to where the bodies end.
+    #[walk(length = "End inset")]
+    pub end: Expr,
+}
+
 /// A bend set by a ring round the bodies instead of by an axis and a neutral plane
 /// ([`FeatureKind::BendBody`], whose `axis` then gives only the ring's direction): a centre line
 /// along that direction through the middle of the bodies' box, worked out from the bodies the bend
@@ -4442,6 +4459,9 @@ pub enum FeatureKind {
         /// the even twist, `(2*u - 1)^3` a cuff. It may read parameters.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         formula: Option<String>,
+        /// The range measured from the bodies' own ends instead of by `start` and `length`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<DeformRange>,
     },
     /// Taper bodies along an axis (`body.taper`): from the point `start` along `axis` from the
     /// axis's own origin, each slice square to the axis is scaled about it by a factor changing
@@ -4474,6 +4494,9 @@ pub enum FeatureKind {
         /// `scale` made there (`expr::twist_law`). It may read parameters.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         formula: Option<String>,
+        /// The range measured from the bodies' own ends instead of by `start` and `length`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<DeformRange>,
     },
     /// A surface body trimmed by a plane, a complete bounded sheet (`tool_body`), a face of a
     /// body (`tool`, its surface extended), or sketch curves swept onto it (`curves`). A sheet
