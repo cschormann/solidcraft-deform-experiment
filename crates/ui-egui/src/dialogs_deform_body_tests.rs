@@ -193,3 +193,83 @@ fn a_sketch_on_a_face_survives_a_twist_over_part_of_the_body() {
         assert!(!matches!(status, solidcraft_engine::doc::FaceAttachmentStatus::Lost { .. }), "twist over {start} + {length}: {status:?}");
     }
 }
+
+/// The fast preview puts the display mesh where the kernel puts the solid: the same box and, to
+/// the flats between its slices, the same volume.
+#[test]
+fn the_fast_bend_preview_matches_the_kernel() {
+    use cad_values::Vec3;
+    use solidcraft_engine::geom::prelude::*;
+    let mut h = bar();
+    let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
+    if let Kind::DeformBody(k) = &mut d.kind {
+        (k.height, k.radius, k.turn) = ("10 mm".into(), "60 mm".into(), "30 deg".into());
+    }
+    let Kind::DeformBody(k) = &d.kind else { panic!("deform dialog") };
+    let frame = crate::dialogs_deform_body::bend_frame(&h.app, k, &d.inputs, &d.extra).expect("a bend");
+    let mesh = h.app.session.model.state().body("Bar").unwrap().mesh();
+    let (mut lo, mut hi, mut volume, mut turned) = (Vec3::new(1e9, 1e9, 1e9), Vec3::new(-1e9, -1e9, -1e9), 0.0, 0);
+    crate::deform_preview::bend_mesh(
+        &frame,
+        &mesh,
+        |t| {
+            let [a, b, c] = t.map(|(p, _)| p);
+            volume += a.dot(b.cross(c)) / 6.0;
+            let flat = (b - a).cross(c - a);
+            if flat.length() > 1e-9 && t.iter().any(|(_, n)| n.dot(flat) <= 0.0) {
+                turned += 1;
+            }
+            for p in [a, b, c] {
+                lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+                hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+            }
+        },
+        |_, _| {},
+    );
+    dialogs::run_dialog(&mut h.app, &d).expect("bend runs");
+    let state = h.app.session.model.state();
+    let m = solidcraft_engine::kernel::measure(&state.body("Bar").unwrap().body).unwrap();
+    assert_eq!(turned, 0, "every normal faces out");
+    assert!((volume - m.volume).abs() < 2e-3 * m.volume, "{volume} against {}", m.volume);
+    let near = |a: Vec3, b: Vec3| (a - b).length() < 0.05;
+    assert!(near(lo, m.bbox.min) && near(hi, m.bbox.max), "{lo:?} {hi:?} against {:?}", m.bbox);
+}
+
+/// A changed bend shows in the same frame, before the kernel has answered; the kernel's solid
+/// follows once the values stand still. One it refuses keeps the fast preview, with the reason.
+#[test]
+fn a_bend_shows_at_once_and_a_refused_one_stays_shown() {
+    let mut h = bar();
+    let set = |h: &mut Harness, radius: &str| {
+        let d = h.app.dialog.as_mut().expect("the dialog");
+        let Kind::DeformBody(k) = &mut d.kind else { panic!("deform dialog") };
+        k.radius = radius.into();
+    };
+    let settle = |h: &mut Harness| {
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            h.frame();
+            h.app.preview.wait_for_worker();
+            if h.app.preview.answer().is_some() {
+                return;
+            }
+        }
+        panic!("the kernel never answered");
+    };
+    h.app.dialog = Some(dialog(&h, "body.bend", vec![vec![body("Bar")]]));
+    for radius in ["60 mm", "50 mm"] {
+        set(&mut h, radius);
+        h.frame();
+        assert!(h.app.preview.active && h.app.preview.answer().is_none(), "{radius}: fast at once");
+        assert_eq!(h.app.preview.replaced, ["Bar"]);
+        settle(&mut h);
+        assert_eq!(h.app.preview.answer(), Some(Ok(())), "{radius}");
+    }
+    // The bar reaches 10 mm towards an axis 8 mm away.
+    set(&mut h, "8 mm");
+    h.frame();
+    assert!(h.app.preview.active);
+    settle(&mut h);
+    assert!(matches!(h.app.preview.answer(), Some(Err(_))), "{:?}", h.app.preview.answer());
+    assert!(h.app.preview.active, "the fast preview stays");
+}

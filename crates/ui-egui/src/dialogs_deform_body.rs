@@ -255,6 +255,24 @@ impl Ring {
     }
 }
 
+/// The bend itself, as the kernel's map takes it: a point of the neutral plane that stays put, the
+/// directions along the part, towards the axis and along the axis (right-handed in that order),
+/// and the neutral radius.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BendFrame {
+    pub origin: Vec3,
+    pub along: Vec3,
+    pub towards: Vec3,
+    pub axis: Vec3,
+    pub radius: f64,
+}
+
+/// The bend the dialog's values make, if they make one.
+pub(crate) fn bend_frame(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<BendFrame> {
+    let r = ring(app, k, inputs, extra)?;
+    (r.radius > 1e-6 && r.radius.is_finite()).then(|| BendFrame { origin: r.centre, along: r.u, towards: r.e, axis: r.t, radius: r.radius })
+}
+
 /// The Bend ring's centre line direction: the picked direction, else the one Edit Feature kept,
 /// else the bodies' box's longest side.
 fn ring_dir(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>, b: (Vec3, Vec3)) -> Option<Vec3> {
