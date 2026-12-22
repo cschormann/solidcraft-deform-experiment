@@ -1837,12 +1837,13 @@ pub fn place_across(u: Vec3) -> (Vec3, Vec3) {
 }
 
 /// An axis along `u` moved by `offset` (mm) and tilted by `tilt` (radians) as
-/// [`crate::AxisPlacement`] says: how far from the bodies' middle it lies, and its unit direction.
+/// [`crate::AxisPlacement`] says: the point it tilts about, from the bodies' middle, and its unit
+/// direction.
 #[must_use]
-pub fn placed_axis(u: Vec3, offset: [f64; 2], tilt: [f64; 2]) -> (Vec3, Vec3) {
+pub fn placed_axis(u: Vec3, offset: [f64; 3], tilt: [f64; 2]) -> (Vec3, Vec3) {
     let (a, b) = place_across(u);
     let ((s1, c1), (s2, c2)) = (tilt[0].det_sin_cos(), tilt[1].det_sin_cos());
-    (a * offset[0] + b * offset[1], a * s2 + (u * c1 - b * s1) * c2)
+    (a * offset[0] + b * offset[1] + u * offset[2], a * s2 + (u * c1 - b * s1) * c2)
 }
 
 /// Where a twist or taper runs, in the feature's component frame: the axis's unit direction, the
@@ -1870,7 +1871,7 @@ fn deform_run(
         let origin = if range.centred { (around.0 + around.1) * 0.5 } else { origin };
         let (origin, dir) = match range.placement.as_ref().filter(|_| range.centred) {
             Some(p) => {
-                let offset = [val(vals, &p.offset_1, Kind::Length)?, val(vals, &p.offset_2, Kind::Length)?];
+                let offset = [val(vals, &p.offset_1, Kind::Length)?, val(vals, &p.offset_2, Kind::Length)?, val(vals, &p.offset_3, Kind::Length)?];
                 let tilt = [val(vals, &p.tilt_1, Kind::Angle)?, val(vals, &p.tilt_2, Kind::Angle)?];
                 if offset.iter().chain(&tilt).any(|v| !v.is_finite()) {
                     return Err(DocError::Invalid(format!("{feature}: the axis's offsets and tilts must be finite")));

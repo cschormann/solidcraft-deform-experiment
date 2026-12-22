@@ -90,6 +90,9 @@ pub struct AxisPlacementParams {
     /// How far along the second (default `0 mm`).
     #[serde(default)]
     pub offset_2: Option<LengthExpr>,
+    /// How far along the axis's own direction (default `0 mm`): the point the axis tilts about.
+    #[serde(default)]
+    pub offset_3: Option<LengthExpr>,
     /// Its turn about the first direction, right-handed (default 0).
     #[serde(default)]
     pub tilt_1: Option<AngleExpr>,

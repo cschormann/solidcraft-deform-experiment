@@ -1082,8 +1082,13 @@ pub struct DeformRange {
     pub placement: Option<AxisPlacement>,
 }
 
+fn no_offset() -> Expr {
+    Expr::from("0 mm")
+}
+
 /// Where a twist's or taper's axis runs instead of straight through the middle of the bodies' box:
-/// moved and tilted about the two directions square to its own ([`crate::place_across`]), so it
+/// through a point given from there, tilted about the two directions square to its own
+/// ([`crate::place_across`]), so it
 /// keeps its place on bodies that change ([`crate::placed_axis`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
 pub struct AxisPlacement {
@@ -1093,7 +1098,11 @@ pub struct AxisPlacement {
     /// How far along the second.
     #[walk(length = "Axis offset 2")]
     pub offset_2: Expr,
-    /// Its turn about the first direction, where it passes the middle.
+    /// How far along the axis's own direction: with a tilt, the height it tilts about.
+    #[serde(default = "no_offset")]
+    #[walk(length = "Axis offset 3")]
+    pub offset_3: Expr,
+    /// Its turn about the first direction, at the point the offsets give.
     #[walk(angle = "Axis tilt 1")]
     pub tilt_1: Expr,
     /// Its turn about the second, made before the first.

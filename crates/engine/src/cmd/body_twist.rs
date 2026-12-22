@@ -25,7 +25,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.twist", "Twist Bo
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(
-        "bodies: [body names]; axis: X|Y|Z, a construction axis, {origin?, dir}, {sketch, curve} (a line of a sketch) or {edge: [x,y,z]} (the twist axis, a line); start?: length or expr (where the twist starts, along the axis from its origin; default 0); length: length or expr (how far along the axis it runs); range?: instead of start and length, {direction?, start?, end?, placement?} measured from the bodies' own ends, which it follows: start and end are how far inside each end it runs (default 0), direction?, instead of axis, is the direction of an axis through the middle of the bodies' box (default its longest side), placement?: {offset_1?, offset_2?, tilt_1?, tilt_2?} moves that axis off the middle and tilts it, by the two directions square to it (Y and Z for X, Z and X for Y, X and Y for Z); angle: angle or expr (the end's turn, right-handed about the axis; past the end the body turns rigidly by it); tolerance?: length or expr (default 0.005 mm); start_continuity?, end_continuity?: g0|g1|g2 (how smoothly the twist starts and ends: g0 position, an even twist, the default; g1 tangent; g2 curvature); formula?: an expression in u, 0 at the start to 1 at the end, giving the share of `angle` turned there (`u` is the even twist, `(2*u - 1)^3` a cuff); smooth functions only (sin, cos, tan, exp, ln, log, sqrt, sinh, cosh, tanh, atan, asinh, pow, ^); it sets the continuity aside",
+        "bodies: [body names]; axis: X|Y|Z, a construction axis, {origin?, dir}, {sketch, curve} (a line of a sketch) or {edge: [x,y,z]} (the twist axis, a line); start?: length or expr (where the twist starts, along the axis from its origin; default 0); length: length or expr (how far along the axis it runs); range?: instead of start and length, {direction?, start?, end?, placement?} measured from the bodies' own ends, which it follows: start and end are how far inside each end it runs (default 0), direction?, instead of axis, is the direction of an axis through the middle of the bodies' box (default its longest side), placement?: {offset_1?, offset_2?, offset_3?, tilt_1?, tilt_2?} moves that axis off the middle and tilts it about the point moved to, by the two directions square to it (Y and Z for X, Z and X for Y, X and Y for Z); offset_3 is along its own direction; angle: angle or expr (the end's turn, right-handed about the axis; past the end the body turns rigidly by it); tolerance?: length or expr (default 0.005 mm); start_continuity?, end_continuity?: g0|g1|g2 (how smoothly the twist starts and ends: g0 position, an even twist, the default; g1 tangent; g2 curvature); formula?: an expression in u, 0 at the start to 1 at the end, giving the share of `angle` turned there (`u` is the even twist, `(2*u - 1)^3` a cuff); smooth functions only (sin, cos, tan, exp, ln, log, sqrt, sinh, cosh, tanh, atan, asinh, pow, ^); it sets the continuity aside",
     )];
 
 /// Where a twist or taper runs, as its feature keeps it: the axis, the start and length along it,
@@ -80,6 +80,7 @@ pub(super) fn run_params(s: &Session, p: &Value, cmd: &str, bodies: &[String]) -
             Some(AxisPlacement {
                 offset_1: or("offset_1", "0 mm"),
                 offset_2: or("offset_2", "0 mm"),
+                offset_3: or("offset_3", "0 mm"),
                 tilt_1: or("tilt_1", "0 deg"),
                 tilt_2: or("tilt_2", "0 deg"),
             })
@@ -250,6 +251,15 @@ mod tests {
         assert!((v - 4.0 * 20.0 * 30.0 * 0.75).abs() < 0.2, "{v}");
         let slim = s.model.state().body("Bar").unwrap().mesh();
         assert!(slim.positions.iter().filter(|p| p.y < 1e-3).all(|p| (p.x - 2.0).abs() < 1.01), "it narrows towards -Y");
+        // Tilted about a point 10 mm up from the middle: the end closes in on z 25.
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 4, "width": 20, "height": 30, "body_name": "Bar"}));
+        let raised = json!({"direction": "Z", "placement": {"offset_3": "10 mm", "tilt_1": "90 deg"}});
+        run(&mut s, "body.taper", json!({"bodies": ["Bar"], "range": raised, "scale": "0.5"}));
+        let mesh = s.model.state().body("Bar").unwrap().mesh();
+        let end: Vec<f64> = mesh.positions.iter().filter(|p| p.y < 1e-3).map(|p| p.z).collect();
+        let (lo, hi) = end.iter().fold((f64::MAX, f64::MIN), |(lo, hi), z| (lo.min(*z), hi.max(*z)));
+        assert!((lo - 12.5).abs() < 1e-2 && (hi - 27.5).abs() < 1e-2, "{lo} {hi}");
         // About the bar's edge instead of its middle: a half turn swings the far end across it.
         let mut s = Session::new(solidcraft_doc::Document::new("test"));
         run(&mut s, "solid.box", json!({"corner": [0, 0, 5], "length": 4, "width": 4, "height": 30, "body_name": "Bar"}));

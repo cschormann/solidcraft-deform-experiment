@@ -107,8 +107,11 @@ pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, d: &Dialog, p: Pos2) -> 
 /// Whether `p` is on one of the dots, and whether it is on the axis's gizmo.
 fn under(app: &SolveApp, proj: &Proj, d: &Dialog, p: Pos2) -> (bool, bool) {
     let (grips, on_gizmo) = match shown(app, d) {
-        Some(Shown::Range(g, grips)) => {
+        Some(Shown::Range(g, mut grips)) => {
             let placing = matches!(&d.kind, Kind::DeformBody(k) if k.placing);
+            if let Some(at) = g.placed.as_ref().filter(|_| placing) {
+                clear_of_gizmo(proj, at, &mut grips);
+            }
             let on = g.placed.as_ref().filter(|_| placing).is_some_and(|at| place_triads(at, at.tilt[0]).iter().any(|t| crate::gizmo::contains_pointer(proj, t, p)));
             (grips, on)
         }
@@ -131,16 +134,24 @@ pub(crate) fn dismiss(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
     shown || on_dot
 }
 
-/// The two gizmos on a placed axis: the arrows that move it, and the rings that tilt it, the second
+/// The two gizmos on a placed axis: the arrows that move the point it tilts about, and the rings that tilt it, the second
 /// turned with the first's angle `first` so that each ring adds to its own tilt.
 fn place_triads(at: &Placed, first: f64) -> [crate::gizmo::Triad; 2] {
-    let [a, b] = at.across;
-    let u = a.cross(b);
-    let center = at.middle + a * at.offset[0] + b * at.offset[1];
+    let [a, b, u] = at.across;
+    let center = at.middle + a * at.offset[0] + b * at.offset[1] + u * at.offset[2];
     let (sin, cos) = first.det_sin_cos();
-    let show = [true, true, false];
-    let triad = |translate: bool, frame: [Vec3; 3]| crate::gizmo::Triad { center, translate, rotate: !translate, frame, axes: show, rings: show };
+    // A turn about the axis itself changes nothing, so it has no ring.
+    let rings = [true, true, false];
+    let triad = |translate: bool, frame: [Vec3; 3]| crate::gizmo::Triad { center, translate, rotate: !translate, frame, axes: [true; 3], rings };
     [triad(true, [a, b, u]), triad(false, [a, b * cos + u * sin, u * cos - b * sin])]
+}
+
+/// Leaves out the dots under the gizmo's centre ball, which would take its drags: with the axis's
+/// point at an end of the bodies, the range's dot there lies exactly on it. They are back once the
+/// gizmo goes.
+fn clear_of_gizmo(proj: &Proj, at: &Placed, grips: &mut Vec<(&'static str, Vec3)>) {
+    let Some(ball) = proj.to_screen(place_triads(at, 0.0)[0].center) else { return };
+    grips.retain(|(_, w)| proj.to_screen(*w).is_none_or(|s| s.distance(ball) > 14.0));
 }
 
 /// The size of the spots a click on the axis is taken by, and how far apart they lie at most (px).
@@ -202,12 +213,12 @@ fn place_handles(
             d.insert_temp(from_id, from);
         }
     });
-    let [o1, o2, t1, t2] = &mut k.place;
+    let [o1, o2, o3, t1, t2] = &mut k.place;
     match drag.change {
         crate::gizmo::Change::Translate(by) => {
             // Within a few pixels of the middle or a side of the bodies, exactly there.
             let near = if crate::tool_modifiers::manipulator_free() { 0.0 } else { crate::gizmo::mm_per_px(proj, arrows.center).unwrap_or(0.0) * 7.0 };
-            for (i, text) in [o1, o2].into_iter().enumerate() {
+            for (i, text) in [o1, o2, o3].into_iter().enumerate() {
                 let along = by.dot(at.across[i]);
                 if along.abs() < 1e-9 && from.offset[i] == at.offset[i] {
                     continue;
@@ -298,7 +309,12 @@ pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, p
     let len = |v: f64| crate::canvas::format_len_drag(&app.session.doc, v, step, 2);
     let Kind::DeformBody(k) = &mut d.kind else { return };
     match shown {
-        Shown::Range(g, grips) => range_handles(app, ui, painter, proj, k, &g, &grips, thin, step, &len),
+        Shown::Range(g, mut grips) => {
+            if let Some(at) = g.placed.as_ref().filter(|_| k.placing) {
+                clear_of_gizmo(proj, at, &mut grips);
+            }
+            range_handles(app, ui, painter, proj, k, &g, &grips, thin, step, &len);
+        }
         Shown::Ring(r, grips) => ring_handles(ui, painter, proj, k, &r, &grips, thin, &len),
     }
 }

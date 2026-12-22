@@ -63,7 +63,7 @@ fn each_mode_keeps_its_own_values() {
     let mut d = dialog(&h, "body.taper", vec![vec![body("Bar")]]);
     let k = bend(&mut d);
     (k.start, k.end, k.scale, k.tolerance) = ("5 mm".into(), "8 mm".into(), "0.7".into(), "0.02 mm".into());
-    k.place = ["4 mm", "0 mm", "10 deg", "0 deg"].map(Into::into);
+    k.place = ["4 mm", "0 mm", "3 mm", "10 deg", "0 deg"].map(Into::into);
     d.inputs[1].items = vec![axis("Z")];
     d.inputs[2].items = vec![axis("X")];
     let interactive = params(&h, &d);
@@ -99,8 +99,8 @@ fn a_placed_axis_reopens_and_keeps_its_place() {
     assert!(params(&h, &d)["range"].get("placement").is_none());
     let k = bend(&mut d);
     k.angle = "20 deg".into();
-    k.place = ["S".into(), "2 mm".into(), "10 deg".into(), String::new()];
-    let sent = json!({"offset_1": "S", "offset_2": "2 mm", "tilt_1": "10 deg", "tilt_2": "0 deg"});
+    k.place = ["S".into(), "2 mm".into(), "5 mm".into(), "10 deg".into(), String::new()];
+    let sent = json!({"offset_1": "S", "offset_2": "2 mm", "offset_3": "5 mm", "tilt_1": "10 deg", "tilt_2": "0 deg"});
     assert_eq!(params(&h, &d)["range"]["placement"], sent);
     let line = |h: &Harness, d: &Dialog| {
         let Kind::DeformBody(k) = &d.kind else { panic!("deform dialog") };
@@ -109,7 +109,7 @@ fn a_placed_axis_reopens_and_keeps_its_place() {
     };
     let (o, u) = line(&h, &d);
     let (sin, cos) = 10.0_f64.to_radians().sin_cos();
-    assert!((o - cad_values::Vec3::new(6.0, 2.0, 20.0)).length() < 1e-9 && (u - cad_values::Vec3::new(0.0, -sin, cos)).length() < 1e-9, "{o:?} {u:?}");
+    assert!((o - cad_values::Vec3::new(6.0, 2.0, 25.0)).length() < 1e-9 && (u - cad_values::Vec3::new(0.0, -sin, cos)).length() < 1e-9, "{o:?} {u:?}");
     dialogs::run_dialog(&mut h.app, &d).expect("the twist runs");
     let id = h.app.session.doc.features.last().unwrap().id;
     let d = dialogs::for_feature(&h.app, id, None).expect("twist reopens");
@@ -373,16 +373,16 @@ fn the_fast_bend_preview_matches_the_kernel() {
 /// moved to the bar's side and tilted.
 #[test]
 fn the_fast_twist_and_taper_previews_match_the_kernel() {
-    let straight = ["0 mm", "0 mm", "0 deg", "0 deg"];
-    let cases: [(&str, &str, [usize; 2], &str, Option<&str>, [&str; 4]); 8] = [
+    let straight = ["0 mm", "0 mm", "0 mm", "0 deg", "0 deg"];
+    let cases: [(&str, &str, [usize; 2], &str, Option<&str>, [&str; 5]); 8] = [
         ("body.twist", "70 deg", [0, 0], "", None, straight),
         ("body.twist", "-50 deg", [1, 2], "", None, straight),
         ("body.taper", "0.5", [0, 0], "", None, straight),
         ("body.taper", "1.6", [1, 1], "", Some("Y"), straight),
         ("body.taper", "0.6", [0, 0], "u^2", None, straight),
-        ("body.twist", "40 deg", [0, 0], "", None, ["10 mm", "0 mm", "10 deg", "-15 deg"]),
-        ("body.taper", "0.7", [0, 0], "", None, ["10 mm", "-3 mm", "20 deg", "0 deg"]),
-        ("body.taper", "0.7", [0, 0], "", Some("Y"), ["0 mm", "0 mm", "20 deg", "5 deg"]),
+        ("body.twist", "40 deg", [0, 0], "", None, ["10 mm", "0 mm", "4 mm", "10 deg", "-15 deg"]),
+        ("body.taper", "0.7", [0, 0], "", None, ["10 mm", "-3 mm", "-20 mm", "20 deg", "0 deg"]),
+        ("body.taper", "0.7", [0, 0], "", Some("Y"), ["0 mm", "0 mm", "0 mm", "20 deg", "5 deg"]),
     ];
     for (command, amount, ends, formula, wedge, place) in cases {
         let mut h = bar();
@@ -462,9 +462,10 @@ fn the_axis_gizmo_goes_at_a_click_elsewhere_and_the_axis_resets() {
         let k = bend(d);
         (k.placing, k.place.clone())
     };
-    let unplaced = ["0 mm", "0 mm", "0 deg", "0 deg"].map(String::from);
+    let unplaced = ["0 mm", "0 mm", "0 mm", "0 deg", "0 deg"].map(String::from);
     let on_axis = json!({"click": {"world": [0, 0, 8]}});
-    let on_body = json!({"click": {"world": [10, -10, 36]}});
+    // Beside the gizmo, whose upright arrow lies over the near edge.
+    let on_body = json!({"click": {"world": [10, 8, 36]}});
     // Below the bar, clear of the toolbar and the dialog.
     let empty = json!({"click": {"world": [0, 0, -20]}});
     for away in [&on_body, &empty, &json!({"widget": "Angle"})] {
@@ -491,13 +492,22 @@ fn the_axis_gizmo_goes_at_a_click_elsewhere_and_the_axis_resets() {
     run(&mut h, empty);
     run(&mut h, json!({"widget": "Axis"}));
     assert!(state(&mut h).0);
-    bend(h.app.dialog.as_mut().unwrap()).place = ["4 mm", "0 mm", "10 deg", "0 deg"].map(Into::into);
+    bend(h.app.dialog.as_mut().unwrap()).place = ["4 mm", "0 mm", "3 mm", "10 deg", "0 deg"].map(Into::into);
     h.frames(2);
     run(&mut h, json!({"widget": "Axis offset X"}));
     assert!(state(&mut h).0, "the axis's own fields keep it");
     run(&mut h, json!({"widget": "Axis (moved)"}));
     assert!(!state(&mut h).0 && h.widget("Axis offset X").is_none(), "closed");
     run(&mut h, json!({"widget": "Axis (moved)"}));
+    // With its point at the bar's bottom the gizmo's centre is the one dragged, not the start's dot
+    // under it.
+    bend(h.app.dialog.as_mut().unwrap()).place = unplaced.clone();
+    bend(h.app.dialog.as_mut().unwrap()).place[2] = "-20 mm".into();
+    h.frames(2);
+    let [x, y] = h.at(&json!({"handle": "move_ball"})).unwrap();
+    run(&mut h, json!({"drag": [[x, y], [x + 30.0, y]]}));
+    assert!(state(&mut h).0 && state(&mut h).1[0] != "0 mm", "{:?}", state(&mut h));
+    assert_eq!(bend(h.app.dialog.as_mut().unwrap()).start, "0 mm");
     run(&mut h, json!({"widget": "Reset axis"}));
     assert_eq!(state(&mut h), (true, unplaced));
     assert!(h.widget("Reset axis").is_none(), "nothing left to reset");

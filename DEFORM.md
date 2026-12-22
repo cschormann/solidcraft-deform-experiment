@@ -134,11 +134,12 @@ Twist and Taper work the same way:
 
 - **Interactive**: the axis runs through the bodies' middle along the picked direction, else their
   longest side. **Explicit**: the axis is picked, and followed as a reference.
-- Interactive, a click on the axis (or opening *Axis*) shows SolidCraft's move gizmo: two arrows move
-  the axis off the middle, two rings tilt it. The feature keeps two offsets and two tilts from the
-  bodies' middle and the axis's own direction (`AxisPlacement`, `range.placement`), so a placed
-  axis still follows the bodies. A drag stops at the middle and at the bodies' sides, where a taper
-  keeps that side straight. Taper's *Scale only along* tilts with the axis.
+- Interactive, a click on the axis (or opening *Axis*) shows SolidCraft's move gizmo: three arrows move
+  the point the axis runs through, and two rings tilt it about that point. The centre ball moves the
+  point freely in the plane of the screen, as in Move. On a straight axis the offset along it changes
+  only where a tilt will turn. The feature keeps three offsets and two tilts from the bodies' middle and the axis's own direction (`AxisPlacement`, `range.placement`), so a placed
+  axis still follows the bodies. A drag stops at the middle and at the bodies' sides and ends; at a side, a
+  taper keeps that side straight. Taper's *Scale only along* tilts with the axis.
   The gizmo goes away at a click anywhere else, in the view or on another field of the dialog, and
   when another handle is used; a click in the view that puts it away does nothing more, so the body
   stays picked (`deform_handles::dismiss`). The offsets, tilts and *Reset axis* are in a foldout,
