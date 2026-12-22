@@ -267,7 +267,7 @@ pub use eval::THREAD_OFFSET_NEGATIVE;
 pub use eval::THREAD_OFFSET_WITH_TIP;
 pub use eval::ThreadInfo;
 pub use eval::align_motion;
-pub use eval::bend_radius;
+pub use eval::{BendRingAt, bend_direction, bend_radius, bend_ring, bend_ring_box, longest_side, ring_across};
 pub use eval::blend_edge_by_name;
 pub use eval::blend_target;
 pub use eval::cell_grid::MAX_CUT_CELLS;

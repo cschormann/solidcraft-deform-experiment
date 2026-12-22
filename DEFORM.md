@@ -108,6 +108,27 @@ Patterns in `crates/ui-egui/src` to follow for the handles:
 - `dialogs.rs` with `dialog_descriptor.rs`: the dialogs themselves; `dialog_drag_undo.rs`: undo of
   handle drags.
 
+## Bend Body's dialog
+
+- **Fast preview** (`deform_preview.rs`): while the values change, the bodies' display mesh is
+  bent with the kernel's formula in the same frame. The exact solid is built once they have stood
+  still for 200 ms, and takes its place. A bend the kernel refuses keeps the fast preview, with
+  the reason in the dialog. It is only drawn in a component at the identity placement; elsewhere
+  the exact preview comes alone.
+- **Interactive** (the default): a ring round the bodies, square to a centre line through their
+  middle along the picked direction, else their longest side (settled when the bend is made).
+  *Bend position* slides the bend along the centre line, *Axis distance* and *Neutral plane
+  offset* are measured from the centre line on the side *Turn* gives. Bend radius = axis distance
+  - offset. Moving the plane along the bend axis changes nothing, so there is no value for it.
+- The feature keeps these values (`BendBody::ring`), not the axis and plane they give, and works
+  them out from the incoming bodies' exact box at every rebuild (`bend_ring` in
+  `eval_surface.rs`), so the bend follows a body that changes.
+- **Explicit**: the axis and the neutral plane are picked, and followed as references. Switching
+  modes carries the bend over.
+
+Twist and Taper are to get the same basis: centre line, optional direction, range measured from
+the bodies.
+
 ## The two features (first cut)
 
 1. **Programmed deformations** (Deform Body): a list of twist, taper, bend and shear steps

@@ -9038,6 +9038,27 @@ pub(crate) struct ModeDrafts {
     fillet_stations: Vec<crate::tool_form::draft_id::DraftId>,
 }
 
+impl Dialog {
+    /// Bend Body: shows the picks of its Explicit mode or of its Interactive one, each with what
+    /// was picked while it was last shown (deform fork).
+    pub(crate) fn bend_picks(&mut self, explicit: bool) {
+        use crate::dialogs_deform_body as bend;
+        let rows = [
+            (bend::DIRECTION, bend::DIRECTION_PICKS, !explicit),
+            (bend::BEND_AXIS, bend::DIRECTION_PICKS, explicit),
+            (bend::NEUTRAL, bend::NEUTRAL_PICKS, explicit),
+        ];
+        for (label, accept, on) in rows {
+            self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, accept, on);
+        }
+        // They stand in the row order right under Mode (`dialogs_dense`), not under a control's row.
+        for input in &mut self.inputs {
+            input.follows_control = false;
+        }
+        self.active = 1.min(self.inputs.len().saturating_sub(1));
+    }
+}
+
 impl ModeDrafts {
     /// Switch the active pick role in place while preserving both modes' complete selection state.
     pub(crate) fn replace_pick(&mut self, input: &mut SelInput, label: &'static str, accept: selection::Accept) {

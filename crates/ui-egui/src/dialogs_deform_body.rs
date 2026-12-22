@@ -7,23 +7,26 @@
 //! the bodies begin, an empty Length runs to where they end. The numbers found go to the command,
 //! so the feature keeps them. Taper may also take a direction across the axis (a wedge).
 //!
-//! Bend is set with a ring round the bodies (`deform_handles`): the ring sits square to a centre
-//! line (the picked direction, else the bodies' longest side, through their middle), at `height`
-//! along it, with `radius`; `turn` says where on the ring the bend axis touches it. The axis is the
-//! ring's tangent there, the neutral plane runs through the centre line square to that radius, so
-//! the bend radius is the ring's and the bend goes towards the touching point. The command gets
-//! the axis and plane as numbers.
+//! Bend has two modes ([`BendMode`]). Interactive: a ring round the bodies (`deform_handles`),
+//! square to a centre line (the picked direction, else the bodies' longest side, through their
+//! middle), at `position` along it from the middle. The bend axis is the ring's tangent, `distance`
+//! from the centre line on the side `turn` says; the neutral plane is square to that radius,
+//! `offset` from the centre line towards the axis. The command keeps these values (`ring`), so the
+//! bend follows the bodies. Explicit: the axis and the neutral plane are picked. Switching modes
+//! carries the bend over as it is.
 use crate::dialogs::tool_body::ToolBody;
 use crate::{
     SolveApp,
     dialogs::{Kind, shown_expr},
-    selection::{AXES, AXIS_PICKS, BODIES, CURVES, EDGES, SelInput},
+    selection::{AXES, AXIS_PICKS, BODIES, CURVES, EDGES, PLANAR_FACES, PLANES, SelInput},
     tool_form::Field,
 };
+use cad_geom::det::DetMath;
 use cad_values::Vec3;
 use solidcraft_engine::geom::prelude::*;
 use serde_json::{Map, Value, json};
 use solidcraft_engine::kernel::Continuity;
+pub(crate) use solidcraft_engine::doc::ring_across;
 use solidcraft_engine::{
     Sel,
     doc::{AxisRef, BendNeutral, Feature, FeatureKind, expr::Kind as ValueKind},
@@ -69,6 +72,16 @@ impl Op {
     }
 }
 
+/// How a Bend's axis and neutral plane are given.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BendMode {
+    /// By the ring in the view, round the bodies.
+    #[default]
+    Interactive,
+    /// By picking both.
+    Explicit,
+}
+
 #[derive(Clone, Debug)]
 pub struct DeformBody {
     pub op: Op,
@@ -85,11 +98,14 @@ pub struct DeformBody {
     pub ends: [usize; 2],
     /// A profile in `u` instead of `ends`; empty for none.
     pub formula: String,
-    /// Bend: the ring's place along the centre line, from the line's point nearest the model's
-    /// origin (so a bend's own reshaping never moves it); empty: the bodies' middle.
-    pub height: String,
-    /// Bend: the ring's radius, the bend radius; empty: the bodies' length along the centre line.
-    pub radius: String,
+    /// Bend: how its axis and neutral plane are given.
+    pub mode: BendMode,
+    /// Bend: where the bodies stay put, along the centre line from their middle.
+    pub position: String,
+    /// Bend: the axis's distance from the centre line; empty: the bodies' length along it.
+    pub distance: String,
+    /// Bend: the neutral plane's distance from the centre line, towards the axis.
+    pub offset: String,
     /// Bend: where on the ring the axis touches it, from the centre line's first cross direction.
     pub turn: String,
 }
@@ -105,8 +121,10 @@ impl DeformBody {
             tolerance: "0.005 mm".into(),
             ends: [0, 0],
             formula: String::new(),
-            height: String::new(),
-            radius: String::new(),
+            mode: BendMode::Interactive,
+            position: "0 mm".into(),
+            distance: String::new(),
+            offset: "0 mm".into(),
             turn: "0 deg".into(),
         }
     }
@@ -114,19 +132,27 @@ impl DeformBody {
 
 const CONTINUITY: [Continuity; 3] = [Continuity::G0, Continuity::G1, Continuity::G2];
 
+pub(crate) const DIRECTION: &str = "Direction (optional)";
+pub(crate) const BEND_AXIS: &str = "Axis";
+pub(crate) const NEUTRAL: &str = "Neutral plane";
+pub(crate) const DIRECTION_PICKS: crate::selection::Accept = AXIS_PICKS | CURVES;
+pub(crate) const NEUTRAL_PICKS: crate::selection::Accept = PLANES | PLANAR_FACES | CURVES;
+
 fn inputs(op: Op) -> Vec<SelInput> {
     let mut v = vec![SelInput::new("Bodies", BODIES, true), SelInput::new("Axis", AXIS_PICKS | CURVES, false)];
     match op {
         Op::Twist => {}
         Op::Taper => v.push(SelInput::new("Direction (optional)", AXES | EDGES | CURVES, false)),
-        Op::Bend => return vec![SelInput::new("Bodies", BODIES, true), SelInput::new("Direction (optional)", AXIS_PICKS | CURVES, false)],
+        Op::Bend => return vec![SelInput::new("Bodies", BODIES, true), SelInput::new(DIRECTION, DIRECTION_PICKS, false)],
     }
     v
 }
 
-/// The dialog's `extra` key for the Bend ring's centre line direction Edit Feature found, used
-/// while no direction is picked.
+/// The dialog's `extra` key for a Bend ring's centre line direction that is no pick (carried over
+/// from a picked axis and plane), used while none is picked.
 const RING_DIR: &str = "ring_dir";
+/// The neutral plane an Explicit bend keeps as numbers while none is picked.
+const KEPT_NEUTRAL: &str = "deform_neutral";
 
 /// The bodies picked (a face or edge pick stands for its body).
 pub(crate) fn picked_bodies(inputs: &[SelInput]) -> Vec<String> {
@@ -172,21 +198,15 @@ fn unit(v: Vec3) -> Option<Vec3> {
     (l > 1e-12 && l.is_finite()).then(|| v * (1.0 / l))
 }
 
-/// Two directions square to `u` and to each other, fixed by `u` alone (so a turn keeps its meaning).
-pub(crate) fn across(u: Vec3) -> (Vec3, Vec3) {
-    let seed = if u.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
-    let e1 = unit(seed - u * seed.dot(u)).unwrap_or(Vec3::X);
-    (e1, u.cross(e1))
+fn vec3(v: Option<&Value>) -> Option<Vec3> {
+    let a = v?.as_array()?;
+    Some(Vec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?))
 }
 
 /// The line a number in `extra` keeps (`{origin, dir}` of numbers), if it is one.
 fn kept_line(extra: &Map<String, Value>, key: &str) -> Option<(Vec3, Vec3)> {
     let v = extra.get(key)?;
-    let three = |k: &str| -> Option<Vec3> {
-        let a = v.get(k)?.as_array()?;
-        Some(Vec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?))
-    };
-    Some((three("origin")?, three("dir")?))
+    Some((vec3(v.get("origin"))?, vec3(v.get("dir"))?))
 }
 
 /// Twist and Taper: the axis line (a point and a unit direction), from the pick or the line kept.
@@ -227,21 +247,20 @@ pub(crate) fn range(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: 
     Some(Range { origin, dir, start, length, reach: reach.max(1e-3 * (hi - lo).abs()).max(1e-3), bodies: (lo, hi) })
 }
 
-/// The Bend ring: its centre line from `base` along `u` over the bodies' `span`, where the ring sits
-/// on it (`centre`, `height` from `base`), its `radius` and `turn`, the direction `e` from the centre
-/// to the point the axis touches, and the axis direction `t` (`u` × `e`).
+/// A Bend as the view shows it: the centre line through the bodies' `middle` along `u` over their
+/// `span` (from `base`), and where the bend sits on it (`centre`), with the axis `distance` from it
+/// along `e` and the neutral plane `offset` along `e`. The axis runs along `t` (`u` x `e`).
 pub(crate) struct Ring {
-    /// The centre line's point nearest the model origin, where `height` is 0.
-    pub zero: Vec3,
+    pub middle: Vec3,
     pub base: Vec3,
     pub u: Vec3,
     pub e1: Vec3,
     pub e2: Vec3,
     pub span: f64,
     pub reach: f64,
-    #[allow(dead_code)]
-    pub height: f64,
-    pub radius: f64,
+    pub position: f64,
+    pub distance: f64,
+    pub offset: f64,
     pub turn: f64,
     pub centre: Vec3,
     pub e: Vec3,
@@ -249,9 +268,54 @@ pub(crate) struct Ring {
 }
 
 impl Ring {
-    /// The point where the axis touches the ring.
+    /// The point of the bend axis nearest the centre line, where it touches the ring.
     pub fn touch(&self) -> Vec3 {
-        self.centre + self.e * self.radius
+        self.centre + self.e * self.distance
+    }
+
+    /// The bend radius: the axis's distance from the neutral plane.
+    pub fn radius(&self) -> f64 {
+        self.distance - self.offset
+    }
+
+    fn new((min, max): (Vec3, Vec3), u: Vec3, position: f64, distance: f64, offset: f64, turn: f64) -> Self {
+        let middle = (min + max) * 0.5;
+        let (mut lo, mut hi, mut reach) = (f64::INFINITY, f64::NEG_INFINITY, 0.0_f64);
+        for c in corners((min, max)) {
+            let t = (c - middle).dot(u);
+            lo = lo.min(t);
+            hi = hi.max(t);
+            reach = reach.max((c - middle - u * t).length());
+        }
+        let (e1, e2) = ring_across(u);
+        let e = e1 * turn.det_cos() + e2 * turn.det_sin();
+        Ring {
+            middle,
+            base: middle + u * lo,
+            u,
+            e1,
+            e2,
+            span: (hi - lo).max(1e-3),
+            reach: reach.max(1e-3),
+            position,
+            distance,
+            offset,
+            turn,
+            centre: middle + u * position,
+            e,
+            t: u.cross(e),
+        }
+    }
+
+    /// The ring of a bend given by its axis and plane, round the box `b`.
+    fn of_frame(b: (Vec3, Vec3), f: &BendFrame) -> Self {
+        // Along X, Y or Z the forward way round: the same bend, and a direction the dialog can name.
+        let back = [f.along.x, f.along.y, f.along.z].iter().any(|v| *v < -1.0 + 1e-9);
+        let u = if back { f.along * -1.0 } else { f.along };
+        let from = f.origin - (b.0 + b.1) * 0.5;
+        let offset = from.dot(f.towards);
+        let (e1, e2) = ring_across(u);
+        Ring::new(b, u, from.dot(u), offset + f.radius, offset, f.towards.dot(e2).atan2(f.towards.dot(e1)))
     }
 }
 
@@ -267,51 +331,146 @@ pub(crate) struct BendFrame {
     pub radius: f64,
 }
 
-/// The bend the dialog's values make, if they make one.
-pub(crate) fn bend_frame(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<BendFrame> {
-    let r = ring(app, k, inputs, extra)?;
-    (r.radius > 1e-6 && r.radius.is_finite()).then(|| BendFrame { origin: r.centre, along: r.u, towards: r.e, axis: r.t, radius: r.radius })
+/// The box a Bend's ring goes round, as the feature works it out: from the bodies' exact shapes.
+fn bend_box(app: &SolveApp, bodies: &[String]) -> Option<(Vec3, Vec3)> {
+    if bodies.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = bodies.iter().map(String::as_str).collect();
+    let s = &app.session;
+    solidcraft_engine::doc::bend_ring_box(&s.doc, &s.model.state(), s.active_component, &names).ok().or_else(|| bounds(app, bodies))
 }
 
-/// The Bend ring's centre line direction: the picked direction, else the one Edit Feature kept,
-/// else the bodies' box's longest side.
+/// The bend the dialog's values or picks make, if they make one.
+pub(crate) fn bend_frame(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<BendFrame> {
+    if k.mode == BendMode::Explicit {
+        return explicit_frame(app, inputs, extra);
+    }
+    let r = ring(app, k, inputs, extra)?;
+    let radius = r.radius();
+    (radius > 1e-6 && radius.is_finite()).then(|| BendFrame { origin: r.centre + r.e * r.offset, along: r.u, towards: r.e, axis: r.t, radius })
+}
+
+/// An Explicit bend's axis and neutral plane, picked or kept, as the kernel reads them; `None`
+/// while one is missing, or where they are not parallel or meet.
+fn explicit_frame(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<BendFrame> {
+    let (o, d) = axis_line(app, inputs, extra)?;
+    let (c, n) = match crate::selection::items(inputs, 2).first() {
+        Some(Sel::Plane { name, feature }) => {
+            let p = crate::dialogs::plane_of_pick(&app.session, name, *feature)?;
+            (p.origin, p.normal())
+        }
+        Some(Sel::Face { body, index, .. }) => crate::dialogs::planar_face(&app.session, body, *index)?,
+        // A sketch's line: the plane through it along the axis.
+        Some(sel) => {
+            let (o, l) = crate::dialogs::axis_of(app, sel)?;
+            (o, d.cross(unit(l)?))
+        }
+        None => {
+            let v = extra.get(KEPT_NEUTRAL)?;
+            let n = vec3(v.get("normal")).or_else(|| Some(vec3(v.get("x_dir"))?.cross(vec3(v.get("y_dir"))?)))?;
+            (vec3(v.get("origin"))?, n)
+        }
+    };
+    let n = unit(n)?;
+    let far = (o - c).dot(n);
+    if d.dot(n).abs() > 1e-6 || far.abs() < 1e-6 {
+        return None;
+    }
+    let towards = if far < 0.0 { n * -1.0 } else { n };
+    Some(BendFrame { origin: o - towards * far.abs(), along: towards.cross(d), towards, axis: d, radius: far.abs() })
+}
+
+/// What the view draws of an Explicit bend.
+pub(crate) fn explicit_ring(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<Ring> {
+    Some(Ring::of_frame(bend_box(app, &picked_bodies(inputs))?, &explicit_frame(app, inputs, extra)?))
+}
+
+/// The Bend ring's centre line direction: the picked direction, else the one carried over, else
+/// the bodies' box's longest side.
 fn ring_dir(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>, b: (Vec3, Vec3)) -> Option<Vec3> {
     if let Some(sel) = crate::selection::items(inputs, 1).first() {
         return unit(crate::dialogs::axis_of(app, sel)?.1);
     }
-    if let Some(a) = extra.get(RING_DIR).and_then(Value::as_array) {
-        return unit(Vec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?));
+    if let Some(d) = extra.get(RING_DIR) {
+        return unit(vec3(Some(d))?);
     }
-    let size = b.1 - b.0;
-    Some(if size.z >= size.x && size.z >= size.y {
-        Vec3::Z
-    } else if size.y >= size.x {
-        Vec3::Y
-    } else {
-        Vec3::X
+    Some(match solidcraft_engine::doc::longest_side(b.1 - b.0) {
+        "Z" => Vec3::Z,
+        "Y" => Vec3::Y,
+        _ => Vec3::X,
     })
 }
 
 pub(crate) fn ring(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<Ring> {
-    let b = bounds(app, &picked_bodies(inputs))?;
+    let b = bend_box(app, &picked_bodies(inputs))?;
     let u = ring_dir(app, inputs, extra, b)?;
-    let mid = (b.0 + b.1) * 0.5;
-    let (mut lo, mut hi, mut reach) = (f64::INFINITY, f64::NEG_INFINITY, 0.0_f64);
-    for c in corners(b) {
-        let t = (c - mid).dot(u);
-        lo = lo.min(t);
-        hi = hi.max(t);
-        reach = reach.max((c - mid - u * t).length());
-    }
-    let base = mid + u * lo;
-    let zero = mid - u * mid.dot(u);
-    let span = (hi - lo).max(1e-3);
-    let height = if k.height.trim().is_empty() { mid.dot(u) } else { value(app, &k.height, ValueKind::Length)? };
-    let radius = if k.radius.trim().is_empty() { span } else { value(app, &k.radius, ValueKind::Length)? };
+    let length = |text: &str, empty: f64| if text.trim().is_empty() { Some(empty) } else { value(app, text, ValueKind::Length) };
     let turn = value(app, &k.turn, ValueKind::Angle).unwrap_or(0.0);
-    let (e1, e2) = across(u);
-    let e = e1 * turn.cos() + e2 * turn.sin();
-    Some(Ring { zero, base, u, e1, e2, span, reach: reach.max(1e-3), height, radius, turn, centre: zero + u * height, e, t: u.cross(e) })
+    let mut r = Ring::new(b, u, length(&k.position, 0.0)?, 0.0, length(&k.offset, 0.0)?, turn);
+    r.distance = length(&k.distance, r.span)?;
+    Some(r)
+}
+
+/// Switches a Bend between its modes and carries the bend over: Explicit starts on the ring's axis
+/// and plane as numbers, the ring on the picked ones. The picks of a mode come back with it while
+/// the bend is still the one they gave.
+pub(crate) fn switch_mode(app: &SolveApp, d: &mut crate::dialogs::Dialog, to: BendMode) {
+    let Kind::DeformBody(k) = &d.kind else { return };
+    if k.mode == to {
+        return;
+    }
+    let frame = bend_frame(app, k, &d.inputs, &d.extra);
+    let around = bend_box(app, &picked_bodies(&d.inputs));
+    let explicit = to == BendMode::Explicit;
+    d.bend_picks(explicit);
+    let Kind::DeformBody(k) = &mut d.kind else { return };
+    k.mode = to;
+    let Some(f) = frame else { return };
+    let pt = |v: Vec3| json!([v.x, v.y, v.z]);
+    if explicit {
+        let same = explicit_frame(app, &d.inputs, &d.extra).is_some_and(|g| {
+            (g.origin - f.origin).dot(f.towards).abs() < 1e-5
+                && (g.origin - f.origin).dot(f.along).abs() < 1e-5
+                && (g.radius - f.radius).abs() < 1e-5
+                && g.towards.dot(f.towards) > 1.0 - 1e-9
+        });
+        if !same {
+            for input in d.inputs.iter_mut().skip(1) {
+                input.items.clear();
+            }
+            d.extra.insert(KEPT_AXIS.into(), json!({"origin": pt(f.origin + f.towards * f.radius), "dir": pt(f.axis)}));
+            d.extra.insert(KEPT_NEUTRAL.into(), json!({"origin": pt(f.origin), "normal": pt(f.towards)}));
+        }
+        return;
+    }
+    let Some(b) = around else { return };
+    // The direction picked before still serves if the bend runs along it.
+    let r = Ring::of_frame(b, &f);
+    let kept = ring_dir(app, &d.inputs, &d.extra, b).filter(|u| u.dot(r.u) > 1.0 - 1e-9);
+    if kept.is_none() {
+        let name = [("X", r.u.x), ("Y", r.u.y), ("Z", r.u.z)].into_iter().find(|(_, v)| *v > 1.0 - 1e-9).map(|(n, _)| n);
+        d.extra.remove(RING_DIR);
+        if let Some(input) = d.inputs.get_mut(1) {
+            input.items = name.map(|n| Sel::Axis { name: n.into(), feature: None }).into_iter().collect();
+        }
+        if name.is_none() {
+            d.extra.insert(RING_DIR.into(), pt(r.u));
+        }
+    }
+    let Kind::DeformBody(k) = &mut d.kind else { return };
+    k.position = format!("{} mm", round(r.position));
+    k.distance = format!("{} mm", round(r.distance));
+    k.offset = format!("{} mm", round(r.offset));
+    k.turn = format!("{} deg", round(r.turn.to_degrees()));
+}
+
+/// The open Bend dialog's mode; `None` for any other dialog.
+pub(crate) fn bend_mode(d: &crate::dialogs::Dialog) -> Option<BendMode> {
+    match &d.kind {
+        Kind::DeformBody(k) if k.op == Op::Bend => Some(k.mode),
+        _ => None,
+    }
 }
 
 pub fn start(_: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
@@ -319,14 +478,29 @@ pub fn start(_: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     Some((Kind::DeformBody(DeformBody::new(op)), inputs(op)))
 }
 
-pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody) -> bool {
+pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
     if k.op == Op::Bend {
-        let mut enter = host.show([Field::hint("deform_bend_hint", tr!(app, "ui.deform_body.bend_hint"))]);
-        enter |= host.show([
-            Field::expr("deform_height", tr!(app, "ui.deform_body.height"), &mut k.height, tr!(app, "ui.deform_body.height_auto")),
-            Field::expr("deform_radius", tr!(app, "ui.deform_body.radius"), &mut k.radius, tr!(app, "ui.deform_body.radius_auto")),
-            Field::expr("deform_turn", tr!(app, "ui.deform_body.turn"), &mut k.turn, ""),
-        ]);
+        let explicit = k.mode == BendMode::Explicit;
+        // An Explicit bend carried over, or made as numbers, runs on them until it is picked.
+        let kept = |i: usize, key: &str| crate::selection::items(inputs, i).is_empty() && extra.contains_key(key);
+        let hint = match (explicit, kept(1, KEPT_AXIS) || kept(2, KEPT_NEUTRAL)) {
+            (false, _) => tr!(app, "ui.deform_body.bend_hint"),
+            (true, true) => tr!(app, "ui.deform_body.kept_hint"),
+            (true, false) => tr!(app, "ui.deform_body.explicit_hint"),
+        };
+        let mut enter = host.show([Field::hint("deform_bend_hint", hint)]);
+        if !explicit {
+            enter |= host.show([
+                Field::expr("deform_position", tr!(app, "ui.deform_body.position"), &mut k.position, ""),
+                Field::expr("deform_distance", tr!(app, "ui.deform_body.distance"), &mut k.distance, tr!(app, "ui.deform_body.distance_auto")),
+                Field::expr("deform_offset", tr!(app, "ui.deform_body.offset"), &mut k.offset, ""),
+                Field::expr("deform_turn", tr!(app, "ui.deform_body.turn"), &mut k.turn, ""),
+            ]);
+        }
+        if let Some(f) = bend_frame(app, k, inputs, extra) {
+            let radius = crate::canvas::format_len_drag(&app.session.doc, f.radius, 0.01, 2);
+            enter |= host.show([Field::hint("deform_radius_note", &tr!(app, "ui.deform_body.radius_note", radius = &radius))]);
+        }
         enter |= host.show([Field::expr("deform_tolerance", tr!(app, "ui.deform_body.tolerance"), &mut k.tolerance, "")]);
         return enter;
     }
@@ -364,6 +538,19 @@ fn axis_arg(app: &SolveApp, picks: &[Sel], extra: &Map<String, Value>, kept: &st
     }
 }
 
+/// A Bend's axis or direction as a reference that follows the model: an edge, a face or a sketch's
+/// line as itself, where [`crate::dialogs::axis_param`] sends a straight one as numbers.
+fn followed_axis(app: &SolveApp, sel: &Sel) -> Result<Value, String> {
+    match sel {
+        Sel::Edge { point, .. } if crate::dialogs::is_straight_edge(&app.session, sel) => Ok(json!({"edge": [point.x, point.y, point.z]})),
+        Sel::SketchCurve { id, .. } => match crate::dialogs::picks_sketch(app, std::slice::from_ref(sel), None) {
+            Some(sketch) => Ok(json!({"curve": id, "sketch": sketch})),
+            None => crate::dialogs::axis_param(app, sel),
+        },
+        _ => crate::dialogs::axis_param(app, sel),
+    }
+}
+
 /// Where the picked bodies start and end along the axis line `(origin, dir)`, from the corners of
 /// their boxes (exact along X, Y and Z; a little wide along a slanted axis).
 fn extent_along(app: &SolveApp, bodies: &[String], (o, dir): (Vec3, Vec3)) -> Option<(f64, f64)> {
@@ -397,15 +584,37 @@ pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map
         return Err(tr!(app, "ui.deform_body.pick_bodies").into());
     }
     if k.op == Op::Bend {
-        let r = ring(app, k, inputs, extra).ok_or_else(|| tr!(app, "ui.deform_body.ring").to_string())?;
-        if !(r.radius > 0.0) {
-            return Err(tr!(app, "ui.deform_body.ring").into());
+        if k.mode == BendMode::Explicit {
+            let axis = match picks(1).first() {
+                Some(sel) => followed_axis(app, sel)?,
+                None => extra.get(KEPT_AXIS).cloned().ok_or_else(|| tr!(app, "ui.deform_body.pick_axis").to_string())?,
+            };
+            let neutral = match picks(2).first() {
+                Some(sel @ Sel::Face { .. }) => crate::sketch_attachment_ui::face_plane(app, sel),
+                Some(sel @ Sel::SketchCurve { .. }) => Some(followed_axis(app, sel)?),
+                Some(sel) => crate::dialogs::plane_value(&app.session, Some(sel)),
+                None => extra.get(KEPT_NEUTRAL).cloned(),
+            }
+            .ok_or_else(|| tr!(app, "ui.deform_body.pick_neutral").to_string())?;
+            let p = json!({ "bodies": bodies, "axis": axis, "neutral": neutral, "tolerance": k.tolerance });
+            return Ok(vec![(k.op.command().into(), p)]);
         }
-        let (a, c) = (r.touch(), r.centre);
+        let r = ring(app, k, inputs, extra).filter(|r| r.radius() > 1e-6).ok_or_else(|| tr!(app, "ui.deform_body.ring").to_string())?;
+        let direction = match (picks(1).first(), extra.get(RING_DIR)) {
+            (Some(sel), _) => followed_axis(app, sel)?,
+            (None, Some(d)) => json!({"origin": [0, 0, 0], "dir": d}),
+            (None, None) => json!(if r.u == Vec3::Z { "Z" } else if r.u == Vec3::Y { "Y" } else { "X" }),
+        };
+        let or = |text: &str, empty: String| if text.trim().is_empty() { empty } else { text.to_string() };
         let p = json!({
             "bodies": bodies,
-            "axis": { "origin": [a.x, a.y, a.z], "dir": [r.t.x, r.t.y, r.t.z] },
-            "neutral": { "origin": [c.x, c.y, c.z], "normal": [r.e.x, r.e.y, r.e.z] },
+            "ring": {
+                "direction": direction,
+                "position": or(&k.position, "0 mm".into()),
+                "distance": or(&k.distance, format!("{} mm", r.distance)),
+                "offset": or(&k.offset, "0 mm".into()),
+                "turn": or(&k.turn, "0 deg".into()),
+            },
             "tolerance": k.tolerance,
         });
         return Ok(vec![(k.op.command().into(), p)]);
@@ -511,41 +720,49 @@ pub fn for_feature(app: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, 
                 refill_axis(app, f, direction, inputs.get_mut(2), &mut extra, KEPT_DIRECTION);
             }
         }
-        FeatureKind::BendBody { neutral, tolerance, .. } => {
+        FeatureKind::BendBody { neutral, tolerance, ring, .. } => {
             k.tolerance = shown_expr(tolerance, ValueKind::Length);
-            refill_ring(app, &mut k, &inputs, &mut extra, axis, neutral.as_ref());
+            if let Some(ring) = ring {
+                k.position = shown_expr(&ring.position, ValueKind::Length);
+                k.distance = shown_expr(&ring.distance, ValueKind::Length);
+                k.offset = shown_expr(&ring.offset, ValueKind::Length);
+                k.turn = shown_expr(&ring.turn, ValueKind::Angle);
+                refill_axis(app, f, axis, inputs.get_mut(1), &mut extra, KEPT_AXIS);
+                // A direction that is no pick.
+                if let Some(d) = extra.remove(KEPT_AXIS).and_then(|v| v.get("dir").cloned()) {
+                    extra.insert(RING_DIR.into(), d);
+                }
+            } else {
+                k.mode = BendMode::Explicit;
+                inputs.truncate(1);
+                inputs.push(SelInput::new(BEND_AXIS, DIRECTION_PICKS, false));
+                inputs.push(SelInput::new(NEUTRAL, NEUTRAL_PICKS, false));
+                refill_axis(app, f, axis, inputs.get_mut(1), &mut extra, KEPT_AXIS);
+                refill_neutral(app, f, neutral.as_ref(), inputs.get_mut(2), &mut extra);
+            }
         }
         _ => {}
     }
     Some((Kind::DeformBody(k), inputs, extra))
 }
 
-/// Bend's ring from a stored axis line and neutral plane (as the ring sends them): the centre line
-/// is square to both, the ring's radius is the axis's distance from the plane, its height where the
-/// axis crosses the centre line, its turn the side the axis is on. A bend made otherwise (a picked
-/// axis or plane) opens on the ring's defaults.
-fn refill_ring(app: &SolveApp, k: &mut DeformBody, inputs: &[SelInput], extra: &mut Map<String, Value>, axis: &AxisRef, neutral: Option<&BendNeutral>) {
-    let eval = |e: &solidcraft_engine::doc::Expr| value(app, &shown_expr(e, ValueKind::Length), ValueKind::Length);
-    let AxisRef::Line { origin, dir } = axis else { return };
-    let Some(Ok(plane)) = neutral.map(|n| match n {
-        BendNeutral::Plane { plane: solidcraft_engine::doc::PlaneRef::Custom { plane } } => Ok(plane.clone()),
-        _ => Err(()),
-    }) else {
-        return;
+/// A stored neutral plane as a pick, or its numbers kept where it is none.
+fn refill_neutral(app: &SolveApp, f: &Feature, neutral: Option<&BendNeutral>, input: Option<&mut SelInput>, extra: &mut Map<String, Value>) {
+    use solidcraft_engine::doc::PlaneRef;
+    let s = &app.session;
+    let pick = match neutral {
+        None => return,
+        Some(BendNeutral::SketchLine { sketch, curve }) => Some(crate::selection::curve_pick(curve, *sketch, s.active_sketch)),
+        Some(BendNeutral::Plane { plane: PlaneRef::Custom { plane } }) => {
+            let kept = crate::dialogs::fixed_plane_value(&crate::dialogs::feature_frame(s, f.component), plane);
+            extra.insert(KEPT_NEUTRAL.into(), kept);
+            None
+        }
+        Some(BendNeutral::Plane { plane }) => crate::dialogs::plane_sel(s, plane),
     };
-    let (Some(x), Some(y), Some(z)) = (eval(&origin[0]), eval(&origin[1]), eval(&origin[2])) else { return };
-    let a = Vec3::new(x, y, z);
-    let Some(t) = unit(Vec3::from(dir.0)) else { return };
-    let Some(n) = unit(plane.x.cross(plane.y)) else { return };
-    let d = (a - plane.origin).dot(n);
-    let e = if d < 0.0 { n * -1.0 } else { n };
-    let Some(u) = unit(e.cross(t)) else { return };
-    extra.insert(RING_DIR.into(), json!([u.x, u.y, u.z]));
-    let Some(r) = ring(app, &DeformBody::new(Op::Bend), inputs, extra) else { return };
-    let (e1, e2) = across(u);
-    k.height = format!("{} mm", round((a - r.zero).dot(u)));
-    k.radius = format!("{} mm", round(d.abs()));
-    k.turn = format!("{} deg", round(e.dot(e2).atan2(e.dot(e1)).to_degrees()));
+    if let Some(input) = input {
+        input.items = pick.into_iter().collect();
+    }
 }
 
 fn round(v: f64) -> f64 {

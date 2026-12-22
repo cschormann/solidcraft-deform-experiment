@@ -4,13 +4,16 @@
 //! ends (dragged along the axis), and at the end a ring with a dot for the twist's angle (dragged
 //! round) or the taper's end size (dragged out from the axis, the end ring shows it).
 //!
-//! Bend: the ring of [`crate::dialogs_deform_body::Ring`] round the centre line, with the bend
-//! axis drawn as its tangent. Its centre dot moves it along the centre line (Ring height), the dot
-//! a quarter turn on sets its radius (Bend radius), and the dot where the axis touches it turns
-//! it (Turn). Each drag writes the dialog's field, as typing there does.
+//! Bend, Interactive: the ring of [`crate::dialogs_deform_body::Ring`] round the centre line, with
+//! the bend axis drawn as its tangent and the neutral plane. The ring's centre dot moves the bend
+//! along the centre line (Bend position), the dot a quarter turn on moves the axis (Axis
+//! distance), the square dot where the axis touches the ring turns it (Turn), and the dot on the
+//! neutral plane's edge moves the plane towards the axis or away (Neutral plane offset). Each drag
+//! writes the dialog's field, as typing there does. Explicit: the picked axis and plane, drawn
+//! alone.
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};
-use crate::dialogs_deform_body::{DeformBody, Op, Range, Ring, range, ring};
+use crate::dialogs_deform_body::{BendMode, DeformBody, Op, Range, Ring, explicit_ring, range, ring};
 use crate::viewport::Proj;
 use cad_values::Vec3;
 use egui::{Pos2, Shape, Stroke, vec2};
@@ -33,13 +36,21 @@ const TWIST_RING: f64 = 1.3;
 fn shown(app: &SolveApp, d: &Dialog) -> Option<Shown> {
     let Kind::DeformBody(k) = &d.kind else { return None };
     if k.op == Op::Bend {
+        if k.mode == BendMode::Explicit {
+            return Some(Shown::Ring(explicit_ring(app, &d.inputs, &d.extra)?, Vec::new()));
+        }
         let r = ring(app, k, &d.inputs, &d.extra)?;
         let quarter = r.u.cross(r.e);
-        let grips = vec![("deform:height", r.centre), ("deform:radius", r.centre + quarter * r.radius), ("deform:turn", r.touch())];
+        let grips = vec![
+            ("deform:position", r.centre),
+            ("deform:distance", r.centre + quarter * r.distance),
+            ("deform:turn", r.touch()),
+            ("deform:offset", offset_grip(&r)),
+        ];
         return Some(Shown::Ring(r, grips));
     }
     let g = range(app, k, &d.inputs, &d.extra)?;
-    let (e1, e2) = crate::dialogs_deform_body::across(g.dir);
+    let (e1, e2) = crate::dialogs_deform_body::ring_across(g.dir);
     let (s, e) = (g.origin + g.dir * g.start, g.origin + g.dir * (g.start + g.length));
     let mut grips = vec![("deform:start", s), ("deform:end", e)];
     match k.op {
@@ -53,6 +64,17 @@ fn shown(app: &SolveApp, d: &Dialog) -> Option<Shown> {
         }
     }
     Some(Shown::Range(g, grips))
+}
+
+/// Where the neutral plane's dot sits: on the plane's edge along the bend axis, clear of the
+/// centre line's dot, on the side away from the ring's own quarter dot.
+fn offset_grip(r: &Ring) -> Vec3 {
+    r.centre + r.e * r.offset - r.t * plane_half_width(r)
+}
+
+/// How far the neutral plane is drawn out from the centre line.
+fn plane_half_width(r: &Ring) -> f64 {
+    r.reach * 1.15
 }
 
 use solidcraft_engine::doc::expr::Kind as ValueKind;
@@ -154,7 +176,7 @@ fn range_handles(
     len: &dyn Fn(f64) -> String,
 ) {
     let t = Tokens::get();
-    let (e1, e2) = crate::dialogs_deform_body::across(g.dir);
+    let (e1, e2) = crate::dialogs_deform_body::ring_across(g.dir);
     let at = |s: f64| g.origin + g.dir * s;
     let pad = 0.15 * (g.bodies.1 - g.bodies.0).abs().max(g.reach);
     let (lo, hi) = (g.bodies.0.min(g.start) - pad, g.bodies.1.max(g.start + g.length) + pad);
@@ -222,6 +244,11 @@ fn range_handles(
     }
 }
 
+/// `v`, or 0 within `near` of it, so a drag comes back to the bodies' middle.
+fn settled(v: f64, near: f64) -> f64 {
+    if v.abs() < near { 0.0 } else { v }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ring_handles(
     ui: &mut egui::Ui,
@@ -235,11 +262,11 @@ fn ring_handles(
 ) {
     let t = Tokens::get();
     let pad = 0.15 * r.span;
-    // The neutral plane: through the centre line, along the bend axis; the layer that keeps its
-    // length. Drawn over the bodies' length and across their reach, faint, so the bend shows
+    // The neutral plane, along the centre line and the bend axis: the layer that keeps its length.
+    // Drawn over the bodies' length and across their reach, faint, so the bend shows
     // through it.
-    let c0 = r.centre - r.u * (r.centre - r.base).dot(r.u);
-    let w = r.reach * 1.15;
+    let c0 = r.base + r.e * r.offset;
+    let w = plane_half_width(r);
     let quad = polyline(proj, [(-pad, -w), (r.span + pad, -w), (r.span + pad, w), (-pad, w)].into_iter().map(|(a, b)| c0 + r.u * a + r.t * b));
     if quad.len() == 4 {
         let fill = egui::Color32::from_rgba_unmultiplied(t.accent.r(), t.accent.g(), t.accent.b(), 40);
@@ -249,24 +276,30 @@ fn ring_handles(
         dashed(painter, &edge, Stroke::new(1.0, t.accent));
     }
     dashed(painter, &polyline(proj, [r.base - r.u * pad, r.base + r.u * (r.span + pad)].into_iter()), thin);
-    painter.add(Shape::line(circle(proj, r.centre, r.e1, r.e2, r.radius), Stroke::new(1.5, t.manipulator)));
+    if !grips.is_empty() {
+        painter.add(Shape::line(circle(proj, r.centre, r.e1, r.e2, r.distance), Stroke::new(1.5, t.manipulator)));
+    }
     // The radius to the touching point, and the bend axis: the ring's tangent there.
     painter.add(Shape::line(polyline(proj, [r.centre, r.touch()].into_iter()), thin));
-    let half = r.reach.max(r.radius) * 1.2;
+    let half = r.reach.max(r.distance) * 1.2;
     painter.add(Shape::line(polyline(proj, [r.touch() - r.t * half, r.touch() + r.t * half].into_iter()), Stroke::new(2.5, t.accent)));
     for (name, w) in grips {
         let Some(p) = grip(ui, painter, proj, name, *w, *name == "deform:turn") else { continue };
         match *name {
-            "deform:height" => {
-                if let Some(s) = crate::canvas::along(proj, p, r.zero, r.u) {
-                    let lo = (r.base - r.zero).dot(r.u);
-                    k.height = len(s.clamp(lo - r.span, lo + 2.0 * r.span));
+            "deform:position" => {
+                if let Some(s) = crate::canvas::along(proj, p, r.middle, r.u) {
+                    k.position = len(settled(s.clamp(-1.5 * r.span, 1.5 * r.span), 0.01 * r.span));
                 }
             }
-            "deform:radius" => {
+            "deform:distance" => {
                 let quarter = r.u.cross(r.e);
                 if let Some(s) = crate::canvas::along(proj, p, r.centre, quarter) {
-                    k.radius = len(s.max(1e-3 * r.span));
+                    k.distance = len(s.max(r.offset + 1e-2 * r.span));
+                }
+            }
+            "deform:offset" => {
+                if let Some(s) = crate::canvas::along(proj, p, r.centre - r.t * plane_half_width(r), r.e) {
+                    k.offset = len(settled(s, 0.03 * r.reach).min(r.distance - 1e-2 * r.span));
                 }
             }
             "deform:turn" => {

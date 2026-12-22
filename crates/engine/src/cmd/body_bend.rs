@@ -2,7 +2,7 @@
 //! it. The radius is the axis's distance from the plane; the reply's `note` gives it.
 
 use serde_json::{Value, json};
-use solidcraft_doc::{AxisRef, BendNeutral, BodyName, Expr, FeatureKind};
+use solidcraft_doc::{AxisRef, BendNeutral, BendRing, BodyName, Expr, FeatureKind};
 
 use super::CommandSpec;
 use super::features::{add_feature, axis_param, mirror_plane, sketch_id};
@@ -21,7 +21,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.bend", "Bend Body
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(
-        "bodies: [body names]; axis: the bend axis line: X|Y|Z, a construction axis, {origin, dir}, {edge: [x,y,z]} (a straight or round edge), {face: [x,y,z]} (a cylinder, cone or torus) or {curve, sketch} (a circle, arc or line of a sketch; a circle's radius is not used); neutral: the neutral plane, parallel to the axis: XY|XZ|YZ, a construction plane, {origin, normal}, {face: [x,y,z]} or {curve, sketch} (a sketch line: the plane through it along the axis); tolerance?: length or expr (default 0.005 mm). The radius is the axis's distance from the neutral plane, and the bend goes towards the axis",
+        "bodies: [body names]; axis: the bend axis line: X|Y|Z, a construction axis, {origin, dir}, {edge: [x,y,z]} (a straight or round edge), {face: [x,y,z]} (a cylinder, cone or torus) or {curve, sketch} (a circle, arc or line of a sketch; a circle's radius is not used); neutral: the neutral plane, parallel to the axis: XY|XZ|YZ, a construction plane, {origin, normal}, {face: [x,y,z]} or {curve, sketch} (a sketch line: the plane through it along the axis); ring: instead of axis and neutral, a bend set round the bodies' own box, which it follows: {direction?: as axis (default the box's longest side), position?: where the body stays put, from its middle (default 0), distance?: the axis from the centre line (default the bodies' length), offset?: the neutral plane from the centre line towards the axis (default 0), turn?: the side the axis is on (default 0)}; tolerance?: length or expr (default 0.005 mm). The radius is the axis's distance from the neutral plane, and the bend goes towards the axis",
     )];
 
 fn bend_body(s: &mut Session, p: &Value) -> Result<Value> {
@@ -37,6 +37,13 @@ fn bend_body(s: &mut Session, p: &Value) -> Result<Value> {
         if s.model.state().body(b).is_none() {
             return Err(bad(cmd, format!("no body `{b}`")));
         }
+    }
+    let tolerance = expr(p, "tolerance").unwrap_or_else(|| Expr::from("0.005 mm"));
+    if let Some(ring) = p.get("ring").filter(|r| !r.is_null()) {
+        if ["axis", "neutral"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
+            return Err(bad(cmd, "give either `ring`, or `axis` and `neutral`"));
+        }
+        return bend_by_ring(s, p, ring, bodies, tolerance);
     }
     // No sketch of its own: a bare name is a construction axis or nothing; a sketch's curve is
     // named with its sketch.
@@ -63,15 +70,57 @@ fn bend_body(s: &mut Session, p: &Value) -> Result<Value> {
     // Checked here, so a plane that is not parallel to the axis is refused in its own words, and
     // the radius it gives is reported.
     let radius = solidcraft_doc::bend_radius(&s.doc, &s.model.state(), s.active_component, &axis, &neutral).map_err(|e| bad(cmd, e.to_string()))?;
-    let tolerance = expr(p, "tolerance").unwrap_or_else(|| Expr::from("0.005 mm"));
     let bodies = bodies.into_iter().map(BodyName::from).collect();
-    let mut out = add_feature(s, p, FeatureKind::BendBody { bodies, axis, neutral: Some(neutral), tolerance })?;
+    let mut out = add_feature(s, p, FeatureKind::BendBody { bodies, axis, neutral: Some(neutral), tolerance, ring: None })?;
+    note_radius(&mut out, radius);
+    Ok(out)
+}
+
+/// The bend set by a ring: its direction and distance are settled here where they are left out,
+/// so a later change of the bodies does not turn the bend.
+fn bend_by_ring(s: &mut Session, p: &Value, ring: &Value, bodies: Vec<String>, tolerance: Expr) -> Result<Value> {
+    let cmd = "body.bend";
+    let given = |k: &str| ring.get(k).filter(|v| !v.is_null());
+    let names: Vec<&str> = bodies.iter().map(String::as_str).collect();
+    let (min, max) =
+        solidcraft_doc::bend_ring_box(&s.doc, &s.model.state(), s.active_component, &names).map_err(|e| bad(cmd, e.to_string()))?;
+    let size = max - min;
+    let axis = match given("direction") {
+        Some(dir) => axis_param(s, 0, &json!({ "axis": dir }), cmd)?,
+        None => AxisRef::World { axis: solidcraft_doc::longest_side(size).into() },
+    };
+    if matches!(axis, AxisRef::SketchLine { sketch: None, .. } | AxisRef::SketchAxis { .. }) {
+        return Err(bad(cmd, "`ring.direction` must be X, Y, Z, a construction axis, {origin, dir}, {edge|face: [x,y,z]} or {curve, sketch}"));
+    }
+    let value = |k: &str, default: Expr| match given(k) {
+        Some(_) => crate::params::req_expr(cmd, ring, k),
+        None => Ok(default),
+    };
+    let dir = solidcraft_doc::bend_direction(&s.doc, &s.model.state(), s.active_component, &axis).map_err(|e| bad(cmd, e.to_string()))?;
+    let along = (size.x * dir.x).abs() + (size.y * dir.y).abs() + (size.z * dir.z).abs();
+    let ring = BendRing {
+        position: value("position", Expr::from("0 mm"))?,
+        distance: value("distance", Expr::new(format!("{along} mm")))?,
+        offset: value("offset", Expr::from("0 mm"))?,
+        turn: value("turn", Expr::from("0 deg"))?,
+    };
+    let length = |e: &Expr| s.doc.eval(&e.to_string(), solidcraft_doc::expr::Kind::Length).map_err(|e| bad(cmd, e.to_string()));
+    let radius = length(&ring.distance)? - length(&ring.offset)?;
+    if !(radius > 1e-6) {
+        return Err(bad(cmd, "the axis distance must be greater than the neutral plane offset"));
+    }
+    let bodies = bodies.into_iter().map(BodyName::from).collect();
+    let mut out = add_feature(s, p, FeatureKind::BendBody { bodies, axis, neutral: None, tolerance, ring: Some(ring) })?;
+    note_radius(&mut out, radius);
+    Ok(out)
+}
+
+fn note_radius(out: &mut Value, radius: f64) {
     if let Some(o) = out.as_object_mut()
         && o.get("note").is_none_or(Value::is_null)
     {
         o.insert("note".into(), Value::String(format!("The neutral radius is {} mm.", solidcraft_doc::expr::round_reported(radius))));
     }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -118,6 +167,41 @@ mod tests {
         run(&mut s, "edit.undo", json!({}));
         let m = solidcraft_kernel::measure(&s.model.state().body("Plate").unwrap().body).unwrap();
         assert!((m.volume - 192.0).abs() < 1e-6 && m.bbox.max.y.abs() < 1e-9, "{:?}", m.bbox);
+    }
+
+    /// A bend set by a ring follows its body: the centre line is the bar's longest side (z) through
+    /// its middle, so after the bar grows from 40 to 60 mm and to twice the width the bend still
+    /// turns about the bar's own middle, along the same side. With the axis at `D` and the neutral
+    /// plane `o` towards it, each slice scales by its mean radius over the neutral one,
+    /// `D / (D - o)`.
+    #[test]
+    fn body_bend_by_a_ring_follows_the_body() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "parameters.add", json!({"name": "L", "expression": "40 mm"}));
+        run(&mut s, "parameters.add", json!({"name": "W", "expression": "20 mm"}));
+        run(&mut s, "solid.box", json!({"corner": [0, -10, 0], "length": "W", "width": 20, "height": "L", "body_name": "Bar"}));
+        let out = run(&mut s, "body.bend", json!({"bodies": ["Bar"], "ring": {"distance": 60, "offset": 5}, "name": "Bend1"}));
+        assert_eq!(out["note"], "The neutral radius is 55 mm.", "{out}");
+        let check = |s: &Session, w: f64, l: f64| {
+            let m = solidcraft_kernel::measure(&s.model.state().body("Bar").unwrap().body).unwrap();
+            let volume = w * 20.0 * l * 60.0 / 55.0;
+            assert!((m.volume - volume).abs() < 1e-3 * volume, "volume {} vs {volume}", m.volume);
+            // Symmetric about the bar's middle, and the ends turn towards the axis (+x).
+            assert!((m.bbox.min.z + m.bbox.max.z - l).abs() < 0.02, "{:?}", m.bbox);
+            assert!(m.bbox.min.x > -0.02 && m.bbox.max.x > w + 1.0, "{:?}", m.bbox);
+        };
+        check(&s, 20.0, 40.0);
+        run(&mut s, "parameters.change", json!({"name": "L", "expression": "60 mm"}));
+        check(&s, 20.0, 60.0);
+        // Wider than it is long: the direction was settled when the bend was made.
+        run(&mut s, "parameters.change", json!({"name": "W", "expression": "70 mm"}));
+        let errors: Vec<String> = s.doc.features.iter().filter_map(|f| s.model.result(f.id).and_then(|res| res.error.clone())).collect();
+        assert!(errors.is_empty(), "{errors:?}");
+        check(&s, 70.0, 60.0);
+        for ring in [json!({"distance": 5, "offset": 5}), json!({"direction": "Nope"})] {
+            assert!(s.execute("body.bend", &json!({"bodies": ["Bar"], "ring": ring})).is_err(), "accepted {ring}");
+        }
+        assert!(s.execute("body.bend", &json!({"bodies": ["Bar"], "axis": "Z", "ring": {}})).is_err(), "axis and ring together");
     }
 
     /// A sketch attaches to the far end of the bent plate (turned by phi = 20/R about the axis)

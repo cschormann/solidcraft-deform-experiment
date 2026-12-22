@@ -1062,6 +1062,27 @@ pub enum ScaleAbout {
     Pick { at: GeoRef },
 }
 
+/// A bend set by a ring round the bodies instead of by an axis and a neutral plane
+/// ([`FeatureKind::BendBody`], whose `axis` then gives only the ring's direction): a centre line
+/// along that direction through the middle of the bodies' box, worked out from the bodies the bend
+/// takes on every evaluation, so the bend follows them. [`crate::bend_ring`] works out the bend.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+pub struct BendRing {
+    /// Where the body stays put, along the centre line from the bodies' middle.
+    #[walk(length = "Bend position")]
+    pub position: Expr,
+    /// How far the bend axis lies from the centre line.
+    #[walk(length = "Axis distance")]
+    pub distance: Expr,
+    /// How far the neutral plane lies from the centre line, towards the axis.
+    #[walk(length = "Neutral plane offset")]
+    pub offset: Expr,
+    /// Which side of the centre line the axis is on, round it from its first cross direction
+    /// ([`crate::ring_across`]).
+    #[walk(angle = "Turn")]
+    pub turn: Expr,
+}
+
 /// The surface whose lengths a bend keeps ([`FeatureKind::BendBody`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -4389,6 +4410,9 @@ pub enum FeatureKind {
         neutral: Option<BendNeutral>,
         #[walk(length = "Tolerance")]
         tolerance: Expr,
+        /// The bend's ring; `axis` is then the ring's direction, and `neutral` is not used.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ring: Option<BendRing>,
     },
     /// Twist bodies about an axis (`body.twist`): from the point `start` along `axis` from the
     /// axis's own origin, each slice square to the axis turns about it by an angle growing to

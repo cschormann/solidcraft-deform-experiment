@@ -6,6 +6,7 @@ use crate::dialogs::{self, Dialog, Kind};
 use crate::scenario::Harness;
 use serde_json::{Value, json};
 use solidcraft_engine::Sel;
+use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::doc::FeatureKind;
 
 /// A 20 × 20 × 40 box from z 0 to 40, named `Bar`, centred on the Z axis.
@@ -115,35 +116,111 @@ fn the_three_make_their_features_and_reopen_with_their_values() {
     assert_eq!(k.scale, "0.8");
 }
 
-/// Bend from the ring alone: the bar's longest side (Z) is the centre line, the ring sits half way
-/// up (z 20) with the bar's length (40) as its radius, touching at +X; the axis is its tangent
-/// there (along Y through (40, 0, 20)), the neutral plane the YZ plane through the centre line.
-/// Edit Feature opens on the same ring, and a picked direction turns the centre line.
+fn bend(d: &mut Dialog) -> &mut crate::dialogs_deform_body::DeformBody {
+    let Kind::DeformBody(k) = &mut d.kind else { panic!("deform dialog") };
+    k
+}
+
+fn frame_of(h: &Harness, d: &Dialog) -> crate::dialogs_deform_body::BendFrame {
+    let Kind::DeformBody(k) = &d.kind else { panic!("deform dialog") };
+    crate::dialogs_deform_body::bend_frame(&h.app, k, &d.inputs, &d.extra).expect("a bend")
+}
+
+/// The same bend: the same axis line, neutral plane and side.
+fn same_bend(a: &crate::dialogs_deform_body::BendFrame, b: &crate::dialogs_deform_body::BendFrame) -> bool {
+    let near = |v: cad_values::Vec3| v.length() < 1e-5;
+    near(a.towards - b.towards) && near(a.axis.cross(b.axis)) && (a.radius - b.radius).abs() < 1e-5 && near((a.origin - b.origin).cross(a.axis))
+}
+
+/// Interactive Bend: the bar's longest side (Z) is the centre line through its middle, the axis
+/// its length (40) from it. The command keeps the ring's values, Edit Feature opens on them, and
+/// the ring follows the bar when it grows.
 #[test]
-fn bend_runs_from_the_ring_and_reopens_on_it() {
+fn bend_runs_from_the_ring_and_follows_the_body() {
     let mut h = bar();
     let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
     let p = params(&h, &d);
-    let close = |v: &Value, want: [f64; 3]| {
-        let a: Vec<f64> = v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
-        a.iter().zip(want).all(|(x, w)| (x - w).abs() < 1e-9)
-    };
-    assert!(close(&p["axis"]["origin"], [40.0, 0.0, 20.0]) && close(&p["axis"]["dir"], [0.0, 1.0, 0.0]), "{p}");
-    assert!(close(&p["neutral"]["origin"], [0.0, 0.0, 20.0]) && close(&p["neutral"]["normal"], [1.0, 0.0, 0.0]), "{p}");
-    let Kind::DeformBody(k) = &mut d.kind else { panic!("deform dialog") };
-    (k.height, k.radius, k.turn) = ("10 mm".into(), "60 mm".into(), "90 deg".into());
+    assert_eq!(p["ring"], json!({"direction": "Z", "position": "0 mm", "distance": "40 mm", "offset": "0 mm", "turn": "0 deg"}));
+    assert!(p.get("axis").is_none() && p.get("neutral").is_none(), "{p}");
+    let k = bend(&mut d);
+    (k.position, k.distance, k.offset, k.turn) = ("5 mm".into(), "60 mm".into(), "4 mm".into(), "90 deg".into());
+    // Turned a quarter from X the axis is at +Y; the plane is 4 mm towards it.
+    let f = frame_of(&h, &d);
+    assert!((f.origin - cad_values::Vec3::new(0.0, 4.0, 25.0)).length() < 1e-9 && (f.radius - 56.0).abs() < 1e-9, "{f:?}");
     dialogs::run_dialog(&mut h.app, &d).expect("bend runs");
     let id = h.app.session.doc.features.iter().find(|f| matches!(f.kind, FeatureKind::BendBody { .. })).unwrap().id;
+    // The bar grows to 60: the bend stays 5 mm above its middle, now z 35, where nothing moves.
+    let old = h.app.session.doc.features[0].id;
+    h.app
+        .run(
+            "timeline.redefine",
+            json!({"feature": old, "command": "solid.box", "params": {"corner": [-10, -10, 0], "length": 20, "width": 20, "height": 60, "body_name": "Bar"}}),
+        )
+        .unwrap();
     // Edit Feature shows the model before the bend: roll back as it does.
     h.app.run("timeline.rollback", json!({"feature": id})).ok();
     let again = dialogs::for_feature(&h.app, id, None).expect("bend reopens");
     let Kind::DeformBody(k) = &again.kind else { panic!("deform dialog") };
-    assert_eq!((k.height.as_str(), k.radius.as_str(), k.turn.as_str()), ("10 mm", "60 mm", "90 deg"));
-    // A picked direction: the centre line along X, the ring half way along the bar's 20 mm.
-    let h = bar();
-    let d = dialog(&h, "body.bend", vec![vec![body("Bar")], vec![axis("X")]]);
+    assert_eq!((k.position.as_str(), k.distance.as_str(), k.offset.as_str(), k.turn.as_str()), ("5 mm", "60 mm", "4 mm", "90 deg"));
+    assert_eq!(again.inputs[1].items, vec![axis("Z")]);
+}
+
+/// Explicit Bend takes the axis and neutral plane picked, as references, and reopens on them.
+#[test]
+fn an_explicit_bend_takes_its_picks_and_reopens_on_them() {
+    use crate::dialogs_deform_body::{BendMode, bend_mode, switch_mode};
+    let mut h = bar();
+    h.app.run("construct.axis.two_points", json!({"a": {"point": [50, 0, 20]}, "b": {"point": [50, 10, 20]}, "name": "Pin"})).unwrap();
+    let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
+    switch_mode(&h.app, &mut d, BendMode::Explicit);
+    assert_eq!(d.inputs.iter().map(|i| i.label).collect::<Vec<_>>(), ["Bodies", "Axis", "Neutral plane"]);
+    d.inputs[1].items = vec![axis("Pin")];
+    d.inputs[2].items = vec![Sel::Plane { name: "YZ".into(), feature: None }];
+    let f = frame_of(&h, &d);
+    assert!((f.radius - 50.0).abs() < 1e-9 && (f.origin - cad_values::Vec3::new(0.0, 0.0, 20.0)).length() < 1e-9, "{f:?}");
     let p = params(&h, &d);
-    assert!(close(&p["neutral"]["origin"], [0.0, 0.0, 20.0]), "{p}");
+    assert_eq!((&p["axis"], &p["neutral"]), (&json!("Pin"), &json!("YZ")));
+    dialogs::run_dialog(&mut h.app, &d).expect("bend runs");
+    let id = h.app.session.doc.features.iter().find(|f| matches!(f.kind, FeatureKind::BendBody { .. })).unwrap().id;
+    h.app.run("timeline.rollback", json!({"feature": id})).ok();
+    let again = dialogs::for_feature(&h.app, id, None).expect("bend reopens");
+    assert_eq!(bend_mode(&again), Some(BendMode::Explicit));
+    assert!(matches!(&again.inputs[1].items[..], [Sel::Axis { .. }]) && matches!(&again.inputs[2].items[..], [Sel::Plane { .. }]), "{:?}", again.inputs);
+    assert!(same_bend(&f, &frame_of(&h, &again)));
+}
+
+/// Switching the mode keeps the bend as it is, both ways; the picks of Explicit come back while the
+/// bend is still theirs, and give way to a ring changed since.
+#[test]
+fn switching_the_bend_mode_carries_the_bend_over() {
+    use crate::dialogs_deform_body::{BendMode, switch_mode};
+    let mut h = bar();
+    h.app.run("construct.axis.two_points", json!({"a": {"point": [-45, 0, 12]}, "b": {"point": [-45, 10, 12]}, "name": "Pin"})).unwrap();
+    let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
+    let k = bend(&mut d);
+    (k.position, k.distance, k.offset, k.turn) = ("5 mm".into(), "60 mm".into(), "4 mm".into(), "30 deg".into());
+    let f = frame_of(&h, &d);
+    switch_mode(&h.app, &mut d, BendMode::Explicit);
+    assert!(same_bend(&f, &frame_of(&h, &d)), "to Explicit");
+    params(&h, &d);
+    switch_mode(&h.app, &mut d, BendMode::Interactive);
+    assert!(same_bend(&f, &frame_of(&h, &d)), "and back");
+    // From picks to the ring: the axis 45 mm away on the other side, a plane 10 mm off the middle.
+    switch_mode(&h.app, &mut d, BendMode::Explicit);
+    d.inputs[1].items = vec![axis("Pin")];
+    d.inputs[2].items = vec![Sel::Plane { name: "YZ".into(), feature: None }];
+    let f = frame_of(&h, &d);
+    switch_mode(&h.app, &mut d, BendMode::Interactive);
+    let g = frame_of(&h, &d);
+    assert!(same_bend(&f, &g), "{f:?} {g:?}");
+    assert_eq!(bend(&mut d).distance, "45 mm");
+    switch_mode(&h.app, &mut d, BendMode::Explicit);
+    assert_eq!(d.inputs[1].items, vec![axis("Pin")]);
+    switch_mode(&h.app, &mut d, BendMode::Interactive);
+    bend(&mut d).distance = "70 mm".into();
+    let f = frame_of(&h, &d);
+    switch_mode(&h.app, &mut d, BendMode::Explicit);
+    assert!(d.inputs[1].items.is_empty() && same_bend(&f, &frame_of(&h, &d)));
 }
 
 #[test]
@@ -199,11 +276,10 @@ fn a_sketch_on_a_face_survives_a_twist_over_part_of_the_body() {
 #[test]
 fn the_fast_bend_preview_matches_the_kernel() {
     use cad_values::Vec3;
-    use solidcraft_engine::geom::prelude::*;
     let mut h = bar();
     let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
     if let Kind::DeformBody(k) = &mut d.kind {
-        (k.height, k.radius, k.turn) = ("10 mm".into(), "60 mm".into(), "30 deg".into());
+        (k.position, k.distance, k.offset, k.turn) = ("-10 mm".into(), "64 mm".into(), "4 mm".into(), "30 deg".into());
     }
     let Kind::DeformBody(k) = &d.kind else { panic!("deform dialog") };
     let frame = crate::dialogs_deform_body::bend_frame(&h.app, k, &d.inputs, &d.extra).expect("a bend");
@@ -243,7 +319,7 @@ fn a_bend_shows_at_once_and_a_refused_one_stays_shown() {
     let set = |h: &mut Harness, radius: &str| {
         let d = h.app.dialog.as_mut().expect("the dialog");
         let Kind::DeformBody(k) = &mut d.kind else { panic!("deform dialog") };
-        k.radius = radius.into();
+        k.distance = radius.into();
     };
     let settle = |h: &mut Harness| {
         for _ in 0..40 {

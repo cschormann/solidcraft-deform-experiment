@@ -31695,7 +31695,9 @@ mod shaft_spline;
 pub use shaft_spline::{shaft_radius_at, spline_start_at};
 #[path = "eval_surface.rs"]
 mod surface;
-pub use surface::{bend_radius, refined_symmetric_uses_half_walls};
+pub use surface::{
+    BendRingAt, bend_direction, bend_radius, bend_ring, bend_ring_box, longest_side, refined_symmetric_uses_half_walls, ring_across,
+};
 #[path = "eval_tab_slot.rs"]
 pub(crate) mod tab_slot;
 

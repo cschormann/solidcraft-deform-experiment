@@ -17,15 +17,22 @@
     "ui.deform_body.formula": "Formula in u",
     "ui.deform_body.formula_hint": "optional, e.g. (2*u - 1)^3",
     "ui.deform_body.tolerance": "Tolerance",
-    "ui.deform_body.bend_hint": "Drag the ring in the view: along the body to move the bend, its edge to set the radius, the dot where the axis touches it to turn the bend. Pick a direction to align the ring to something other than the body's longest side.",
+    "ui.deform_body.bend_hint": "Drag in the view: the centre dot slides the bend along the body, the dot on the ring moves the axis, the square dot where the axis touches the ring turns it, and the one on the plane's edge moves the neutral plane. The bend follows the body when it changes.",
     "ui.deform_body.pick_bodies": "Select the bodies to deform",
     "ui.deform_body.pick_axis": "Select an axis",
     "ui.deform_body.give_range": "Give Start and Length: the bodies' extent along this axis is not known",
-    "ui.deform_body.height": "Ring height",
-    "ui.deform_body.height_auto": "middle of the bodies",
-    "ui.deform_body.radius": "Bend radius",
-    "ui.deform_body.radius_auto": "the bodies' length",
     "ui.deform_body.turn": "Turn",
-    "ui.deform_body.ring": "The ring needs the bodies and a bend radius above zero"
+    "ui.deform_body.ring": "The axis must lie beyond the neutral plane: make the axis distance greater than the plane's offset",
+    "ui.deform_body.explicit_hint": "Pick the bend axis and a neutral plane parallel to it. The bend goes towards the axis.",
+    "ui.deform_body.kept_hint": "The bend uses the axis and plane it has now. Pick an axis or a plane to replace either.",
+    "ui.deform_body.mode": "Mode",
+    "ui.deform_body.mode_interactive": "Interactive",
+    "ui.deform_body.mode_explicit": "Explicit",
+    "ui.deform_body.position": "Bend position",
+    "ui.deform_body.distance": "Axis distance",
+    "ui.deform_body.distance_auto": "the bodies' length",
+    "ui.deform_body.offset": "Neutral plane offset",
+    "ui.deform_body.radius_note": "Bend radius: {radius}",
+    "ui.deform_body.pick_neutral": "Select a neutral plane"
   }
 }

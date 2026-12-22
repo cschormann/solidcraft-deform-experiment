@@ -117,6 +117,119 @@ pub(super) fn eval_refined_weld(
     Ok(())
 }
 
+/// Two directions square to the unit direction `u` and to each other, fixed by `u` alone, so a
+/// ring's turn keeps its meaning while the bodies change.
+#[must_use]
+pub fn ring_across(u: Vec3) -> (Vec3, Vec3) {
+    let seed = if u.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+    let v = seed - u * seed.dot(u);
+    let e1 = v * (1.0 / v.length());
+    (e1, u.cross(e1))
+}
+
+/// A [`crate::BendRing`] worked out round the bodies' box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BendRingAt {
+    /// The middle of the box, on the centre line, and the line's unit direction.
+    pub middle: Vec3,
+    pub along: Vec3,
+    /// The point of the centre line where the bend sits.
+    pub centre: Vec3,
+    /// From the centre line square to it towards the bend axis, and the axis's own direction
+    /// (`along` x `towards`).
+    pub towards: Vec3,
+    pub axis_dir: Vec3,
+    /// A point of the bend axis, and one of the neutral plane (whose normal is `towards`).
+    pub axis: Vec3,
+    pub neutral: Vec3,
+    /// The axis's distance from the neutral plane.
+    pub radius: f64,
+}
+
+/// The bend of a ring along `dir` round the box `(min, max)`: `position`, `distance`, `offset`
+/// (mm) and `turn` (radians) as [`crate::BendRing`] keeps them.
+///
+/// # Errors
+///
+/// No direction, or an axis not beyond the neutral plane.
+pub fn bend_ring((min, max): (Vec3, Vec3), dir: Vec3, position: f64, distance: f64, offset: f64, turn: f64) -> Result<BendRingAt> {
+    let l = dir.length();
+    if !(l.is_finite() && l > 1e-12) {
+        return Err(DocError::Invalid("Bend: the ring needs a direction".into()));
+    }
+    let along = dir * (1.0 / l);
+    let radius = distance - offset;
+    if !(radius.is_finite() && radius > 1e-6) {
+        return Err(DocError::Invalid("Bend: the axis distance must be greater than the neutral plane offset".into()));
+    }
+    let middle = (min + max) * 0.5;
+    let (e1, e2) = ring_across(along);
+    let (sin, cos) = cad_geom::det::sin_cos(turn);
+    let towards = e1 * cos + e2 * sin;
+    let centre = middle + along * position;
+    Ok(BendRingAt {
+        middle,
+        along,
+        centre,
+        towards,
+        axis_dir: along.cross(towards),
+        axis: centre + towards * distance,
+        neutral: centre + towards * offset,
+        radius,
+    })
+}
+
+/// The side a ring left without a direction runs along: the box's longest, Z before Y before X.
+#[must_use]
+pub fn longest_side(size: Vec3) -> &'static str {
+    if size.z >= size.x && size.z >= size.y {
+        "Z"
+    } else if size.y >= size.x {
+        "Y"
+    } else {
+        "X"
+    }
+}
+
+/// The direction (unit) a [`crate::BendRing`] whose `axis` is `axis` runs along.
+///
+/// # Errors
+///
+/// A pick that cannot be found.
+pub fn bend_direction(doc: &Document, st: &ModelState, component: u64, axis: &crate::AxisRef) -> Result<Vec3> {
+    let (vals, _) = doc.param_values();
+    let d = bend_axis(doc, &vals, st, component, axis)?.1;
+    let l = d.length();
+    if l > 1e-12 { Ok(d * (1.0 / l)) } else { Err(DocError::Invalid("Bend: the ring needs a direction".into())) }
+}
+
+/// The box round `bodies` in component `component`'s frame, from their exact shapes: where a
+/// [`crate::BendRing`] finds its centre line.
+///
+/// # Errors
+///
+/// A body that is not in the model, or a kernel that cannot measure one.
+pub fn bend_ring_box(doc: &Document, st: &ModelState, component: u64, bodies: &[&str]) -> Result<(Vec3, Vec3)> {
+    let to_component = crate::mat_inverse(&doc.component_transform(component))
+        .ok_or_else(|| DocError::Invalid("Bend: the component's placement cannot be inverted".into()))?;
+    let mut out = solidcraft_geom::Aabb3::EMPTY;
+    for name in bodies {
+        let mb = st.body(name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
+        let world = doc.component_transform(doc.model_body_component(mb));
+        let world = doc.model_body_offset(mb).map(|o| crate::mat_mul(&world, o)).unwrap_or(world);
+        let m = crate::mat_mul(&to_component, &world);
+        let b = mb.body.exact_bounds()?;
+        for i in 0..8 {
+            let pick = |bit: usize, lo: f64, hi: f64| if i & bit == 0 { lo } else { hi };
+            out.add(crate::apply_point(&m, Vec3::new(pick(1, b.min.x, b.max.x), pick(2, b.min.y, b.max.y), pick(4, b.min.z, b.max.z))));
+        }
+    }
+    if bodies.is_empty() {
+        return Err(DocError::Invalid("Bend: no bodies to bend".into()));
+    }
+    Ok((out.min, out.max))
+}
+
 /// A bend's axis line and its neutral plane (origin, normal, `true`) or neutral line (origin,
 /// direction, `false`) in component `component`'s frame, as `axis` and `neutral` pick them: a
 /// circle or arc of a sketch gives its own axis, a line of a sketch the line itself.
@@ -128,7 +241,25 @@ pub(crate) fn bend_axis_and_neutral(
     axis: &crate::AxisRef,
     neutral: &crate::BendNeutral,
 ) -> Result<(Vec3, Vec3, (Vec3, Vec3, bool))> {
-    let (axis_origin, axis_dir) = match axis {
+    let (axis_origin, axis_dir) = bend_axis(doc, vals, st, component, axis)?;
+    let neutral = match neutral {
+        crate::BendNeutral::Plane { plane } => {
+            let pl = doc.resolve_plane_in(vals, plane, 0, component, Some(st))?;
+            (pl.origin, pl.normal(), true)
+        }
+        crate::BendNeutral::SketchLine { sketch, curve } => {
+            let solved = super::require_sketch(doc, st, *sketch, "sketch")?;
+            let (o, d) = sketch_line_world(&sketch_in_feature_frame(doc, solved, component)?, curve)?;
+            (o, d, false)
+        }
+    };
+    Ok((axis_origin, axis_dir, neutral))
+}
+
+/// A bend's axis line (a point and a direction), or its ring's direction, in component
+/// `component`'s frame.
+fn bend_axis(doc: &Document, vals: &BTreeMap<String, Value>, st: &ModelState, component: u64, axis: &crate::AxisRef) -> Result<(Vec3, Vec3)> {
+    Ok(match axis {
         crate::AxisRef::World { axis } => match axis.to_ascii_uppercase().as_str() {
             "X" => (Vec3::ZERO, Vec3::X),
             "Y" => (Vec3::ZERO, Vec3::Y),
@@ -154,19 +285,7 @@ pub(crate) fn bend_axis_and_neutral(
                 "Bend: the axis must be a world axis, a construction axis, a circle, arc or line of a sketch, a round or straight edge, a round face or a line".into(),
             ));
         }
-    };
-    let neutral = match neutral {
-        crate::BendNeutral::Plane { plane } => {
-            let pl = doc.resolve_plane_in(vals, plane, 0, component, Some(st))?;
-            (pl.origin, pl.normal(), true)
-        }
-        crate::BendNeutral::SketchLine { sketch, curve } => {
-            let solved = super::require_sketch(doc, st, *sketch, "sketch")?;
-            let (o, d) = sketch_line_world(&sketch_in_feature_frame(doc, solved, component)?, curve)?;
-            (o, d, false)
-        }
-    };
-    Ok((axis_origin, axis_dir, neutral))
+    })
 }
 
 /// The neutral radius of a bend round `axis` keeping lengths on `neutral` in component
@@ -1382,7 +1501,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             stays_a_surface(st, *stays_surface);
             Ok(())
         }
-        FeatureKind::BendBody { bodies, axis, neutral, tolerance } => {
+        FeatureKind::BendBody { bodies, axis, neutral, tolerance, ring } => {
             let tol = val(vals, tolerance, Kind::Length)?;
             if !(tol.is_finite() && tol > 0.0) {
                 return Err(DocError::Invalid("Bend: the tolerance must be above zero".into()));
@@ -1390,12 +1509,24 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             if bodies.is_empty() {
                 return Err(DocError::Invalid("Bend: no bodies to bend".into()));
             }
-            let Some(neutral) = neutral else {
+            let (axis_origin, axis_dir, neutral) = if let Some(ring) = ring {
+                let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
+                let at = bend_ring(
+                    bend_ring_box(doc, st, f.component, &names)?,
+                    bend_axis(doc, vals, st, f.component, axis)?.1,
+                    val(vals, &ring.position, Kind::Length)?,
+                    val(vals, &ring.distance, Kind::Length)?,
+                    val(vals, &ring.offset, Kind::Length)?,
+                    val(vals, &ring.turn, Kind::Angle)?,
+                )?;
+                (at.axis, at.axis_dir, (at.neutral, at.towards, true))
+            } else if let Some(neutral) = neutral {
+                bend_axis_and_neutral(doc, vals, st, f.component, axis, neutral)?
+            } else {
                 return Err(DocError::Invalid(
                     "Bend: this bend was saved before the axis set the radius: pick its axis line and neutral plane again".into(),
                 ));
             };
-            let (axis_origin, axis_dir, neutral) = bend_axis_and_neutral(doc, vals, st, f.component, axis, neutral)?;
             let comp_world = doc.component_transform(f.component);
             for name in bodies {
                 let i = st.bodies.iter().position(|b| &b.name == name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
