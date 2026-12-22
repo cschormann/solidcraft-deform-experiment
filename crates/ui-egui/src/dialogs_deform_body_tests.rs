@@ -53,46 +53,46 @@ fn twist_and_taper_run_round_the_body_without_an_axis() {
     }
 }
 
-/// Switching Twist's mode: Explicit starts on the line through the middle, a picked axis takes its
-/// place, and Interactive places its axis on that one. The insets stay as they are throughout,
-/// and Taper's own pick stays the last one.
+/// Each mode has its own values and picks while the dialog is open: Explicit starts from the
+/// defaults with no axis, and either comes back as it was left. Only the one shown is sent.
 #[test]
-fn switching_the_axis_mode_keeps_the_range_and_the_direction() {
-    use crate::dialogs_deform_body::{BendMode, range, switch_mode};
+fn each_mode_keeps_its_own_values() {
+    use crate::dialogs_deform_body::{BendMode, switch_mode};
     let mut h = bar();
     h.app.run("construct.axis.two_points", json!({"a": {"point": [10, 10, 0]}, "b": {"point": [10, 0, 0]}, "name": "Pin"})).unwrap();
     let mut d = dialog(&h, "body.taper", vec![vec![body("Bar")]]);
-    (bend(&mut d).start, bend(&mut d).end) = ("5 mm".into(), "8 mm".into());
+    let k = bend(&mut d);
+    (k.start, k.end, k.scale, k.tolerance) = ("5 mm".into(), "8 mm".into(), "0.7".into(), "0.02 mm".into());
+    k.place = ["4 mm", "0 mm", "10 deg", "0 deg"].map(Into::into);
+    d.inputs[1].items = vec![axis("Z")];
     d.inputs[2].items = vec![axis("X")];
-    let at = |h: &Harness, d: &Dialog| {
-        let Kind::DeformBody(k) = &d.kind else { panic!("deform dialog") };
-        let g = range(&h.app, k, &d.inputs, &d.extra).expect("a range");
-        (g.origin + g.dir * g.start, g.origin + g.dir * (g.start + g.length))
-    };
-    let near = |a: cad_values::Vec3, b: [f64; 3]| (a - cad_values::Vec3::new(b[0], b[1], b[2])).length() < 1e-9;
-    let (a, b) = at(&h, &d);
-    assert!(near(a, [0.0, 0.0, 5.0]) && near(b, [0.0, 0.0, 32.0]), "{a:?} {b:?}");
-    switch_mode(&h.app, &mut d, BendMode::Explicit);
+    let interactive = params(&h, &d);
+
+    switch_mode(&mut d, BendMode::Explicit);
     assert_eq!(d.inputs.iter().map(|i| i.label).collect::<Vec<_>>(), ["Bodies", "Axis", "Scale only along (optional)"]);
-    assert_eq!(d.inputs[2].items, vec![axis("X")]);
-    let (a, b) = at(&h, &d);
-    assert!(near(a, [0.0, 0.0, 5.0]) && near(b, [0.0, 0.0, 32.0]), "{a:?} {b:?}");
-    assert!(params(&h, &d)["axis"].is_object());
-    // Along -Y at x 10, on the bar's bottom edge.
+    assert!(d.inputs[1].items.is_empty() && d.inputs[2].items.is_empty());
+    assert!(dialogs::apply_commands(&h.app, &d).is_err(), "no axis picked, nothing to do");
     d.inputs[1].items = vec![axis("Pin")];
-    let (a, b) = at(&h, &d);
-    assert!(near(a, [10.0, 5.0, 0.0]) && near(b, [10.0, -2.0, 0.0]), "{a:?} {b:?}");
-    assert_eq!((&params(&h, &d)["axis"], &params(&h, &d)["range"]), (&json!("Pin"), &json!({"start": "5 mm", "end": "8 mm"})));
-    switch_mode(&h.app, &mut d, BendMode::Interactive);
-    let (a, b) = at(&h, &d);
-    assert!(near(a, [10.0, 5.0, 0.0]) && near(b, [10.0, -2.0, 0.0]), "{a:?} {b:?}");
+    let p = params(&h, &d);
+    assert_eq!((&p["axis"], &p["range"], &p["scale"]), (&json!("Pin"), &json!({"start": "0 mm", "end": "0 mm"}), &json!("0.5")));
+    assert!(p.get("direction").is_none_or(Value::is_null), "{p}");
+    assert_eq!((&p["bodies"], &p["tolerance"]), (&json!(["Bar"]), &json!("0.02 mm")), "both modes share these");
+    bend(&mut d).scale = "0.6".into();
+    let explicit = params(&h, &d);
+
+    for _ in 0..2 {
+        switch_mode(&mut d, BendMode::Interactive);
+        assert_eq!(params(&h, &d), interactive);
+        switch_mode(&mut d, BendMode::Explicit);
+        assert_eq!(params(&h, &d), explicit);
+    }
 }
 
-/// A placed axis: moved and tilted from the bar's middle, sent as its placement, kept when the
-/// dialog reopens and through Explicit and back; one put back to 0 sends none.
+/// A placed axis: moved and tilted from the bar's middle, sent as its placement and kept when the
+/// dialog reopens.
 #[test]
 fn a_placed_axis_reopens_and_keeps_its_place() {
-    use crate::dialogs_deform_body::{BendMode, range, switch_mode};
+    use crate::dialogs_deform_body::range;
     let mut h = bar();
     h.app.run("parameters.add", json!({"name": "S", "expression": "6 mm"})).unwrap();
     let mut d = dialog(&h, "body.twist", vec![vec![body("Bar")]]);
@@ -112,15 +112,8 @@ fn a_placed_axis_reopens_and_keeps_its_place() {
     assert!((o - cad_values::Vec3::new(6.0, 2.0, 20.0)).length() < 1e-9 && (u - cad_values::Vec3::new(0.0, -sin, cos)).length() < 1e-9, "{o:?} {u:?}");
     dialogs::run_dialog(&mut h.app, &d).expect("the twist runs");
     let id = h.app.session.doc.features.last().unwrap().id;
-    let mut d = dialogs::for_feature(&h.app, id, None).expect("twist reopens");
+    let d = dialogs::for_feature(&h.app, id, None).expect("twist reopens");
     assert_eq!(params(&h, &d)["range"]["placement"], sent);
-    h.app.run("edit.undo", json!({})).unwrap();
-    for mode in [BendMode::Explicit, BendMode::Interactive] {
-        switch_mode(&h.app, &mut d, mode);
-        let (p, v) = line(&h, &d);
-        assert!((p - o).cross(u).length() < 1e-6 && v.dot(u) > 1.0 - 1e-9, "{mode:?}: {p:?} {v:?}");
-    }
-    assert_eq!(params(&h, &d)["range"]["placement"], sent, "the same line keeps its values");
 }
 
 /// A twist made by the command with a start and a length opens as the same range measured from
@@ -248,7 +241,7 @@ fn an_explicit_bend_takes_its_picks_and_reopens_on_them() {
     let mut h = bar();
     h.app.run("construct.axis.two_points", json!({"a": {"point": [50, 0, 20]}, "b": {"point": [50, 10, 20]}, "name": "Pin"})).unwrap();
     let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
-    switch_mode(&h.app, &mut d, BendMode::Explicit);
+    switch_mode(&mut d, BendMode::Explicit);
     assert_eq!(d.inputs.iter().map(|i| i.label).collect::<Vec<_>>(), ["Bodies", "Axis", "Neutral plane"]);
     d.inputs[1].items = vec![axis("Pin")];
     d.inputs[2].items = vec![Sel::Plane { name: "YZ".into(), feature: None }];
@@ -265,38 +258,25 @@ fn an_explicit_bend_takes_its_picks_and_reopens_on_them() {
     assert!(same_bend(&f, &frame_of(&h, &again)));
 }
 
-/// Switching the mode keeps the bend as it is, both ways; the picks of Explicit come back while the
-/// bend is still theirs, and give way to a ring changed since.
+/// Bend's ring and its picked axis and plane are each kept while the other mode is shown.
 #[test]
-fn switching_the_deform_mode_carries_the_bend_over() {
+fn a_bend_keeps_its_ring_and_its_picks_apart() {
     use crate::dialogs_deform_body::{BendMode, switch_mode};
     let mut h = bar();
     h.app.run("construct.axis.two_points", json!({"a": {"point": [-45, 0, 12]}, "b": {"point": [-45, 10, 12]}, "name": "Pin"})).unwrap();
     let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
     let k = bend(&mut d);
     (k.position, k.distance, k.offset, k.turn) = ("5 mm".into(), "60 mm".into(), "4 mm".into(), "30 deg".into());
-    let f = frame_of(&h, &d);
-    switch_mode(&h.app, &mut d, BendMode::Explicit);
-    assert!(same_bend(&f, &frame_of(&h, &d)), "to Explicit");
-    params(&h, &d);
-    switch_mode(&h.app, &mut d, BendMode::Interactive);
-    assert!(same_bend(&f, &frame_of(&h, &d)), "and back");
-    // From picks to the ring: the axis 45 mm away on the other side, a plane 10 mm off the middle.
-    switch_mode(&h.app, &mut d, BendMode::Explicit);
+    let ring = params(&h, &d);
+    switch_mode(&mut d, BendMode::Explicit);
+    assert!(dialogs::apply_commands(&h.app, &d).is_err(), "nothing picked");
     d.inputs[1].items = vec![axis("Pin")];
     d.inputs[2].items = vec![Sel::Plane { name: "YZ".into(), feature: None }];
-    let f = frame_of(&h, &d);
-    switch_mode(&h.app, &mut d, BendMode::Interactive);
-    let g = frame_of(&h, &d);
-    assert!(same_bend(&f, &g), "{f:?} {g:?}");
-    assert_eq!(bend(&mut d).distance, "45 mm");
-    switch_mode(&h.app, &mut d, BendMode::Explicit);
-    assert_eq!(d.inputs[1].items, vec![axis("Pin")]);
-    switch_mode(&h.app, &mut d, BendMode::Interactive);
-    bend(&mut d).distance = "70 mm".into();
-    let f = frame_of(&h, &d);
-    switch_mode(&h.app, &mut d, BendMode::Explicit);
-    assert!(d.inputs[1].items.is_empty() && same_bend(&f, &frame_of(&h, &d)));
+    let picked = params(&h, &d);
+    switch_mode(&mut d, BendMode::Interactive);
+    assert_eq!(params(&h, &d), ring);
+    switch_mode(&mut d, BendMode::Explicit);
+    assert_eq!(params(&h, &d), picked);
 }
 
 #[test]
@@ -493,12 +473,52 @@ fn the_axis_gizmo_goes_at_a_click_elsewhere_and_the_axis_resets() {
         run(&mut h, away.clone());
         assert_eq!(state(&mut h), (false, unplaced.clone()), "{away}");
     }
+    // Another handle puts it away as well, clicked or dragged, and a click there picks nothing.
+    run(&mut h, on_axis.clone());
+    run(&mut h, json!({"click": {"handle": "deform:end"}}));
+    assert_eq!(state(&mut h), (false, unplaced.clone()));
+    run(&mut h, json!({"click": {"handle": "deform:end"}}));
+    assert_eq!(state(&mut h), (false, unplaced.clone()), "without the gizmo too");
+    assert_eq!(bend(h.app.dialog.as_mut().unwrap()).end, "0 mm", "a click leaves the value as it was");
+    run(&mut h, on_axis.clone());
+    let [x, y] = h.at(&json!({"handle": "deform:angle"})).unwrap();
+    run(&mut h, json!({"drag": [[x, y], [x + 20.0, y + 30.0]]}));
+    assert!(!state(&mut h).0);
+    assert_ne!(bend(h.app.dialog.as_mut().unwrap()).angle, "90 deg", "the drag turns the end");
+    // The Axis foldout holds the values, says when they are set, and brings the gizmo with it.
     run(&mut h, on_axis);
+    assert!(h.widget("Axis offset X").is_none(), "closed to begin with, and the axis does not open it");
+    run(&mut h, empty);
+    run(&mut h, json!({"widget": "Axis"}));
+    assert!(state(&mut h).0);
     bend(h.app.dialog.as_mut().unwrap()).place = ["4 mm", "0 mm", "10 deg", "0 deg"].map(Into::into);
     h.frames(2);
     run(&mut h, json!({"widget": "Axis offset X"}));
     assert!(state(&mut h).0, "the axis's own fields keep it");
+    run(&mut h, json!({"widget": "Axis (moved)"}));
+    assert!(!state(&mut h).0 && h.widget("Axis offset X").is_none(), "closed");
+    run(&mut h, json!({"widget": "Axis (moved)"}));
     run(&mut h, json!({"widget": "Reset axis"}));
     assert_eq!(state(&mut h), (true, unplaced));
     assert!(h.widget("Reset axis").is_none(), "nothing left to reset");
+}
+
+/// A twist whose axis is stored as numbers opens with Custom Axis in its box, not Select; cleared,
+/// the box is empty and the tool has no axis to run on.
+#[test]
+fn an_axis_stored_as_numbers_shows_in_its_box_and_can_be_cleared() {
+    let mut h = bar();
+    h.app.run("body.twist", json!({"bodies": ["Bar"], "axis": {"origin": [3, 2, 0], "dir": [0, 0, 1]}, "start": "0 mm", "length": "40 mm", "angle": "20 deg"})).unwrap();
+    let id = h.app.session.doc.features.last().unwrap().id;
+    let d = dialogs::for_feature(&h.app, id, None).expect("twist reopens");
+    assert!(d.inputs[1].items.is_empty() && dialogs::apply_commands(&h.app, &d).is_ok());
+    h.app.dialog = Some(d);
+    h.frames(4);
+    assert!(h.widget("Custom Axis").is_some());
+    let mut d = h.app.dialog.take().unwrap();
+    dialogs::clear_input(&mut d, 1);
+    assert!(dialogs::apply_commands(&h.app, &d).is_err(), "no axis, nothing to do");
+    h.app.dialog = Some(d);
+    h.frames(4);
+    assert!(h.widget("Custom Axis").is_none());
 }

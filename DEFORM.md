@@ -123,21 +123,29 @@ Patterns in `crates/ui-egui/src` to follow for the handles:
 - The feature keeps these values (`BendBody::ring`), not the axis and plane they give, and works
   them out from the incoming bodies' exact box at every rebuild (`bend_ring` in
   `eval_surface.rs`), so the bend follows a body that changes.
-- **Explicit**: the axis and the neutral plane are picked, and followed as references. Switching
-  modes carries the bend over.
+- **Explicit**: the axis and the neutral plane are picked, and followed as references.
+- **Switching modes** (all three): each mode has its own values and picks while the dialog is open.
+  Explicit starts from the defaults with nothing picked, and does nothing until it is; either mode
+  comes back as it was left. The bodies and the tolerance are for both. OK stores the mode shown and
+  nothing of the other (`dialogs_deform_body::switch_mode`). An axis or plane that is stored as
+  numbers shows as *Custom Axis* or *A fixed plane* in its box, which can be cleared.
 
 Twist and Taper work the same way:
 
 - **Interactive**: the axis runs through the bodies' middle along the picked direction, else their
   longest side. **Explicit**: the axis is picked, and followed as a reference.
-- Interactive, a click on the axis (or *Move axis*) shows SolidCraft's move gizmo: two arrows move
+- Interactive, a click on the axis (or opening *Axis*) shows SolidCraft's move gizmo: two arrows move
   the axis off the middle, two rings tilt it. The feature keeps two offsets and two tilts from the
   bodies' middle and the axis's own direction (`AxisPlacement`, `range.placement`), so a placed
   axis still follows the bodies. A drag stops at the middle and at the bodies' sides, where a taper
   keeps that side straight. Taper's *Scale only along* tilts with the axis.
-  The gizmo goes away at a click anywhere else, in the view or on another field of the dialog; the
-  click in the view does nothing more, so the body stays picked (`deform_handles::dismiss`). *Reset
-  axis*, shown while the axis is moved or tilted, takes the offsets and tilts back to 0.
+  The gizmo goes away at a click anywhere else, in the view or on another field of the dialog, and
+  when another handle is used; a click in the view that puts it away does nothing more, so the body
+  stays picked (`deform_handles::dismiss`). The offsets, tilts and *Reset axis* are in a foldout,
+  *Axis*, closed to begin with and called *Axis (moved)* while any is set. Only a click on it opens
+  or closes it, and that shows or hides the gizmo too. *Formula* and *Tolerance* are in *Advanced*.
+- The dialogs have no help text, as SolidCraft's others have none. Help in the app, such as an (i)
+  button with a card, should be agreed with the maintainer first so that all tools do it alike.
   Known limit: the Voronoi part, tilted 10° and twisted 60°, is refused at 0.005 mm and runs at
   0.05 mm, the tolerance limit Bend has too.
 - **Kernel fix: a range that cuts faces at a slant.** The faces are split at the range's ends and

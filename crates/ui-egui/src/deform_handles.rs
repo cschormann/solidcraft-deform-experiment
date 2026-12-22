@@ -100,33 +100,35 @@ fn value(app: &SolveApp, text: &str, kind: ValueKind) -> Option<f64> {
 
 /// Whether a press at `p` takes one of the handles (so it does not turn the view).
 pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, d: &Dialog, p: Pos2) -> bool {
-    let grips = match shown(app, d) {
-        Some(Shown::Range(g, grips)) => {
-            let placing = matches!(&d.kind, Kind::DeformBody(k) if k.placing);
-            let on_gizmo =
-                g.placed.as_ref().filter(|_| placing).is_some_and(|at| place_triads(at, at.tilt[0]).iter().any(|t| crate::gizmo::contains_pointer(proj, t, p)));
-            if on_gizmo {
-                return true;
-            }
-            grips
-        }
-        Some(Shown::Ring(_, grips)) => grips,
-        None => return false,
-    };
-    grips.iter().any(|(_, w)| proj.to_screen(*w).is_some_and(|s| s.distance(p) < 11.0))
+    let (on_dot, on_gizmo) = under(app, proj, d, p);
+    on_dot || on_gizmo
 }
 
-/// A click at `p` in the view beside the handles puts the axis's gizmo away. True while the gizmo is
-/// shown: that click does nothing else, so it does not take the body out of the picks.
-pub(crate) fn dismiss(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
-    let on_handle = match &app.dialog {
-        Some(d) if matches!(&d.kind, Kind::DeformBody(k) if k.placing && k.mode == BendMode::Interactive && k.op != Op::Bend) => owns_pointer(app, proj, d, p),
-        _ => return false,
+/// Whether `p` is on one of the dots, and whether it is on the axis's gizmo.
+fn under(app: &SolveApp, proj: &Proj, d: &Dialog, p: Pos2) -> (bool, bool) {
+    let (grips, on_gizmo) = match shown(app, d) {
+        Some(Shown::Range(g, grips)) => {
+            let placing = matches!(&d.kind, Kind::DeformBody(k) if k.placing);
+            let on = g.placed.as_ref().filter(|_| placing).is_some_and(|at| place_triads(at, at.tilt[0]).iter().any(|t| crate::gizmo::contains_pointer(proj, t, p)));
+            (grips, on)
+        }
+        Some(Shown::Ring(_, grips)) => (grips, false),
+        None => return (false, false),
     };
+    (grips.iter().any(|(_, w)| proj.to_screen(*w).is_some_and(|s| s.distance(p) < 11.0)), on_gizmo)
+}
+
+/// A click at `p` in the view: beside the axis's gizmo it puts that away. True where the click does
+/// nothing else, so it does not take the body out of the picks: while the gizmo is shown, and on a
+/// handle's dot.
+pub(crate) fn dismiss(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
+    let Some(d) = app.dialog.as_ref().filter(|d| applies(d)) else { return false };
+    let shown = matches!(&d.kind, Kind::DeformBody(k) if k.placing && k.mode == BendMode::Interactive && k.op != Op::Bend);
+    let (on_dot, on_gizmo) = under(app, proj, d, p);
     if let Some(Kind::DeformBody(k)) = app.dialog.as_mut().map(|d| &mut d.kind) {
-        k.placing = on_handle;
+        k.placing = shown && on_gizmo && !on_dot;
     }
-    true
+    shown || on_dot
 }
 
 /// The two gizmos on a placed axis: the arrows that move it, and the rings that tilt it, the second
@@ -240,8 +242,9 @@ fn dashed(painter: &egui::Painter, pts: &[Pos2], stroke: Stroke) {
     painter.extend(crate::ui_kit::dashed_line(pts, painter.clip_rect(), stroke, 6.0, 4.0));
 }
 
-/// A dot handle at `at`: drawn, published for scenarios, and its drag's pointer while dragged.
-fn grip(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, name: &'static str, at: Vec3, square: bool) -> Option<Pos2> {
+/// A dot handle at `at`: drawn, published for scenarios, and while pressed `Some`, with the pointer
+/// once that has moved.
+fn grip(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, name: &'static str, at: Vec3, square: bool) -> Option<Option<Pos2>> {
     let t = Tokens::get();
     let s = proj.to_screen(at)?;
     crate::scenario::publish_handle(name, s);
@@ -257,7 +260,11 @@ fn grip(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, name: &'static 
     if hot {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
-    if r.dragged() { r.interact_pointer_pos() } else { None }
+    if !r.dragged() {
+        return None;
+    }
+    // A press that has not moved yet leaves the value as it was typed.
+    Some(r.interact_pointer_pos().filter(|_| ui.input(|i| i.pointer.is_decidedly_dragging())))
 }
 
 /// Where the pointer's ray meets the plane through `c` square to `n`.
@@ -350,6 +357,9 @@ fn range_handles(
     }
     for (name, w) in grips {
         let Some(p) = grip(ui, painter, proj, name, *w, false) else { continue };
+        // On to another handle: done with the axis.
+        k.placing = false;
+        let Some(p) = p else { continue };
         match *name {
             "deform:start" => {
                 if let Some(s) = crate::canvas::along(proj, p, g.origin, g.dir) {
@@ -424,7 +434,7 @@ fn ring_handles(
     let half = r.reach.max(r.distance) * 1.2;
     painter.add(Shape::line(polyline(proj, [r.touch() - r.t * half, r.touch() + r.t * half].into_iter()), Stroke::new(2.5, t.accent)));
     for (name, w) in grips {
-        let Some(p) = grip(ui, painter, proj, name, *w, *name == "deform:turn") else { continue };
+        let Some(Some(p)) = grip(ui, painter, proj, name, *w, *name == "deform:turn") else { continue };
         match *name {
             "deform:position" => {
                 if let Some(s) = crate::canvas::along(proj, p, r.middle, r.u) {

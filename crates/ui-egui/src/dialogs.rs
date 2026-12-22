@@ -5863,6 +5863,9 @@ fn stored_input_reference_key(d: &Dialog, index: usize) -> Option<&'static str> 
     if matches!(d.kind, Kind::Section { .. }) && index == 0 {
         return Some("plane");
     }
+    if matches!(d.kind, Kind::DeformBody(_)) {
+        return crate::dialogs_deform_body::kept_key(d.inputs.get(index)?.label);
+    }
     if matches!(d.kind, Kind::PatternRect { .. }) {
         return match index {
             1 => Some("dir1"),
@@ -5982,6 +5985,7 @@ fn pick_text(
             tr!("ui.viewport_status_section_plane").into()
         } else if stored_reference.is_some()
             && (matches!(d.kind, Kind::OffsetPlane { .. } | Kind::PartingDraft { .. })
+                || (matches!(d.kind, Kind::DeformBody(_)) && inp.label == crate::dialogs_deform_body::NEUTRAL)
                 || (matches!(d.kind, Kind::AnglePlane { .. }) && i == 0)
                 || stored_reference.is_some_and(|v| v.get("origin").is_some() && v.get("x_dir").is_some())
                     && matches!(d.kind, Kind::Draft { .. } | Kind::ReplaceFace | Kind::Surface(_)))
@@ -6010,6 +6014,8 @@ fn pick_text(
         } else if matches!(d.kind, Kind::Primitive { cmd: "solid.coil", .. }) && reference.is_object() {
             // A Coil's saved line or lost model edge, in the words Revolve uses (#29824).
             custom_axis_help(s, reference)
+        } else if matches!(d.kind, Kind::DeformBody(_)) {
+            input_hint()
         } else {
             reference.to_string()
         }

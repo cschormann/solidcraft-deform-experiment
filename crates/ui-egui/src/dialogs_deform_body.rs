@@ -12,8 +12,8 @@
 //! middle), at `position` along it from the middle. The bend axis is the ring's tangent, `distance`
 //! from the centre line on the side `turn` says; the neutral plane is square to that radius,
 //! `offset` from the centre line towards the axis. The command keeps these values (`ring`), so the
-//! bend follows the bodies. Explicit: the axis and the neutral plane are picked. Switching modes
-//! carries the bend over as it is.
+//! bend follows the bodies. Explicit: the axis and the neutral plane are picked. Each mode keeps
+//! its own values while the dialog is open ([`switch_mode`]).
 use crate::dialogs::tool_body::ToolBody;
 use crate::{
     SolveApp,
@@ -105,6 +105,8 @@ pub struct DeformBody {
     pub place: [String; 4],
     /// The gizmo that moves and tilts the axis is shown, until a click anywhere else.
     pub placing: bool,
+    /// Whether the Axis foldout was open when last drawn; `None` before the first time.
+    pub axis_open: Option<bool>,
     /// Bend: where the bodies stay put, along the centre line from their middle.
     pub position: String,
     /// Bend: the axis's distance from the centre line; empty: the bodies' length along it.
@@ -113,6 +115,10 @@ pub struct DeformBody {
     pub offset: String,
     /// Bend: where on the ring the axis touches it, from the centre line's first cross direction.
     pub turn: String,
+    /// The other mode's values, once it has been shown ([`switch_mode`]).
+    other: Option<Box<DeformBody>>,
+    /// While this is `other`: its Taper direction, the pick and what is kept without one.
+    wedge: (Vec<Sel>, Option<Value>),
 }
 
 impl DeformBody {
@@ -129,10 +135,13 @@ impl DeformBody {
             formula: String::new(),
             place: UNPLACED.map(Into::into),
             placing: false,
+            axis_open: None,
             position: "0 mm".into(),
             distance: String::new(),
             offset: "0 mm".into(),
             turn: "0 deg".into(),
+            other: None,
+            wedge: (Vec::new(), None),
         }
     }
 }
@@ -346,7 +355,6 @@ pub(crate) struct Ring {
     pub e2: Vec3,
     pub span: f64,
     pub reach: f64,
-    pub position: f64,
     pub distance: f64,
     pub offset: f64,
     pub turn: f64,
@@ -385,7 +393,6 @@ impl Ring {
             e2,
             span: (hi - lo).max(1e-3),
             reach: reach.max(1e-3),
-            position,
             distance,
             offset,
             turn,
@@ -500,104 +507,35 @@ pub(crate) fn ring(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &
     Some(r)
 }
 
-/// Takes the direction `u` for the centre line: as the origin axis it runs along, else as numbers.
-fn take_direction(d: &mut crate::dialogs::Dialog, u: Vec3) {
-    let name = [("X", u.x), ("Y", u.y), ("Z", u.z)].into_iter().find(|(_, v)| *v > 1.0 - 1e-9).map(|(n, _)| n);
-    d.extra.remove(RING_DIR);
-    if name.is_none() {
-        d.extra.insert(RING_DIR.into(), json!([u.x, u.y, u.z]));
-    }
-    if let Some(input) = d.inputs.get_mut(1) {
-        input.items = name.map(|n| Sel::Axis { name: n.into(), feature: None }).into_iter().collect();
-    }
-}
-
-/// Switches a Twist or Taper between its modes: Explicit starts on the line through the bodies'
-/// middle as numbers, or on the axis picked before if that is the same line; Interactive places its
-/// axis on the picked line. The range is from the bodies' ends in both.
-fn switch_axis_mode(app: &SolveApp, d: &mut crate::dialogs::Dialog, to: BendMode) {
-    let Kind::DeformBody(k) = &d.kind else { return };
-    let line = range(app, k, &d.inputs, &d.extra).map(|g| (g.origin, g.dir));
-    let around = bend_box(app, &picked_bodies(&d.inputs));
-    d.deform_picks(to == BendMode::Explicit, false);
+/// Switches the dialog between its modes. Each has its own values and picks while the dialog is
+/// open: a mode shown for the first time starts from the defaults with no axis picked, and one
+/// shown before comes back as it was left. The bodies and the tolerance are for both. Only the
+/// mode shown is sent to the command ([`commands`]).
+pub(crate) fn switch_mode(d: &mut crate::dialogs::Dialog, to: BendMode) {
+    let wedge = d.inputs.iter().position(|i| i.label == WEDGE);
     let Kind::DeformBody(k) = &mut d.kind else { return };
-    k.mode = to;
-    let Some((o, u)) = line else { return };
-    if to == BendMode::Explicit {
-        let same = axis_line(app, &d.inputs, &d.extra).is_some_and(|(p, v)| v.dot(u) > 1.0 - 1e-9 && (p - o).cross(u).length() < 1e-5);
-        if !same {
-            if let Some(input) = d.inputs.get_mut(1) {
-                input.items.clear();
-            }
-            d.extra.insert(KEPT_AXIS.into(), json!({"origin": [o.x, o.y, o.z], "dir": [u.x, u.y, u.z]}));
-        }
-        return;
-    }
-    let same = range(app, k, &d.inputs, &d.extra).is_some_and(|g| g.dir.dot(u) > 1.0 - 1e-9 && (g.origin - o).cross(u).length() < 1e-5);
-    if same {
-        return;
-    }
-    let Some(b) = around else { return };
-    if ring_dir(app, &d.inputs, &d.extra, b).is_none_or(|v| v.dot(u) < 1.0 - 1e-9) {
-        take_direction(d, u);
-    }
-    let from = o - (b.0 + b.1) * 0.5;
-    let (p1, p2) = solidcraft_engine::doc::place_across(u);
-    let Kind::DeformBody(k) = &mut d.kind else { return };
-    k.place = UNPLACED.map(Into::into);
-    for (text, p) in k.place.iter_mut().zip([p1, p2]) {
-        *text = format!("{} mm", round(from.dot(p)));
-    }
-}
-
-/// Switches the dialog between its modes ([`switch_axis_mode`] for Twist and Taper). A Bend is
-/// carried over as it is: Explicit starts on the ring's axis
-/// and plane as numbers, the ring on the picked ones. The picks of a mode come back with it while
-/// the bend is still the one they gave.
-pub(crate) fn switch_mode(app: &SolveApp, d: &mut crate::dialogs::Dialog, to: BendMode) {
-    let Kind::DeformBody(k) = &d.kind else { return };
     if k.mode == to {
         return;
     }
-    if k.op != Op::Bend {
-        return switch_axis_mode(app, d, to);
+    let bend = k.op == Op::Bend;
+    let mut next = k.other.take().map_or_else(|| DeformBody::new(k.op), |other| *other);
+    next.mode = to;
+    next.tolerance.clone_from(&k.tolerance);
+    // Taper's one direction stands in both modes' rows, so its pick is put by here.
+    let mut picks = std::mem::take(&mut next.wedge);
+    if let Some(input) = wedge.and_then(|at| d.inputs.get_mut(at)) {
+        std::mem::swap(&mut input.items, &mut picks.0);
     }
-    let frame = bend_frame(app, k, &d.inputs, &d.extra);
-    let around = bend_box(app, &picked_bodies(&d.inputs));
-    let explicit = to == BendMode::Explicit;
-    d.deform_picks(explicit, true);
-    let Kind::DeformBody(k) = &mut d.kind else { return };
-    k.mode = to;
-    let Some(f) = frame else { return };
-    let pt = |v: Vec3| json!([v.x, v.y, v.z]);
-    if explicit {
-        let same = explicit_frame(app, &d.inputs, &d.extra).is_some_and(|g| {
-            (g.origin - f.origin).dot(f.towards).abs() < 1e-5
-                && (g.origin - f.origin).dot(f.along).abs() < 1e-5
-                && (g.radius - f.radius).abs() < 1e-5
-                && g.towards.dot(f.towards) > 1.0 - 1e-9
-        });
-        if !same {
-            for input in d.inputs.iter_mut().skip(1) {
-                input.items.clear();
-            }
-            d.extra.insert(KEPT_AXIS.into(), json!({"origin": pt(f.origin + f.towards * f.radius), "dir": pt(f.axis)}));
-            d.extra.insert(KEPT_NEUTRAL.into(), json!({"origin": pt(f.origin), "normal": pt(f.towards)}));
-        }
-        return;
+    let kept = d.extra.remove(KEPT_DIRECTION);
+    if let Some(v) = picks.1.take() {
+        d.extra.insert(KEPT_DIRECTION.into(), v);
     }
-    let Some(b) = around else { return };
-    // The direction picked before still serves if the bend runs along it.
-    let r = Ring::of_frame(b, &f);
-    let kept = ring_dir(app, &d.inputs, &d.extra, b).filter(|u| u.dot(r.u) > 1.0 - 1e-9);
-    if kept.is_none() {
-        take_direction(d, r.u);
-    }
-    let Kind::DeformBody(k) = &mut d.kind else { return };
-    k.position = format!("{} mm", round(r.position));
-    k.distance = format!("{} mm", round(r.distance));
-    k.offset = format!("{} mm", round(r.offset));
-    k.turn = format!("{} deg", round(r.turn.to_degrees()));
+    picks.1 = kept;
+    let mut left = std::mem::replace(k, next);
+    left.wedge = picks;
+    left.placing = false;
+    k.other = Some(Box::new(left));
+    d.deform_picks(to == BendMode::Explicit, bend);
 }
 
 /// The open Twist, Taper or Bend dialog's mode; `None` for any other dialog.
@@ -613,17 +551,23 @@ pub fn start(_: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     Some((Kind::DeformBody(DeformBody::new(op)), inputs(op, BendMode::Interactive)))
 }
 
+/// The `extra` key of what the pick box `label` uses while nothing is picked in it: a line, direction
+/// or plane the feature stores as numbers, or whose geometry is gone. The box shows it as Custom Axis
+/// or a fixed plane, and its clear button or a pick drops it.
+pub(crate) fn kept_key(label: &str) -> Option<&'static str> {
+    match label {
+        BEND_AXIS => Some(KEPT_AXIS),
+        NEUTRAL => Some(KEPT_NEUTRAL),
+        DIRECTION => Some(RING_DIR),
+        WEDGE => Some(KEPT_DIRECTION),
+        _ => None,
+    }
+}
+
 pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
     if k.op == Op::Bend {
         let explicit = k.mode == BendMode::Explicit;
-        // An Explicit bend carried over, or made as numbers, runs on them until it is picked.
-        let kept = |i: usize, key: &str| crate::selection::items(inputs, i).is_empty() && extra.contains_key(key);
-        let hint = match (explicit, kept(1, KEPT_AXIS) || kept(2, KEPT_NEUTRAL)) {
-            (false, _) => tr!(app, "ui.deform_body.bend_hint"),
-            (true, true) => tr!(app, "ui.deform_body.kept_hint"),
-            (true, false) => tr!(app, "ui.deform_body.explicit_hint"),
-        };
-        let mut enter = host.show([Field::hint("deform_bend_hint", hint)]);
+        let mut enter = false;
         if !explicit {
             enter |= host.show([
                 Field::expr("deform_position", tr!(app, "ui.deform_body.position"), &mut k.position, ""),
@@ -639,22 +583,21 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs
         enter |= host.show([Field::expr("deform_tolerance", tr!(app, "ui.deform_body.tolerance"), &mut k.tolerance, "")]);
         return enter;
     }
-    let kept = crate::selection::items(inputs, 1).is_empty() && extra.contains_key(KEPT_AXIS);
-    let hint = match (k.mode, k.op, kept) {
-        (BendMode::Explicit, _, true) => tr!(app, "ui.deform_body.kept_axis_hint"),
-        (BendMode::Explicit, _, false) => tr!(app, "ui.deform_body.axis_hint"),
-        (_, Op::Twist, _) => tr!(app, "ui.deform_body.twist_hint"),
-        _ => tr!(app, "ui.deform_body.taper_hint"),
-    };
     let mut enter = host.show([
-        Field::hint("deform_range_hint", hint),
         Field::expr("deform_start", tr!(app, "ui.deform_body.start"), &mut k.start, ""),
         Field::expr("deform_end", tr!(app, "ui.deform_body.end"), &mut k.end, ""),
     ]);
     if k.mode == BendMode::Interactive {
         let top = host.next_top();
-        enter |= host.show([Field::toggle("deform_placing", tr!(app, "ui.deform_body.placing"), &mut k.placing)]);
-        if k.placing || is_placed(app, k) {
+        // Its values stay out of the way until asked for, but a closed foldout says they are set.
+        let label = if is_placed(app, k) { tr!(app, "ui.deform_body.axis_moved") } else { tr!(app, "ui.deform_body.axis_group") };
+        let open = host.expanded("deform_axis", label, false);
+        // Opened or closed by hand, it takes the gizmo with it; nothing else opens or closes it.
+        if k.axis_open.is_some_and(|was| was != open) {
+            k.placing = open;
+        }
+        k.axis_open = Some(open);
+        if open {
             let u = bend_box(app, &picked_bodies(inputs)).and_then(|b| ring_dir(app, inputs, extra, b));
             let [a, b] = u.map_or(["1", "2"], place_names);
             let [o1, o2, t1, t2] = &mut k.place;
@@ -664,12 +607,12 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs
                 Field::expr("deform_tilt_1", &tr!(app, "ui.deform_body.axis_tilt", axis = a), t1, ""),
                 Field::expr("deform_tilt_2", &tr!(app, "ui.deform_body.axis_tilt", axis = b), t2, ""),
             ]);
-        }
-        if is_placed(app, k) {
-            let mut reset = false;
-            enter |= host.show([Field::action("deform_axis_reset", tr!(app, "ui.deform_body.axis_reset"), true, &mut reset)]);
-            if reset {
-                k.place = UNPLACED.map(Into::into);
+            if is_placed(app, k) {
+                let mut reset = false;
+                enter |= host.show([Field::action("deform_axis_reset", tr!(app, "ui.deform_body.axis_reset"), true, &mut reset)]);
+                if reset {
+                    k.place = UNPLACED.map(Into::into);
+                }
             }
         }
         // A click on another field is done with the axis (one in the view: `deform_handles::dismiss`).
@@ -687,10 +630,14 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs
         Field::choice("deform_start_cont", tr!(app, "ui.deform_body.start_cont"), a, &ends),
         Field::choice("deform_end_cont", tr!(app, "ui.deform_body.end_cont"), b, &ends),
     ]);
-    enter |= host.show([
-        Field::text("deform_formula", tr!(app, "ui.deform_body.formula"), &mut k.formula, tr!(app, "ui.deform_body.formula_hint")),
-        Field::expr("deform_tolerance", tr!(app, "ui.deform_body.tolerance"), &mut k.tolerance, ""),
-    ]);
+    // A formula takes the place of the two Ease menus: the closed foldout says there is one.
+    let label = if k.formula.trim().is_empty() { tr!(app, "ui.deform_body.advanced") } else { tr!(app, "ui.deform_body.advanced_formula") };
+    if host.expanded("deform_advanced", label, false) {
+        enter |= host.show([
+            Field::text("deform_formula", tr!(app, "ui.deform_body.formula"), &mut k.formula, tr!(app, "ui.deform_body.formula_hint")),
+            Field::expr("deform_tolerance", tr!(app, "ui.deform_body.tolerance"), &mut k.tolerance, ""),
+        ]);
+    }
     enter
 }
 

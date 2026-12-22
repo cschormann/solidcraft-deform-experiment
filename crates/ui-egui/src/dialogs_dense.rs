@@ -938,7 +938,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         let mut at = usize::from(mode == BendMode::Explicit);
         let names = [tr!(app, "ui.deform_body.mode_interactive"), tr!(app, "ui.deform_body.mode_explicit")];
         render(host, [Field::choice("deform_mode", tr!(app, "ui.deform_body.mode"), &mut at, &names)]);
-        crate::dialogs_deform_body::switch_mode(app, d, if at == 1 { BendMode::Explicit } else { BendMode::Interactive });
+        crate::dialogs_deform_body::switch_mode(d, if at == 1 { BendMode::Explicit } else { BendMode::Interactive });
         let n = d.inputs.len();
         picks_range(host, d, &app.session, 1..n, PickLayout::Inline);
     } else if let Kind::CellGrid(c) = &d.kind {
