@@ -135,14 +135,16 @@ Twist and Taper work the same way:
   bodies' middle and the axis's own direction (`AxisPlacement`, `range.placement`), so a placed
   axis still follows the bodies. A drag stops at the middle and at the bodies' sides, where a taper
   keeps that side straight. Taper's *Scale only along* tilts with the axis.
-  Two limits of the kernel show with a tilted axis (offsets alone are fine):
-  - With an inset, a 20 × 20 × 40 bar is refused at 0.005 mm after half a minute ("surface
-    deformation fit exceeded sample budget") and had no answer after a minute at 0.05 mm. Read from the code, not
-    yet proved: the faces are split at the range's ends, but `surface_piece` in `solidcore-deform`
-    picks a face's piece of the map from the box of its trims in the surface's parameters, and beside
-    a slanted cut that box reaches over the crease. An axis picked at a slant would meet the same.
-  - The Voronoi part, tilted 10° and twisted 60°, is refused at 0.005 mm and runs at 0.05 mm: the
-    tolerance limit Bend has too.
+  Known limit: the Voronoi part, tilted 10° and twisted 60°, is refused at 0.005 mm and runs at
+  0.05 mm, the tolerance limit Bend has too.
+- **Kernel fix: a range that cuts faces at a slant.** The faces are split at the range's ends and
+  each takes the map of its own part of the twist or taper (`SpaceMap::pieces`). Which part was
+  decided on boxes along the body's x, y and z, and the box of a face with a slanted end reaches
+  past the cut, where no part agrees with the map: the face was fitted across the crease and
+  refused ("surface deformation fit exceeded sample budget", after 35 s on a plain bar). Where the
+  axis is at a slant, `surface_piece` in `solidcore-deform` now also has the face's tight box in the
+  map's own frame (`framed_copy`, `SpaceMap::piece_frame`), which ends at the cut. The bar takes
+  0.3 s. Nothing changes for an axis along x, y or z.
 - In both modes the range is given by a *Start inset* and an *End inset*, how far inside the
   bodies' own ends along the axis it starts and ends (`DeformRange`, `body.twist` and
   `body.taper`'s `range`), so it follows the bodies. A feature made with jamnut's `start` and

@@ -410,10 +410,6 @@ fn the_fast_twist_and_taper_previews_match_the_kernel() {
         let k = bend(&mut d);
         (k.start, k.end, k.angle, k.scale, k.ends, k.formula) = ("6 mm".into(), "9 mm".into(), amount.into(), amount.into(), ends, formula.into());
         k.place = place.map(Into::into);
-        if place != straight {
-            // The kernel refuses a tilted axis whose range ends within the bodies (DEFORM.md).
-            (k.start, k.end) = ("0 mm".into(), "0 mm".into());
-        }
         let Kind::DeformBody(k) = &d.kind else { panic!("deform dialog") };
         let map = crate::deform_preview::axis_map(&h.app, k, &d.inputs, &d.extra).unwrap_or_else(|| panic!("{command} {amount}"));
         // The flats between a twist's slices lie outside the hollow sides: 0.3 % here at 70°,
