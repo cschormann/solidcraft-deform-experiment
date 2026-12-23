@@ -1070,6 +1070,38 @@ pub struct LatticeMove {
     pub by: [f64; 3],
 }
 
+/// A sketch curve that guides a [`FeatureKind::LatticeBody`]: bent at its pivots, it carries the
+/// lattice's points round it before their own moves.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+pub struct LatticeCurve {
+    pub sketch: SketchId,
+    pub curve: String,
+    /// The curve of the same list it is attached to and rides on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pivots: Vec<LatticePivot>,
+}
+
+/// Where a [`LatticeCurve`] bends, and how.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+pub struct LatticePivot {
+    /// Its place along the curve, 0 at the start and 1 at the end. An attached curve starts where it
+    /// is attached.
+    pub at: f64,
+    /// The whole turn, in degrees.
+    pub amount: f64,
+    /// Which way it bends, in degrees: 0 up from the sketch's plane, 90 sideways in it.
+    #[serde(default)]
+    pub direction: f64,
+    /// A hinge's width in millimetres. Without one the turn grows evenly to the curve's end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hinge: Option<f64>,
+    /// It turns the part towards the curve's start. Without effect on an attached curve.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub to_start: bool,
+}
+
 /// Points of a [`FeatureKind::LatticeBody`] kept under a name, by their places as in
 /// [`LatticeMove::at`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
@@ -4554,6 +4586,9 @@ pub enum FeatureKind {
         counts: [u32; 3],
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         moves: Vec<LatticeMove>,
+        /// Curves that bend the lattice before its points are moved.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        curves: Vec<LatticeCurve>,
         /// Named groups of points, to pick again when the feature is edited. They do not change
         /// the shape.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

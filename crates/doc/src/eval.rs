@@ -9430,6 +9430,11 @@ fn placement_digest(doc: &Document, f: &Feature, st: Option<&ModelState>, compon
     {
         reads.sketch(doc, *sketch);
     }
+    if let FeatureKind::LatticeBody { curves, .. } = &f.kind {
+        for c in curves.iter().filter(|c| doc.feature(c.sketch.0).is_some_and(|s| s.component != f.component)) {
+            reads.sketch(doc, c.sketch.0);
+        }
+    }
     let taper_direction = match &f.kind {
         FeatureKind::TaperBody { direction: Some(d), .. } => Some(d),
         _ => None,
@@ -31696,7 +31701,7 @@ pub use shaft_spline::{shaft_radius_at, spline_start_at};
 #[path = "eval_surface.rs"]
 mod surface;
 pub use surface::{
-    BendRingAt, bend_direction, bend_radius, bend_ring, bend_ring_box, box_along, lattice_options, longest_side, place_across, placed_axis, refined_symmetric_uses_half_walls, ring_across,
+    BendRingAt, bend_direction, bend_radius, bend_ring, bend_ring_box, box_along, lattice_guides, lattice_options, longest_side, place_across, placed_axis, refined_symmetric_uses_half_walls, ring_across,
 };
 #[path = "eval_tab_slot.rs"]
 pub(crate) mod tab_slot;

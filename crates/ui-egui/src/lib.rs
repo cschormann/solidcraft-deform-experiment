@@ -124,6 +124,7 @@ pub mod dialogs_tspline;
 pub mod dialogs_deform_body;
 pub(crate) mod deform_handles;
 pub mod dialogs_lattice;
+pub(crate) mod lattice_curves;
 pub(crate) mod lattice_handles;
 mod lattice_preview;
 pub(crate) mod lattice_soft;
@@ -5098,9 +5099,14 @@ impl SolveApp {
             if matches!(d.kind, dialogs::Kind::DeformBody(_)) && self.preview.active {
                 lit.retain(|sel| !matches!(sel, solidcraft_engine::Sel::Body { name } if self.preview.replaced.contains(name)));
             }
-            // Nor is it lit once the clicks pick the points of its lattice, blue on blue.
-            if matches!(&d.kind, dialogs::Kind::LatticeBody(k) if k.click == 0) {
-                lit.retain(|sel| !matches!(sel, solidcraft_engine::Sel::Body { .. }));
+            // Nor is it lit once the clicks pick the points of its lattice or its guide curves, blue
+            // on blue. Curves that are bent are drawn so, without a bright copy where they were.
+            if let dialogs::Kind::LatticeBody(k) = &d.kind {
+                lit.retain(|sel| match sel {
+                    solidcraft_engine::Sel::Body { .. } => k.click == 1,
+                    solidcraft_engine::Sel::SketchCurve { .. } => !k.shapes(),
+                    _ => true,
+                });
             }
             v.extend(lit);
         }

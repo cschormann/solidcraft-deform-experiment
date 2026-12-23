@@ -45,6 +45,7 @@ use solidcore::topology::Brep;
 const OP: &str = "lattice_deform";
 
 pub mod exact;
+pub mod guides;
 
 // ---------------------------------------------------------------------------------------------
 // Polynomials (ascending power coefficients in the normalised parameter `s`)

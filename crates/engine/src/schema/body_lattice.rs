@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::types::{LengthExpr, StringList};
+use super::types::{LengthExpr, SketchRef, StringList};
 
 /// Deform bodies by moving points of a lattice fitted round them; the bodies follow smoothly.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -18,6 +18,9 @@ pub struct LatticeBodyParams {
     /// The points moved from where they rest.
     #[serde(default)]
     pub moves: Vec<LatticeMoveParams>,
+    /// Sketch curves that bend the lattice before its points are moved.
+    #[serde(default)]
+    pub curves: Vec<LatticeCurveParams>,
     /// Groups of points kept under a name, to pick again later. They do not change the shape.
     #[serde(default)]
     pub selections: Vec<LatticeSelectionParams>,
@@ -30,6 +33,40 @@ pub struct LatticeBodyParams {
     /// Bodies taking part, recorded on the feature.
     #[serde(default)]
     pub participants: Option<StringList>,
+}
+
+/// An open sketch curve that bends what lies round it.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct LatticeCurveParams {
+    /// The sketch, by name or id.
+    pub sketch: SketchRef,
+    /// The curve's id in it.
+    pub curve: String,
+    /// The place in the list, from 0, of the curve it is attached to and rides on.
+    #[serde(default)]
+    pub parent: Option<u32>,
+    #[serde(default)]
+    pub pivots: Vec<LatticePivotParams>,
+}
+
+/// Where a guide curve bends.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct LatticePivotParams {
+    /// Its place, 0 at the curve's start (where it is attached) and 1 at its end.
+    pub at: f64,
+    /// The whole turn, in degrees.
+    pub amount: f64,
+    /// Which way, in degrees: 0 up from the sketch plane, 90 sideways in it.
+    #[serde(default)]
+    pub direction: f64,
+    /// The width a hinge turns in, in millimetres. Without it the turn grows to the curve's end.
+    #[serde(default)]
+    pub hinge: Option<f64>,
+    /// Turn the part before the pivot, not the one after it.
+    #[serde(default)]
+    pub to_start: bool,
 }
 
 /// A named group of the lattice's points.

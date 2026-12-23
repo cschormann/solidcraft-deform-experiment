@@ -242,3 +242,95 @@ fn selections_are_saved() {
     h.frames(3);
     assert_eq!(lattice(&mut h).saved[0].points, top);
 }
+
+/// A 60 x 10 x 4 bar with a sketch of two lines through it, both picked as guide curves.
+fn guided() -> (Harness, u64) {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"corner": [0, -5, -2], "length": 60, "width": 10, "height": 4, "body_name": "Bar"})).unwrap();
+    h.app.run("sketch.create", json!({"plane": "XY", "name": "Guides"})).unwrap();
+    let mut line = |p: Value| h.app.run("sketch.line", json!({"points": p})).unwrap()["created"]["curves"][0].as_str().unwrap().to_string();
+    let ids = [line(json!([[0, 0], [60, 0]])), line(json!([[50, 5], [50, 0.5]]))];
+    h.app.run("sketch.finish", json!({})).unwrap();
+    let sketch = h.app.session.doc.features.last().unwrap().id;
+    let mut d = Dialog::for_command(&h.app, "body.lattice").expect("a dialog");
+    d.inputs[0].items = vec![Sel::Body { name: "Bar".into() }];
+    d.inputs[1].items = ids.map(|id| Sel::SketchCurve { id, sketch: Some(sketch) }).to_vec();
+    h.app.dialog = Some(d);
+    h.frames(6);
+    (h, sketch)
+}
+
+/// Picked curves show with a flat pivot each; its dial, ring and place are dragged in the view, as
+/// one change each, and the feature opens again with them.
+#[test]
+fn guide_curves_bend_the_lattice() {
+    let (mut h, sketch) = guided();
+    let k = lattice(&mut h);
+    assert_eq!((k.curves.len(), k.curve, k.click, k.shapes()), (2, Some(1), 0, false));
+    k.show_curve(Some(0));
+    h.frames(3);
+    let drag = |h: &mut Harness, from: &str, to: egui::Pos2| {
+        let from = at(from);
+        h.step(&json!({"drag": [[from.x, from.y], [to.x, to.y]]})).unwrap();
+        h.frames(3);
+    };
+    // The dial's knob starts along the curve; a quarter turn takes it up over the pivot.
+    let c = at("lattice:pivot_0");
+    drag(&mut h, "lattice:pivot_amount", c - egui::vec2(0.0, 72.0));
+    let p = lattice(&mut h).curves[0].pivots[0].clone();
+    assert!(p.amount > 45.0 && p.amount < 135.0, "{p:?}");
+    let (far, place) = (at("lattice:curve_0"), at("lattice:pivot_0"));
+    drag(&mut h, "lattice:pivot_0", far);
+    let q = lattice(&mut h).curves[0].pivots[0].clone();
+    assert!((q.at - 1.0 / 3.0).abs() < 0.05 && q.amount == p.amount, "{q:?} from {place:?}");
+    let c = at("lattice:pivot_0");
+    let knob = at("lattice:pivot_direction");
+    drag(&mut h, "lattice:pivot_direction", c - (knob - c));
+    let q = lattice(&mut h).curves[0].pivots[0].clone();
+    assert!(q.direction.abs() > 150.0, "{q:?}");
+    assert!(!lattice(&mut h).moved(), "the points' own moves are left alone");
+
+    lattice(&mut h).curves[1].parent = Some(0);
+    let made = params(&h);
+    assert_eq!((&made["curves"][0]["sketch"], &made["curves"][1]["parent"]), (&json!(sketch), &json!(0)));
+    let mut d = h.app.dialog.take().unwrap();
+    let Kind::LatticeBody(k) = &mut d.kind else { panic!() };
+    let full = k.curves.clone();
+    k.step(&mut d.inputs, true);
+    assert_eq!(k.curves[1].parent, None);
+    k.step(&mut d.inputs, true);
+    assert_eq!((k.curves[0].pivots[0].direction, k.curves[0].pivots[0].amount), (0.0, p.amount));
+    k.step(&mut d.inputs, false);
+    k.step(&mut d.inputs, false);
+    assert_eq!(k.curves, full);
+
+    h.app.run("body.lattice", made).unwrap();
+    let id = h.app.session.doc.features.last().unwrap().id;
+    h.app.dialog = dialogs::for_feature(&h.app, id, None);
+    h.frames(3);
+    assert_eq!(lattice(&mut h).curves, full);
+}
+
+/// Rows of the list: a click shows a curve, a drag onto another attaches it, a cross takes it out.
+#[test]
+fn guide_curves_are_listed() {
+    let (mut h, _) = guided();
+    // The list itself: the rest of the form would scroll it out of sight.
+    for name in ["Lattice"] {
+        h.step(&json!({"click": {"handle": format!("dialog:section:{name}")}})).unwrap();
+        h.frames(4);
+    }
+    let row = |i: usize| format!("dialog:list:lattice_curves:{i}");
+    h.step(&json!({"click": {"handle": row(0)}})).unwrap();
+    h.frames(2);
+    assert_eq!(lattice(&mut h).curve, Some(0));
+    let (a, b) = (at(&row(1)), at(&row(0)));
+    h.step(&json!({"drag": [[a.x, a.y], [b.x, b.y]]})).unwrap();
+    h.frames(3);
+    assert_eq!(lattice(&mut h).curves[1].parent, Some(0));
+    h.step(&json!({"click": {"handle": format!("{}:remove", row(0))}})).unwrap();
+    h.frames(3);
+    let k = lattice(&mut h);
+    assert_eq!((k.curves.len(), k.curves[0].parent), (1, None));
+    assert_eq!(h.app.dialog.as_ref().unwrap().inputs[1].items.len(), 1);
+}

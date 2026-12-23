@@ -230,8 +230,53 @@ pub fn bend_ring_box(doc: &Document, st: &ModelState, component: u64, bodies: &[
     Ok((out.min, out.max))
 }
 
-/// The lattice of `counts` points round `around` with `moves` made, as the kernel takes it.
-pub fn lattice_options(around: (Vec3, Vec3), counts: [u32; 3], moves: &[crate::LatticeMove], tolerance: f64) -> Result<kernel::services::lattice::LatticeOptions> {
+/// Guide curves as the kernel takes them, in component `component`'s frame.
+pub fn lattice_guides(doc: &Document, st: &ModelState, component: u64, curves: &[crate::LatticeCurve]) -> Result<Vec<kernel::services::lattice::Guide>> {
+    let xyz = |v: Vec3| [v.x, v.y, v.z];
+    let guides: Vec<_> = curves
+        .iter()
+        .map(|c| {
+            let solved = super::require_sketch(doc, st, c.sketch.0, "sketch")?;
+            let solved = sketch_in_feature_frame(doc, solved, component)?;
+            let sk = &solved.sketch;
+            let i = sk.curve_index(&c.curve).ok_or_else(|| DocError::Unknown(format!("sketch curve `{}`", c.curve)))?;
+            if sk.curves.get(i).is_some_and(|k| k.infinite) {
+                return Err(DocError::Invalid("Lattice: an infinite line cannot guide".into()));
+            }
+            let pivots = c
+                .pivots
+                .iter()
+                .map(|p| kernel::services::lattice::Pivot {
+                    at: p.at,
+                    amount: p.amount.to_radians(),
+                    direction: p.direction.to_radians(),
+                    hinge: p.hinge,
+                    to_start: p.to_start,
+                })
+                .collect();
+            Ok(kernel::services::lattice::Guide {
+                points: sk.polyline(i).into_iter().map(|p| xyz(solved.plane.to_world(p))).collect(),
+                up: xyz(solved.plane.normal()),
+                parent: c.parent.map(|p| p as usize),
+                pivots,
+            })
+        })
+        .collect::<Result<_>>()?;
+    // Tried here for its own words: the kernel's refusal of the whole lattice has none.
+    kernel::services::lattice::Guides::new(&guides, 1.0)
+        .map_err(|e| DocError::Invalid(format!("Lattice: a guide curve cannot be used ({e}). It must be open and not attached to itself")))?;
+    Ok(guides)
+}
+
+/// The lattice of `counts` points round `around`, carried by `guides` and then with `moves` made, as
+/// the kernel takes it.
+pub fn lattice_options(
+    around: (Vec3, Vec3),
+    counts: [u32; 3],
+    moves: &[crate::LatticeMove],
+    guides: Vec<kernel::services::lattice::Guide>,
+    tolerance: f64,
+) -> Result<kernel::services::lattice::LatticeOptions> {
     let allowed = kernel::services::lattice::COUNTS;
     let counts = counts.map(|n| n as usize);
     if counts.iter().any(|n| !allowed.contains(n)) {
@@ -242,7 +287,7 @@ pub fn lattice_options(around: (Vec3, Vec3), counts: [u32; 3], moves: &[crate::L
         return Err(DocError::Invalid("Lattice: a moved point is not one of the lattice's".into()));
     }
     let xyz = |v: Vec3| [v.x, v.y, v.z];
-    Ok(kernel::services::lattice::LatticeOptions { min: xyz(around.0), max: xyz(around.1), counts, moves, tolerance })
+    Ok(kernel::services::lattice::LatticeOptions { min: xyz(around.0), max: xyz(around.1), counts, moves, guides, tolerance })
 }
 
 /// A bend's axis line and its neutral plane (origin, normal, `true`) or neutral line (origin,
@@ -1675,14 +1720,15 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             Ok(())
         }
-        FeatureKind::LatticeBody { bodies, counts, moves, tolerance, .. } => {
+        FeatureKind::LatticeBody { bodies, counts, moves, curves, tolerance, .. } => {
             let tol = val(vals, tolerance, Kind::Length)?;
             if !(tol.is_finite() && tol > 0.0) {
                 return Err(DocError::Invalid("Lattice: the tolerance must be above zero".into()));
             }
             let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
             let (min, max) = bend_ring_box(doc, st, f.component, &names)?;
-            let opts = lattice_options((min, max), *counts, moves, tol)?;
+            let guides = lattice_guides(doc, st, f.component, curves)?;
+            let opts = lattice_options((min, max), *counts, moves, guides, tol)?;
             let to_component = crate::mat_inverse(&doc.component_transform(f.component))
                 .ok_or_else(|| DocError::Invalid("Lattice: the component's placement cannot be inverted".into()))?;
             for name in bodies {
@@ -1704,11 +1750,19 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 let own = kernel::services::lattice::LatticeOptions {
                     min: std::array::from_fn(|a| opts.min[a] - by[a]),
                     max: std::array::from_fn(|a| opts.max[a] - by[a]),
+                    guides: opts
+                        .guides
+                        .iter()
+                        .map(|g| kernel::services::lattice::Guide {
+                            points: g.points.iter().map(|p| std::array::from_fn(|a| p[a] - by[a])).collect(),
+                            ..g.clone()
+                        })
+                        .collect(),
                     ..opts.clone()
                 };
                 let made = kernel::lattice_body(&mb.body, &own).map_err(|e| {
                     if e.to_string().contains("folds space") {
-                        DocError::Invalid("Lattice: the moved points fold the shape over itself. Move them back a little".into())
+                        DocError::Invalid("Lattice: the moved points or bent curves fold the shape over itself. Move or bend them a little less".into())
                     } else {
                         e.into()
                     }

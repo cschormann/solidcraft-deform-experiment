@@ -1,0 +1,512 @@
+//! Guide curves: a tree of curves through a body, bent at pivots, that carry the space round them.
+//!
+//! A pivot turns the part of its curve past it, and each cross-section turns with it, rigidly. A
+//! curl's turn grows evenly to the curve's end; a hinge's is done within a width. The turn is
+//! towards the pivot's direction, an angle round the curve from the plane's normal, so a curve may
+//! bend up, sideways or anything between, differently at each pivot. Turns add up along the curve
+//! in the frames of its sections, like a chain's joints. A curve attached to another rides on that
+//! one's section where it starts. A point follows the curves nearest to it.
+use solidcore::error::{Result, SolidError};
+
+type V3 = [f64; 3];
+type M3 = [V3; 3];
+
+/// Pieces a curve is cut into, all of one length.
+const PIECES: usize = 512;
+
+/// A place where a guide bends.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pivot {
+    /// Its place along the curve, 0 at the start and 1 at the end.
+    pub at: f64,
+    /// The whole turn, in radians.
+    pub amount: f64,
+    /// Which way it bends, in radians: 0 along the plane's normal, a quarter turn sideways in the
+    /// plane, to the left seen along the curve.
+    pub direction: f64,
+    /// A hinge's width in millimetres; `None` for a curl.
+    pub hinge: Option<f64>,
+    /// It turns the part towards the curve's start. Only on a curve attached to none.
+    pub to_start: bool,
+}
+
+/// A curve in a plane with its pivots.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Guide {
+    /// The curve as a fine polyline, in its plane.
+    pub points: Vec<V3>,
+    /// The plane's normal, of length 1.
+    pub up: V3,
+    /// The guide it is attached to. It then starts at the end nearer to that one.
+    pub parent: Option<usize>,
+    pub pivots: Vec<Pivot>,
+}
+
+fn add(a: V3, b: V3) -> V3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn scale(a: V3, s: f64) -> V3 {
+    a.map(|v| v * s)
+}
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: V3, b: V3) -> V3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+fn len(a: V3) -> f64 {
+    dot(a, a).sqrt()
+}
+fn unit(a: V3) -> Option<V3> {
+    let l = len(a);
+    (l > 1e-12 && l.is_finite()).then(|| scale(a, 1.0 / l))
+}
+fn turn(m: &M3, v: V3) -> V3 {
+    m.map(|row| dot(row, v))
+}
+fn times(a: &M3, b: &M3) -> M3 {
+    a.map(|row| std::array::from_fn(|c| (0..3).map(|k| row[k] * b[k][c]).sum()))
+}
+const STAY: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// The turn by the vector's length round its direction.
+fn rotation(w: V3) -> M3 {
+    let a = len(w);
+    let Some(k) = unit(w) else { return STAY };
+    let (s, c) = a.sin_cos();
+    let v = 1.0 - c;
+    [
+        [c + k[0] * k[0] * v, k[0] * k[1] * v - k[2] * s, k[0] * k[2] * v + k[1] * s],
+        [k[1] * k[0] * v + k[2] * s, c + k[1] * k[1] * v, k[1] * k[2] * v - k[0] * s],
+        [k[2] * k[0] * v - k[1] * s, k[2] * k[1] * v + k[0] * s, c + k[2] * k[2] * v],
+    ]
+}
+
+/// The pivots of one side: how each turns the curve past the first of them.
+struct Chain {
+    /// +1 towards the end, -1 towards the start.
+    side: f64,
+    /// Per pivot its place, the length its turn takes, the turn, whether it is a hinge, and its
+    /// direction's sine and cosine.
+    parts: Vec<(f64, f64, f64, bool, [f64; 2])>,
+    /// Where the curve's samples go, and the turn of the sections there.
+    at: Vec<(V3, M3)>,
+}
+
+impl Chain {
+    /// How far pivot `p` has turned at `u` along the curve.
+    fn turned(&self, p: &(f64, f64, f64, bool, [f64; 2]), u: f64) -> f64 {
+        let r = ((u - p.0) * self.side / p.1).clamp(0.0, 1.0);
+        p.2 * if p.3 { r * r * (3.0 - 2.0 * r) } else { r }
+    }
+}
+
+struct Curve {
+    /// Samples at even steps, with the unit tangent at each.
+    c: Vec<V3>,
+    t: Vec<V3>,
+    up: V3,
+    step: f64,
+    chains: Vec<Chain>,
+    /// The guide it rides on and where along that one it starts.
+    on: Option<(usize, f64)>,
+    ignored: Vec<bool>,
+}
+
+impl Curve {
+    fn new(g: &Guide) -> Result<Self> {
+        let bad = |why: &'static str| SolidError::invalid_input("guide curve", why);
+        let up = unit(g.up).ok_or_else(|| bad("its plane has no normal"))?;
+        let mut far = vec![0.0];
+        for w in g.points.windows(2) {
+            far.push(far[far.len() - 1] + len(sub(w[1], w[0])));
+        }
+        let total = far[far.len() - 1];
+        if g.points.len() < 2 || !total.is_finite() || total < 1e-6 {
+            return Err(bad("it has no length"));
+        }
+        if len(sub(g.points[0], g.points[g.points.len() - 1])) < 1e-6 * total {
+            return Err(bad("it is closed"));
+        }
+        let mut k = 0;
+        let c: Vec<V3> = (0..=PIECES)
+            .map(|i| {
+                let s = total * i as f64 / PIECES as f64;
+                while k + 2 < far.len() && far[k + 1] < s {
+                    k += 1;
+                }
+                let l = far[k + 1] - far[k];
+                let r = if l > 0.0 { ((s - far[k]) / l).clamp(0.0, 1.0) } else { 0.0 };
+                add(g.points[k], scale(sub(g.points[k + 1], g.points[k]), r))
+            })
+            .collect();
+        let t = (0..=PIECES)
+            .map(|i| {
+                let d = sub(c[(i + 1).min(PIECES)], c[i.saturating_sub(1)]);
+                unit(sub(d, scale(up, dot(d, up)))).ok_or_else(|| bad("it turns back on itself"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self { c, t, up, step: total / PIECES as f64, chains: Vec::new(), on: None, ignored: Vec::new() })
+    }
+
+    fn reverse(&mut self) {
+        self.c.reverse();
+        self.t.reverse();
+        self.t.iter_mut().for_each(|t| *t = scale(*t, -1.0));
+    }
+
+    fn length(&self) -> f64 {
+        self.step * PIECES as f64
+    }
+
+    /// The sample before `u` and how far past it `u` lies, in steps.
+    fn split(&self, u: f64) -> (usize, f64) {
+        let s = (u / self.step).clamp(0.0, PIECES as f64);
+        let k = (s as usize).min(PIECES - 1);
+        (k, s - k as f64)
+    }
+
+    fn point(&self, u: f64) -> V3 {
+        let (k, r) = self.split(u);
+        add(self.c[k], scale(sub(self.c[k + 1], self.c[k]), r))
+    }
+
+    fn tangent(&self, u: f64) -> V3 {
+        let (k, r) = self.split(u);
+        let t = add(scale(self.t[k], 1.0 - r), scale(self.t[k + 1], r));
+        unit(t).unwrap_or(self.t[k])
+    }
+
+    /// The turn vector of a chain between two places a step or less apart, in the rest frame.
+    fn turning(&self, chain: &Chain, from: f64, to: f64) -> V3 {
+        let t = self.tangent(0.5 * (from + to));
+        let left = cross(self.up, t);
+        let mut w = [0.0; 3];
+        for p in &chain.parts {
+            let by = chain.turned(p, to) - chain.turned(p, from);
+            if by != 0.0 {
+                let way = add(scale(self.up, p.4[1]), scale(left, p.4[0]));
+                w = add(w, scale(cross(scale(t, chain.side), way), by));
+            }
+        }
+        w
+    }
+
+    /// One step along a chain: where `to` goes, `from` having gone to `at`.
+    fn walk(&self, chain: &Chain, at: &(V3, M3), from: f64, to: f64) -> (V3, M3) {
+        let w = self.turning(chain, from, to);
+        let half = times(&at.1, &rotation(scale(w, 0.5)));
+        (add(at.0, turn(&half, sub(self.point(to), self.point(from)))), times(&at.1, &rotation(w)))
+    }
+
+    fn bend(&mut self, pivots: &[Pivot], root: bool) {
+        let l = self.length();
+        let place = |p: &Pivot| p.at.clamp(0.0, 1.0) * l;
+        let to_start = |p: &Pivot| root && p.to_start;
+        // What lies between the last pivot to the start and the first to the end stays: one to the
+        // start past that contradicts it.
+        let first = pivots.iter().filter(|p| !to_start(p) && p.amount != 0.0).map(place).fold(f64::INFINITY, f64::min);
+        self.ignored = pivots.iter().map(|p| to_start(p) && place(p) > first).collect();
+        for side in [1.0, -1.0] {
+            let parts: Vec<_> = pivots
+                .iter()
+                .zip(&self.ignored)
+                .filter(|(p, no)| !**no && p.amount != 0.0 && to_start(p) == (side < 0.0))
+                .map(|(p, _)| {
+                    let left = (if side > 0.0 { l - place(p) } else { place(p) }).max(self.step);
+                    let (s, c) = p.direction.sin_cos();
+                    // Never wider than what is left of the curve, so the turn is always made whole.
+                    (place(p).min(l - self.step).max(if side < 0.0 { self.step } else { 0.0 }), p.hinge.map_or(left, |w| w.clamp(1e-6, left)), p.amount, p.hinge.is_some(), [s, c])
+                })
+                .collect();
+            if parts.is_empty() {
+                continue;
+            }
+            let mut chain = Chain { side, parts, at: self.c.iter().map(|c| (*c, STAY)).collect() };
+            let u = |k: usize| k as f64 * self.step;
+            for i in 0..PIECES {
+                let (from, to) = if side > 0.0 { (i, i + 1) } else { (PIECES - i, PIECES - i - 1) };
+                let next = self.walk(&chain, &chain.at[from], u(from), u(to));
+                chain.at[to] = next;
+            }
+            self.chains.push(chain);
+        }
+    }
+
+    /// Where the section at `u` goes: the place of its middle, and its turn.
+    fn section(&self, u: f64) -> (V3, M3) {
+        let (k, r) = self.split(u);
+        // The two sides have nothing in common.
+        if let Some(chain) = self.chains.iter().find(|c| c.parts.iter().any(|p| (u - p.0) * c.side > 0.0)) {
+            // From the nearer sample on the side the chain comes from.
+            let from = if chain.side > 0.0 { k } else { k + 1 };
+            let to = (k as f64 + r) * self.step;
+            let at = self.walk(chain, &chain.at[from], from as f64 * self.step, to);
+            return at;
+        }
+        (self.point(u), STAY)
+    }
+
+    /// `p` carried by the section at `u`.
+    fn carry(&self, p: V3, u: f64) -> V3 {
+        let (at, m) = self.section(u);
+        add(at, turn(&m, sub(p, self.point(u))))
+    }
+
+    /// The places along the curve nearest to `p` seen along the plane's normal, each nearer than
+    /// what is next to it, with their distances squared.
+    fn feet(&self, p: V3) -> Vec<(f64, f64)> {
+        let flat = |u: f64| {
+            let d = sub(p, self.point(u));
+            let h = dot(d, self.up);
+            (dot(d, d) - h * h).max(0.0)
+        };
+        let ahead: Vec<f64> = (0..=PIECES).map(|k| dot(sub(p, self.c[k]), self.t[k])).collect();
+        let mut out = Vec::new();
+        if ahead[0] <= 0.0 {
+            out.push((0.0, flat(0.0)));
+        }
+        for (k, w) in ahead.windows(2).enumerate() {
+            if w[0] > 0.0 && w[1] <= 0.0 {
+                let u = (k as f64 + w[0] / (w[0] - w[1])) * self.step;
+                out.push((u, flat(u)));
+            }
+        }
+        if ahead[PIECES] > 0.0 {
+            out.push((self.length(), flat(self.length())));
+        }
+        out
+    }
+}
+
+/// Guides made ready to carry points.
+pub struct Guides {
+    curves: Vec<Curve>,
+    blend: f64,
+}
+
+impl Guides {
+    /// `blend` is how gradually, in millimetres, a point's lead passes from one curve to another.
+    ///
+    /// # Errors
+    /// A curve that is closed, has no length or is attached to itself, or a value that is not finite.
+    pub fn new(guides: &[Guide], blend: f64) -> Result<Self> {
+        let bad = |why: &'static str| SolidError::invalid_input("guide curve", why);
+        let mut curves = guides.iter().map(Curve::new).collect::<Result<Vec<_>>>()?;
+        for (i, g) in guides.iter().enumerate() {
+            let finite = |p: &Pivot| [p.at, p.amount, p.direction, p.hinge.unwrap_or(1.0)].iter().all(|v| v.is_finite());
+            if !g.pivots.iter().all(finite) {
+                return Err(bad("a pivot's value is not a number"));
+            }
+            let mut up = g.parent;
+            for _ in 0..guides.len() {
+                let Some(j) = up else { break };
+                up = guides.get(j).ok_or_else(|| bad("it is attached to one that is not there"))?.parent;
+            }
+            if up.is_some() {
+                return Err(bad("it is attached to itself"));
+            }
+            if let Some(j) = g.parent {
+                let near = |p: V3| curves[j].feet(p).into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0.0, 0.0));
+                let (a, b) = (near(curves[i].c[0]), near(curves[i].c[PIECES]));
+                if b.1 < a.1 {
+                    curves[i].reverse();
+                }
+                curves[i].on = Some((j, if b.1 < a.1 { b.0 } else { a.0 }));
+            }
+        }
+        // Only now: the attached ones may have been turned round.
+        for (c, g) in curves.iter_mut().zip(guides) {
+            c.bend(&g.pivots, g.parent.is_none());
+        }
+        Ok(Self { curves, blend: blend.max(1e-6) })
+    }
+
+    /// Whether anything bends.
+    pub fn bends(&self) -> bool {
+        self.curves.iter().any(|c| !c.chains.is_empty())
+    }
+
+    /// Carries `p` with everything curve `i` is attached to.
+    fn ride(&self, i: usize, mut p: V3) -> V3 {
+        let mut on = self.curves[i].on;
+        while let Some((j, u)) = on {
+            p = self.curves[j].carry(p, u);
+            on = self.curves[j].on;
+        }
+        p
+    }
+
+    /// Where the guides take `p`.
+    pub fn carry(&self, p: V3) -> V3 {
+        if !self.bends() {
+            return p;
+        }
+        let feet: Vec<(usize, f64, f64)> =
+            self.curves.iter().enumerate().flat_map(|(i, c)| c.feet(p).into_iter().map(move |(u, d)| (i, u, d))).collect();
+        let least = feet.iter().map(|f| f.2).fold(f64::INFINITY, f64::min);
+        let (mut sum, mut all) = ([0.0; 3], 0.0);
+        for (i, u, d) in feet {
+            let w = (-(d - least) / (self.blend * self.blend)).exp();
+            if w > 1e-9 {
+                // What moves is blended, so a point that stays does so exactly.
+                sum = add(sum, scale(sub(self.ride(i, self.curves[i].carry(p, u)), p), w));
+                all += w;
+            }
+        }
+        add(p, scale(sum, 1.0 / all.max(1e-300)))
+    }
+
+    /// The place at rest `s` (0 to 1) along curve `i`, from where it is attached or as drawn.
+    pub fn at(&self, i: usize, s: f64) -> V3 {
+        self.curves[i].point(s * self.curves[i].length())
+    }
+
+    /// Curve `i`'s length.
+    pub fn length(&self, i: usize) -> f64 {
+        self.curves[i].length()
+    }
+
+    /// The way along curve `i`, to the left of it in the plane and up from the plane, as they are
+    /// turned at `s` (0 to 1).
+    pub fn frame(&self, i: usize, s: f64) -> [V3; 3] {
+        let c = &self.curves[i];
+        let u = s * c.length();
+        let t = c.tangent(u);
+        let m = c.section(u).1;
+        let from = self.ride(i, [0.0; 3]);
+        [t, cross(c.up, t), c.up].map(|v| sub(self.ride(i, turn(&m, v)), from))
+    }
+
+    /// Whether pivot `j` of curve `i` does nothing: it turns the part towards the start, but lies
+    /// past one that turns the part towards the end.
+    pub fn ignored(&self, i: usize, j: usize) -> bool {
+        self.curves[i].ignored.get(j).copied().unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    fn pivot(at: f64, degrees: f64) -> Pivot {
+        Pivot { at, amount: degrees.to_radians(), direction: 0.0, hinge: None, to_start: false }
+    }
+
+    fn guide(points: &[V3], parent: Option<usize>, pivots: Vec<Pivot>) -> Guide {
+        Guide { points: points.to_vec(), up: [0.0, 0.0, 1.0], parent, pivots }
+    }
+
+    fn line(pivots: Vec<Pivot>) -> Guide {
+        guide(&[[0.0; 3], [100.0, 0.0, 0.0]], None, pivots)
+    }
+
+    fn near(a: V3, b: V3, by: f64) {
+        assert!(len(sub(a, b)) < by, "{a:?} is not {b:?}");
+    }
+
+    #[test]
+    fn a_curl_is_an_arc() {
+        // The half past the pivot becomes a quarter circle of its length; the rest stays.
+        let g = Guides::new(&[line(vec![pivot(0.5, 90.0)])], 5.0).unwrap();
+        let r = 50.0 / FRAC_PI_2;
+        near(g.carry([100.0, 0.0, 0.0]), [50.0 + r, 0.0, r], 1e-3);
+        near(g.carry([100.0, 3.0, 2.0]), [50.0 + r - 2.0, 3.0, r], 1e-3);
+        near(g.carry([75.0, 0.0, 0.0]), [50.0 + r * (PI / 4.0).sin(), 0.0, r * (1.0 - (PI / 4.0).cos())], 1e-3);
+        assert_eq!(g.carry([30.0, 4.0, 5.0]), [30.0, 4.0, 5.0]);
+        // Past the end it goes straight on.
+        near(g.carry([110.0, 0.0, 0.0]), [50.0 + r, 0.0, r + 10.0], 1e-3);
+    }
+
+    #[test]
+    fn the_direction_turns_the_bend() {
+        let r = 50.0 / FRAC_PI_2;
+        for (degrees, to) in [(0.0, [0.0, 1.0]), (90.0, [1.0, 0.0]), (180.0, [0.0, -1.0]), (45.0, [0.5f64.sqrt(), 0.5f64.sqrt()])] {
+            let p = Pivot { direction: f64::to_radians(degrees), ..pivot(0.5, 90.0) };
+            let g = Guides::new(&[line(vec![p])], 5.0).unwrap();
+            near(g.carry([100.0, 0.0, 0.0]), [50.0 + r, r * to[0], r * to[1]], 1e-3);
+        }
+        let (down, minus) = (Pivot { direction: PI, ..pivot(0.5, 40.0) }, pivot(0.5, -40.0));
+        let [a, b] = [down, minus].map(|p| Guides::new(&[line(vec![p])], 5.0).unwrap().carry([90.0, 5.0, 3.0]));
+        near(a, b, 1e-9);
+    }
+
+    #[test]
+    fn a_hinge_turns_within_its_width() {
+        let g = Guides::new(&[line(vec![Pivot { hinge: Some(4.0), ..pivot(0.5, 90.0) }])], 5.0).unwrap();
+        let (a, b) = (g.carry([60.0, 0.0, 0.0]), g.carry([90.0, 0.0, 0.0]));
+        near(sub(b, a), [0.0, 0.0, 30.0], 1e-6);
+        // At the very end there is no room left, and the turn is still whole.
+        let g = Guides::new(&[line(vec![Pivot { hinge: Some(4.0), ..pivot(1.0, 90.0) }])], 5.0).unwrap();
+        near(sub(g.carry([110.0, 0.0, 0.0]), g.carry([100.0, 0.0, 0.0])), [0.0, 0.0, 10.0], 1e-6);
+    }
+
+    #[test]
+    fn pivots_add_up_and_turn_either_side() {
+        // Up and back down: the tip runs level again, higher.
+        let hinge = |at, d| Pivot { hinge: Some(2.0), ..pivot(at, d) };
+        let g = Guides::new(&[line(vec![hinge(0.3, 60.0), hinge(0.6, -60.0)])], 5.0).unwrap();
+        near(sub(g.carry([100.0, 0.0, 0.0]), g.carry([80.0, 0.0, 0.0])), [20.0, 0.0, 0.0], 1e-6);
+        assert!(g.carry([100.0, 0.0, 0.0])[2] > 25.0);
+        // One to each side bends the ends up alike and leaves the middle.
+        let back = |at| Pivot { to_start: true, ..pivot(at, 50.0) };
+        let g = Guides::new(&[line(vec![pivot(0.6, 50.0), back(0.4)])], 5.0).unwrap();
+        let (a, b) = (g.carry([0.0, 2.0, 1.0]), g.carry([100.0, 2.0, 1.0]));
+        near([100.0 - a[0], a[1], a[2]], b, 1e-9);
+        assert!(b[2] > 5.0 && g.carry([50.0, 1.0, 1.0]) == [50.0, 1.0, 1.0]);
+        assert!(!g.ignored(0, 1));
+        let g = Guides::new(&[line(vec![pivot(0.4, 50.0), back(0.6)])], 5.0).unwrap();
+        assert!(g.ignored(0, 1) && g.carry([0.0; 3]) == [0.0; 3]);
+    }
+
+    #[test]
+    fn a_curved_guide_keeps_its_sections() {
+        // A quarter circle of radius 50 bent up: its length and every section stay as they were.
+        let arc: Vec<V3> = (0..=200).map(|i| f64::from(i) / 200.0 * FRAC_PI_2).map(|a| [50.0 * a.sin(), 50.0 - 50.0 * a.cos(), 0.0]).collect();
+        let g = Guides::new(&[guide(&arc, None, vec![pivot(0.2, 80.0), Pivot { direction: 1.0, ..pivot(0.5, 30.0) }])], 5.0).unwrap();
+        let l: f64 = (0..200).map(|i| len(sub(g.carry(g.at(0, f64::from(i + 1) / 200.0)), g.carry(g.at(0, f64::from(i) / 200.0))))).sum();
+        assert!((l - g.length(0)).abs() < 0.01, "{l}");
+        let [t, left, up] = g.frame(0, 0.8);
+        let at = g.carry(g.at(0, 0.8));
+        let rest = Guides::new(&[guide(&arc, None, vec![])], 5.0).unwrap();
+        let [_, side, _] = rest.frame(0, 0.8);
+        let off = add(add(g.at(0, 0.8), scale(side, 4.0)), [0.0, 0.0, 3.0]);
+        near(g.carry(off), add(at, add(scale(left, 4.0), scale(up, 3.0))), 1e-3);
+        assert!(dot(t, left).abs() < 1e-9 && (len(t) - 1.0).abs() < 1e-9 && up[2] < 0.9);
+        assert_eq!(rest.carry(off), off);
+    }
+
+    #[test]
+    fn a_branch_rides_on_its_parent() {
+        // Drawn towards the trunk; it is turned round to start there.
+        let branch = |p| guide(&[[80.0, 60.0, 0.0], [80.0, 1.0, 0.0]], Some(0), p);
+        let g = Guides::new(&[line(vec![pivot(0.5, 90.0)]), branch(vec![])], 5.0).unwrap();
+        near(g.at(1, 0.0), [80.0, 1.0, 0.0], 1e-9);
+        // Rigidly, wherever the trunk's section went.
+        near(sub(g.carry([80.0, 50.0, 0.0]), g.carry([80.0, 30.0, 0.0])), [0.0, 20.0, 0.0], 1e-9);
+        near(g.carry([80.0, 50.0, 0.0]), add(g.carry([80.0, 0.0, 0.0]), [0.0, 50.0, 0.0]), 1e-3);
+        // Its own bend comes on top, in the turned frame.
+        let g = Guides::new(&[line(vec![pivot(0.5, 90.0)]), branch(vec![Pivot { hinge: Some(1.0), ..pivot(0.5, 90.0) }])], 5.0).unwrap();
+        let up = g.frame(0, 0.8)[2];
+        near(sub(g.carry([80.0, 60.0, 0.0]), g.carry([80.0, 40.0, 0.0])), scale(up, 20.0), 1e-3);
+    }
+
+    #[test]
+    fn what_makes_no_guide_is_refused() {
+        let arc = |parent| guide(&[[0.0; 3], [10.0, 0.0, 0.0]], parent, vec![]);
+        for g in [
+            vec![guide(&[[0.0; 3], [5.0, 0.0, 0.0], [5.0, 5.0, 0.0], [0.0; 3]], None, vec![])],
+            vec![guide(&[[1.0; 3], [1.0; 3]], None, vec![])],
+            vec![arc(Some(0))],
+            vec![arc(Some(1)), arc(Some(0))],
+            vec![arc(Some(7))],
+            vec![line(vec![pivot(f64::NAN, 1.0)])],
+        ] {
+            assert!(Guides::new(&g, 1.0).is_err());
+        }
+    }
+}

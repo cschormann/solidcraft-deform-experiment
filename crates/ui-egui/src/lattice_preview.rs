@@ -181,7 +181,8 @@ pub(crate) fn compute(app: &SolveApp, colors: Colors) -> Option<Built> {
             *kept = cut(app, grid, bodies);
         }
         let c = kept.as_ref()?;
-        let at: Vec<(Vec3, Vec3, bool)> = c.corners.iter().map(|p| moved(p, k.counts, &k.moves)).collect();
+        let by = crate::lattice_curves::displacements(k, &c.grid, &crate::lattice_curves::shape(app, k, &c.grid));
+        let at: Vec<(Vec3, Vec3, bool)> = c.corners.iter().map(|p| moved(p, k.counts, &by)).collect();
         let mut scene = GpuScene::default();
         let (fill, edge) = (scene.color(colors.body), scene.color(colors.edge));
         let red = solidcraft_theme::Tokens::get().error;

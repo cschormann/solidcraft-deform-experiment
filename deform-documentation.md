@@ -286,6 +286,34 @@ no axis.
 | **Falloff** | How it fades: **Smooth**, **Linear**, or **Even** (everything in reach follows fully). |
 | **Limit to** | Which points may follow: **Everywhere**, only those on the **Same side** of the lattice, or only those in the **Same X, Y or Z layer** as a selected point. |
 | **Saved selections** | **Save selection** keeps the selected points under the name you type, or the next free one. Click a saved name to select its points again. They are saved with the feature. |
+
+### Guide curves
+
+Guide curves bend the body along lines you have drawn, such as a spine with limbs. Draw them first, as
+open curves in a sketch that runs through the body. Lines, arcs and splines all work.
+
+1. In **Lattice Body**, click the **Guide curves** field (or set **Click selects** to **Curves**) and
+   click the sketch curves.
+2. Pick a curve in the list. Its pivots show in the view as diamonds, and the selected one has two
+   handles: the orange dial sets how far it bends, the blue ring which way.
+3. Drag a diamond to move the pivot along the curve.
+4. To make a curve follow another one, drag it onto that curve in the list. Drop it below the list to
+   detach it.
+
+| Setting | What it does |
+|---|---|
+| **Curves** | Click to select, drag to attach, cross to remove. The numbers are the bends. |
+| **Pivots** | The places where the curve bends. **Add pivot** adds one, the cross removes one. |
+| **Mode** | **Curl** spreads the bend evenly from the pivot to the end of the curve. **Hinge** bends within a set width. |
+| **Amount** | How far it bends in all, in degrees. |
+| **Position** | Where the pivot is, from the start of the curve to its end. An attached curve starts where it is attached. |
+| **Direction** | Which way it bends. 0° is up from the sketch plane, 90° is sideways in it, and 180° is down. |
+| **Hinge width** | The length the hinge bends over. |
+| **Moves** | Whether the part towards the end or towards the start of the curve moves. Only for curves that are not attached. |
+| **Reset curve**, **Reset all curves** | Back to one flat pivot. |
+
+The curves act first, and points you have moved keep their offsets on top. The body follows if you
+change the sketch later.
 | **Tolerance** (Advanced) | How closely the result follows the exact shape. |
 | **Update exact shape** | Calculates the exact shape now, without closing the dialog. Until then you see a fast preview. |
 

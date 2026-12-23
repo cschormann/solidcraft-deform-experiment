@@ -2,10 +2,10 @@
 //! bodies follow the points smoothly.
 
 use serde_json::Value;
-use solidcraft_doc::{BodyName, Expr, FeatureKind, LatticeMove, LatticeSelection};
+use solidcraft_doc::{BodyName, Expr, FeatureKind, LatticeCurve, LatticeMove, LatticePivot, LatticeSelection, SketchId};
 
 use super::CommandSpec;
-use super::features::add_feature;
+use super::features::{add_feature, sketch_id};
 use crate::params::{bad, expr, string_list};
 use crate::schema::body_lattice::LatticeBodyParams;
 use crate::schema::features::FeatureResult;
@@ -21,7 +21,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.lattice", "Lattic
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(
-        "bodies: [body names]; counts: [x, y, z] (points of the lattice along X, Y and Z, 4 to 16 each; it is fitted round the bodies' box, which it follows); moves: [{at: [i, j, k], by: [x, y, z]}] (points moved from where they rest: a point's place along each direction from 0, and by how much in mm; the bodies follow the points smoothly); selections?: [{name, points: [[i, j, k]]}] (named groups of points kept for later edits; they do not change the shape); tolerance?: length or expr (default 0.01 mm)",
+        "bodies: [body names]; counts: [x, y, z] (points of the lattice along X, Y and Z, 4 to 16 each; it is fitted round the bodies' box, which it follows); moves: [{at: [i, j, k], by: [x, y, z]}] (points moved from where they rest: a point's place along each direction from 0, and by how much in mm; the bodies follow the points smoothly); curves?: [{sketch, curve, parent?, pivots: [{at, amount, direction?, hinge?, to_start?}]}] (open sketch curves that bend the lattice before the moves: parent is the place in this list of the curve it rides on; a pivot sits at 0 to 1 along the curve and turns what is past it by amount degrees, up from the sketch plane at direction 0 and sideways at 90; hinge is the width in mm the turn is made in, without it the turn grows to the curve's end; to_start turns the part before it instead); selections?: [{name, points: [[i, j, k]]}] (named groups of points kept for later edits; they do not change the shape); tolerance?: length or expr (default 0.01 mm)",
     )];
 
 fn lattice_body(s: &mut Session, p: &Value) -> Result<Value> {
@@ -56,13 +56,41 @@ fn lattice_body(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(cmd, format!("selection `{}` has a point outside the lattice", s.name)));
         }
     }
+    let curves = curves(s, p, cmd)?;
+    let guides = solidcraft_doc::lattice_guides(&s.doc, &s.model.state(), s.active_component, &curves).map_err(|e| bad(cmd, e.to_string()))?;
     let names: Vec<&str> = bodies.iter().map(String::as_str).collect();
     let around = solidcraft_doc::bend_ring_box(&s.doc, &s.model.state(), s.active_component, &names).map_err(|e| bad(cmd, e.to_string()))?;
     // Checked here, so the error names the parameter's own fault, not the evaluation's.
-    solidcraft_doc::lattice_options(around, counts, &moves, 0.005).map_err(|e| bad(cmd, e.to_string()))?;
+    solidcraft_doc::lattice_options(around, counts, &moves, guides, 0.005).map_err(|e| bad(cmd, e.to_string()))?;
     let tolerance = expr(p, "tolerance").unwrap_or_else(|| Expr::from("0.01 mm"));
     let bodies = bodies.into_iter().map(BodyName::from).collect();
-    add_feature(s, p, FeatureKind::LatticeBody { bodies, counts, moves, selections, tolerance })
+    add_feature(s, p, FeatureKind::LatticeBody { bodies, counts, moves, curves, selections, tolerance })
+}
+
+fn curves(s: &Session, p: &Value, cmd: &str) -> Result<Vec<LatticeCurve>> {
+    let list = match p.get("curves") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(v) => v.as_array().filter(|l| l.len() <= 256).ok_or_else(|| bad(cmd, "`curves` must be a list"))?,
+    };
+    list.iter()
+        .map(|c| {
+            let curve = c.get("curve").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`curves`: each needs the `curve` of a sketch"))?;
+            let parent = match c.get("parent") {
+                None | Some(Value::Null) => None,
+                Some(v) => {
+                    Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad(cmd, "`curves`: `parent` must be a place in the list"))?)
+                }
+            };
+            let pivots: Vec<LatticePivot> = match c.get("pivots") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(v) => serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("`curves`: `pivots`: {e}")))?,
+            };
+            if pivots.iter().any(|v| !(0.0..=1.0).contains(&v.at) || v.hinge.is_some_and(|w| w.is_nan() || w <= 0.0)) {
+                return Err(bad(cmd, "`curves`: a pivot's `at` is from 0 to 1, and a `hinge` wider than 0"));
+            }
+            Ok(LatticeCurve { sketch: SketchId(sketch_id(s, c.get("sketch"), cmd, "curves.sketch")?), curve: curve.into(), parent, pivots })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -122,6 +150,38 @@ mod tests {
         run(&mut s, "body.lattice", json!({"bodies": ["Block"], "counts": [4, 4, 4], "moves": all}));
         let (v, lo, _) = measure(&s, "Block");
         assert!((v - 4000.0).abs() < 1e-6 && (lo[0] - 5.0).abs() < 1e-6, "{v} {lo:?}");
+    }
+
+    /// A sketch line bends the block it runs through, a second line attached to it rides along, a
+    /// moved point comes on top, and the bend follows the sketch.
+    #[test]
+    fn body_lattice_bends_along_sketch_curves() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "solid.box", json!({"corner": [0, -5, -2], "length": 60, "width": 10, "height": 4, "body_name": "Bar"}));
+        run(&mut s, "parameters.add", json!({"name": "L", "expression": "60 mm", "unit": "mm"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Guides"}));
+        let mut line = |a: [f64; 2], b: [f64; 2]| {
+            run(&mut s, "sketch.line", json!({"points": [a, b]}))["created"]["curves"][0].as_str().unwrap().to_string()
+        };
+        let (trunk, branch) = (line([0.0, 0.0], [60.0, 0.0]), line([50.0, 5.0], [50.0, 0.5]));
+        run(&mut s, "sketch.finish", json!({}));
+        let p = |amount: f64, direction: f64| {
+            json!({"bodies": ["Bar"], "counts": [11, 4, 4], "curves": [
+                {"sketch": "Guides", "curve": trunk, "pivots": [{"at": 0.3, "amount": amount, "direction": direction}]},
+                {"sketch": "Guides", "curve": branch, "parent": 0}]})
+        };
+        run(&mut s, "body.lattice", p(60.0, 0.0));
+        let (v, lo, hi) = measure(&s, "Bar");
+        assert!((v - 2400.0).abs() < 40.0 && hi[2] > 18.0 && hi[0] < 57.0 && lo[2] > -2.1, "{v} {lo:?} {hi:?}");
+        run(&mut s, "edit.undo", json!({}));
+        run(&mut s, "body.lattice", p(60.0, 90.0));
+        let (_, lo, hi) = measure(&s, "Bar");
+        assert!(hi[1] > 20.0 && hi[2] < 2.1 && lo[2] > -2.1, "{lo:?} {hi:?}");
+        for (key, value) in [("parent", json!(1)), ("parent", json!(5)), ("curve", json!("nope")), ("pivots", json!([{"at": 2, "amount": 5}]))] {
+            let mut p = p(10.0, 0.0);
+            p["curves"][1][key] = value;
+            assert!(s.execute("body.lattice", &p).is_err(), "accepted {p}");
+        }
     }
 
     #[test]

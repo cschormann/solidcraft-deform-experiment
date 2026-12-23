@@ -175,7 +175,7 @@ Twist and Taper work the same way:
 ## Lattice Body
 
 `body.lattice` (`FeatureKind::LatticeBody`): one cubic lattice round the picked bodies, whose points
-are moved in the view. Guide curves come next.
+are moved in the view. Sketch curves can bend the lattice first.
 
 - **Kernel**: `LatticeMap` in `solidcore-lattice`, used by `solidcore-ops::lattice`. The lattice
   reaches 2 % past the bodies' box, as in the testbed. `LatticeMap::basis` gives the preview its
@@ -190,6 +190,22 @@ are moved in the view. Guide curves come next.
   included.
 - **View** (`lattice_handles.rs`): the clicks and SolidCraft's own box and lasso pick points; one
   gizmo moves, turns and scales. Ctrl or Cmd toggles points here, so it does not hide the preview.
+- **Guide curves** (`guides.rs` in `solidcore-lattice`; dialog and view in `lattice_curves.rs`): open
+  sketch curves, straight or curved, saved as references to their sketches with a parent and pivots.
+  They carry the lattice's points first, and the points' own moves come on top.
+  - The curve is cut into 512 pieces, each with a frame (along, sideways in the sketch plane, up from
+    it). A pivot turns the frames past it towards its direction; turns add up in the turned frames,
+    like joints, so pivots with different directions combine. Sections stay rigid, and the curve
+    keeps its length.
+  - A point follows the nearest place on each curve, seen along the sketch's normal. Where several
+    are about as near, the lead passes over gradually, within 3 % of the box's diagonal.
+  - An attached curve starts at the end nearer to its parent and rides rigidly on the parent's
+    section there; its own bend comes first.
+  - Pivot values are plain numbers, not expressions. A curl's turn is spread to the end of the curve;
+    a hinge's width is cut to what is left of it.
+  - Limits: one sketch curve per guide (no chains), no closed curves, no body edges. A tightly curved
+    guide folds what lies beyond its centre of curvature, and a hinge narrower than the lattice's
+    spacing comes out rounder, since only the lattice's points are carried.
 - **Soft selection** (`lattice_soft.rs`), as in the testbed: the points round the picked ones take a
   share of the move, the angle and the scale. The influence is measured in lattice steps or mm at
   rest, and can be kept to the same side or layer. It only matters while dragging: the moves

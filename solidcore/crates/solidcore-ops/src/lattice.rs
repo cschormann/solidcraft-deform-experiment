@@ -6,6 +6,7 @@
 
 use lattice_deform::lattice_deform;
 pub use lattice_deform::LatticeMap;
+pub use lattice_deform::guides::{Guide, Guides, Pivot};
 use solidcore::deform::DeformOptions;
 use solidcore_record::brep::Brep as Record;
 
@@ -21,6 +22,8 @@ pub const DEGREE: usize = 3;
 pub const COUNTS: std::ops::RangeInclusive<usize> = DEGREE + 1..=16;
 /// How far the lattice reaches past the bodies' box on each side, as a share of its size.
 const PADDING: f64 = 0.02;
+/// How gradually a point's lead passes from one guide curve to another, as a share of the box's diagonal.
+const BLEND: f64 = 0.03;
 
 /// Options for [`lattice_body`].
 #[derive(Clone, Debug, PartialEq)]
@@ -33,8 +36,19 @@ pub struct LatticeOptions {
     /// The points moved from where they rest: their place in the lattice and by how much, in
     /// millimetres.
     pub moves: Vec<([usize; 3], [f64; 3])>,
+    /// Curves that carry the points first; the moves then come on top.
+    pub guides: Vec<Guide>,
     /// Refitting tolerance in millimetres.
     pub tolerance: f64,
+}
+
+/// The guide curves of `options`, made ready.
+///
+/// # Errors
+/// [`Error::Argument`] for a curve that cannot guide.
+pub fn lattice_guides(options: &LatticeOptions) -> Result<Guides> {
+    let size: f64 = (0..3).map(|a| (options.max[a] - options.min[a]).powi(2)).sum();
+    Guides::new(&options.guides, BLEND * size.sqrt()).map_err(status)
 }
 
 /// The lattice `options` describe.
@@ -48,11 +62,15 @@ pub fn lattice_map(options: &LatticeOptions) -> Result<LatticeMap> {
         return Err(Error::Argument);
     }
     let mut map = LatticeMap::around(options.min, options.max, PADDING, [DEGREE; 3], options.counts).map_err(status)?;
+    if !options.guides.is_empty() {
+        let guides = lattice_guides(options)?;
+        map.apply(|p| guides.carry(p));
+    }
     for ([i, j, k], by) in &options.moves {
         if *i >= options.counts[0] || *j >= options.counts[1] || *k >= options.counts[2] || !finite(by) {
             return Err(Error::Argument);
         }
-        let r = map.rest_point(*i, *j, *k);
+        let r = map.control_point(*i, *j, *k);
         map.set_control_point(*i, *j, *k, [r[0] + by[0], r[1] + by[1], r[2] + by[2]]);
     }
     Ok(map)

@@ -12,12 +12,15 @@ use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};
 use crate::dialogs_lattice::{Drag, Grid, LatticeBody, grid};
 use crate::gizmo::{self, Change, Triad};
+use crate::lattice_curves::{self, shape};
 use crate::selection::SelInput;
 use crate::ui_kit::BackingTooltipExt as _;
 use crate::viewport::{Hit, Proj};
 
 /// How near a point a press takes it, on screen.
 pub(crate) const REACH: f32 = 9.0;
+/// Hits from here on are guide curves, those below the lattice's points.
+const CURVE: usize = 1 << 20;
 /// How far out the scale squares sit, in lengths of an arrow.
 const OUT: f64 = 1.22;
 /// Where the square for all three directions sits from the middle, on screen.
@@ -38,8 +41,8 @@ pub(crate) fn active(app: &SolveApp) -> bool {
         && app.dialog.as_ref().is_some_and(|d| lattice(d).is_some_and(|k| k.click == 0 && grid(app, k, &d.inputs).is_some()))
 }
 
-fn positions(k: &LatticeBody, g: &Grid) -> Vec<Vec3> {
-    g.rest.iter().zip(&k.moves).map(|(r, m)| *r + Vec3::new(m[0], m[1], m[2])).collect()
+fn positions(k: &LatticeBody, base: &[Vec3]) -> Vec<Vec3> {
+    base.iter().zip(&k.moves).map(|(r, m)| *r + Vec3::new(m[0], m[1], m[2])).collect()
 }
 
 /// Which points lie on a side of the lattice that faces the eye. The others are drawn small and
@@ -64,13 +67,14 @@ pub(crate) fn hit(app: &SolveApp, proj: &Proj, pos: Pos2) -> Option<usize> {
     }
     let d = app.dialog.as_ref()?;
     let k = lattice(d)?;
-    at(proj, k, &*grid(app, k, &d.inputs)?, pos)
+    let g = grid(app, k, &d.inputs)?;
+    at(proj, k, &g, &shape(app, k, &g).base, pos).or_else(|| lattice_curves::hit(app, proj, k, &g, pos).map(|i| CURVE + i))
 }
 
-fn at(proj: &Proj, k: &LatticeBody, g: &Grid, pos: Pos2) -> Option<usize> {
+fn at(proj: &Proj, k: &LatticeBody, g: &Grid, base: &[Vec3], pos: Pos2) -> Option<usize> {
     let (_, view) = proj.ray(pos);
     let front = facing(proj, g);
-    let near: Vec<(usize, f32, f64)> = positions(k, g)
+    let near: Vec<(usize, f32, f64)> = positions(k, base)
         .iter()
         .enumerate()
         .filter_map(|(i, p)| Some((i, proj.to_screen(*p)?.distance(pos), p.dot(view))))
@@ -84,12 +88,19 @@ fn at(proj: &Proj, k: &LatticeBody, g: &Grid, pos: Pos2) -> Option<usize> {
 pub(crate) fn boxed(app: &SolveApp, proj: &Proj, takes: impl Fn(Pos2) -> bool) -> Vec<usize> {
     let Some(d) = app.dialog.as_ref() else { return Vec::new() };
     let Some((k, g)) = lattice(d).and_then(|k| Some((k, grid(app, k, &d.inputs)?))) else { return Vec::new() };
-    positions(k, &g).iter().enumerate().filter(|(_, p)| proj.to_screen(**p).is_some_and(&takes)).map(|(i, _)| i).collect()
+    positions(k, &shape(app, k, &g).base).iter().enumerate().filter(|(_, p)| proj.to_screen(**p).is_some_and(&takes)).map(|(i, _)| i).collect()
 }
 
 /// Pick the points: replace the picks, add them, or toggle each one.
 pub(crate) fn apply_picks(app: &mut SolveApp, points: Vec<usize>, add: bool, toggle: bool) {
     let Some(Kind::LatticeBody(k)) = app.dialog.as_mut().map(|d| &mut d.kind) else { return };
+    if let [i] = points[..]
+        && i >= CURVE
+    {
+        k.show_curve(Some(i - CURVE));
+        return;
+    }
+    k.show_curve(None);
     if !add {
         k.picked.clear();
     }
@@ -100,8 +111,8 @@ pub(crate) fn apply_picks(app: &mut SolveApp, points: Vec<usize>, add: bool, tog
     }
 }
 
-fn triad(k: &LatticeBody, g: &Grid) -> Option<Triad> {
-    let all = positions(k, g);
+fn triad(k: &LatticeBody, base: &[Vec3]) -> Option<Triad> {
+    let all = positions(k, base);
     let picked: Vec<Vec3> = k.picked.iter().filter_map(|i| all.get(*i).copied()).collect();
     let n = picked.len();
     let sum = picked.into_iter().reduce(|a, b| a + b)?;
@@ -130,11 +141,16 @@ fn squares(proj: &Proj, t: &Triad) -> Vec<(usize, Pos2, Vec2, f32)> {
 
 pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, d: &Dialog, p: Pos2) -> bool {
     let Some(k) = lattice(d) else { return false };
-    if k.drag.is_some() {
+    if k.drag.is_some() || k.held.is_some() {
         return true;
     }
-    let Some((g, t)) = grid(app, k, &d.inputs).and_then(|g| triad(k, &g).map(|t| (g, t))) else { return false };
-    if app.viewport.lattice_adds && at(proj, k, &g, p).is_some() {
+    let Some(g) = grid(app, k, &d.inputs) else { return false };
+    if lattice_curves::owns_pointer(app, proj, k, &g, p) {
+        return true;
+    }
+    let s = shape(app, k, &g);
+    let Some(t) = triad(k, &s.base) else { return false };
+    if app.viewport.lattice_adds && at(proj, k, &g, &s.base, p).is_some() {
         return false;
     }
     gizmo::contains_pointer(proj, &t, p) || squares(proj, &t).iter().any(|s| grab(s.1).contains(p))
@@ -151,12 +167,15 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painte
     };
     let Kind::LatticeBody(k) = &mut d.kind else { return };
     let Some(g) = grid(app, k, &d.inputs).filter(|g| g.counts == k.counts) else { return };
-    draw(painter, proj, k, &g, hover);
+    let base = shape(app, k, &g);
+    let base = &base.base[..];
+    draw(painter, proj, k, &g, base, hover);
     let inputs = &d.inputs;
+    lattice_curves::show(app, ui, painter, proj, k, inputs, &g, hover.and_then(|h| h.checked_sub(CURVE)));
     if k.click != 0 {
         return;
     }
-    let Some(t) = triad(k, &g) else {
+    let Some(t) = triad(k, base) else {
         k.drag = None;
         return;
     };
@@ -165,20 +184,20 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painte
     let adds = ui.input(|i| i.modifiers.shift || i.modifiers.command || i.modifiers.ctrl);
     app.viewport.lattice_adds = adds;
     let pointer = ui.input(|i| i.pointer.hover_pos());
-    let picks = adds && k.drag.is_none() && pointer.is_some_and(|p| at(proj, k, &g, p).is_some());
-    let scaled = !picks && scale(ui, painter, proj, k, inputs, &g, &t);
+    let picks = adds && k.drag.is_none() && pointer.is_some_and(|p| at(proj, k, &g, base, p).is_some());
+    let scaled = !picks && scale(ui, painter, proj, k, inputs, &g, base, &t);
     gizmo::give_way(picks || scaled || pointer.is_some_and(|p| squares(proj, &t).iter().any(|s| grab(s.1).contains(p))));
     let step = crate::canvas::snap_step(app.cam.half_height(), crate::canvas::grid_draw_context(app, proj));
     if let Some(g_drag) = gizmo::show(ui, painter, proj, egui::Id::unique("sc_lattice_triad").with(d.opened), &t, step) {
         if g_drag.started || k.drag.is_none() {
             k.record(inputs);
-            k.drag = Some(begin(k, &g, &t));
+            k.drag = Some(begin(k, &g, base, &t));
         }
         let centre = k.drag.as_ref().map_or(t.center, |d| d.centre);
         match g_drag.change {
-            Change::Translate(by) => k.drag_to(&g, |p, w| p + by * w),
+            Change::Translate(by) => k.drag_to(base, |p, w| p + by * w),
             Change::Rotate { axis, angle } => {
-                k.drag_to(&g, |p, w| centre + gizmo::apply(&gizmo::rotation(t.frame[axis.min(2)], angle * w), p - centre));
+                k.drag_to(base, |p, w| centre + gizmo::apply(&gizmo::rotation(t.frame[axis.min(2)], angle * w), p - centre));
             }
         }
         if g_drag.done {
@@ -189,13 +208,13 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painte
     }
 }
 
-fn begin(k: &LatticeBody, g: &Grid, t: &Triad) -> Drag {
-    let all = positions(k, g);
+fn begin(k: &LatticeBody, g: &Grid, base: &[Vec3], t: &Triad) -> Drag {
+    let all = positions(k, base);
     Drag { centre: t.center, from: all.into_iter().zip(k.weights(g)).enumerate().filter(|(_, (_, w))| *w > 0.0).map(|(i, (p, w))| (i, p, w)).collect() }
 }
 
 /// The scale squares and their drag. True while one is dragged.
-fn scale(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, k: &mut LatticeBody, inputs: &[SelInput], g: &Grid, t: &Triad) -> bool {
+fn scale(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, k: &mut LatticeBody, inputs: &[SelInput], g: &Grid, base: &[Vec3], t: &Triad) -> bool {
     let tk = Tokens::get();
     let mut dragged = false;
     for (a, at, out, far) in squares(proj, t) {
@@ -219,7 +238,7 @@ fn scale(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, k: &mut Lattic
             crate::tool_modifiers::set_manipulator_dragging(true);
             if k.drag.is_none() {
                 k.record(inputs);
-                k.drag = Some(begin(k, g, t));
+                k.drag = Some(begin(k, g, base, t));
             }
             let mut by = (1.0 + f64::from((p - from).dot(out) / far)).max(0.01);
             if !crate::tool_modifiers::manipulator_free() {
@@ -228,7 +247,7 @@ fn scale(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, k: &mut Lattic
             let f: [f64; 3] = std::array::from_fn(|i| if a == 3 || a == i { by } else { 1.0 });
             let c = k.drag.as_ref().map_or(t.center, |d| d.centre);
             let part = |w: f64, i: usize| 1.0 + w * (f[i] - 1.0);
-            k.drag_to(g, |p, w| c + Vec3::new((p.x - c.x) * part(w, 0), (p.y - c.y) * part(w, 1), (p.z - c.z) * part(w, 2)));
+            k.drag_to(base, |p, w| c + Vec3::new((p.x - c.x) * part(w, 0), (p.y - c.y) * part(w, 1), (p.z - c.z) * part(w, 2)));
             painter.text(p + vec2(16.0, -16.0), egui::Align2::LEFT_BOTTOM, format!("{by:.2}"), egui::FontId::proportional(13.0), tk.accent);
             if r.drag_stopped() {
                 k.drag = None;
@@ -242,9 +261,11 @@ fn scale(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, k: &mut Lattic
 }
 
 /// The lattice: lines and points, those on the sides facing the eye in full and the rest faint.
-fn draw(painter: &egui::Painter, proj: &Proj, k: &LatticeBody, g: &Grid, hover: Option<usize>) {
+fn draw(painter: &egui::Painter, proj: &Proj, k: &LatticeBody, g: &Grid, base: &[Vec3], hover: Option<usize>) {
     let t = Tokens::get();
-    let all = positions(k, g);
+    let all = positions(k, base);
+    // A curve being worked on stands out from the lattice.
+    let t = if k.curve.is_some() { Tokens { manipulator: t.manipulator.gamma_multiply(0.45), ..t } } else { t };
     let view = proj.ray(proj.rect.center()).1;
     let depth: Vec<f64> = all.iter().map(|p| p.dot(view)).collect();
     let front = facing(proj, g);
