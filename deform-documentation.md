@@ -286,6 +286,8 @@ no axis.
 | **Falloff** | How it fades: **Smooth**, **Linear**, or **Even** (everything in reach follows fully). |
 | **Limit to** | Which points may follow: **Everywhere**, only those on the **Same side** of the lattice, or only those in the **Same X, Y or Z layer** as a selected point. |
 | **Saved selections** | **Save selection** keeps the selected points under the name you type, or the next free one. Click a saved name to select its points again. They are saved with the feature. |
+| **Tolerance** (Advanced) | How closely the result follows the exact shape. |
+| **Update exact shape** | Calculates the exact shape now, without closing the dialog. Until then you see a fast preview. |
 
 ### Guide curves
 
@@ -314,8 +316,6 @@ open curves in a sketch that runs through the body. Lines, arcs and splines all 
 
 The curves act first, and points you have moved keep their offsets on top. The body follows if you
 change the sketch later.
-| **Tolerance** (Advanced) | How closely the result follows the exact shape. |
-| **Update exact shape** | Calculates the exact shape now, without closing the dialog. Until then you see a fast preview. |
 
 Where the preview is **red**, the shape folds over itself and cannot be built. Move those points back
 until the red is gone.
