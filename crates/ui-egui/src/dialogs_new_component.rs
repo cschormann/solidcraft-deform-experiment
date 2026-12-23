@@ -29,6 +29,7 @@ fn offers(d: &Dialog) -> bool {
     match &d.kind {
         Kind::Extrude { .. }
         | Kind::Revolve { .. }
+        | Kind::Inflate { .. }
         | Kind::Sweep { .. }
         | Kind::Loft { .. }
         | Kind::Pipe { .. }
@@ -45,6 +46,7 @@ fn chosen(d: &Dialog) -> bool {
             d.kind,
             Kind::Extrude { operation: NEW_COMPONENT, .. }
                 | Kind::Revolve { operation: NEW_COMPONENT, .. }
+                | Kind::Inflate { operation: NEW_COMPONENT, .. }
                 | Kind::Sweep { operation: NEW_COMPONENT, .. }
                 | Kind::Loft { operation: NEW_COMPONENT, .. }
                 | Kind::Primitive { operation: NEW_COMPONENT, .. }
@@ -65,6 +67,7 @@ pub(crate) fn seed_edit(app: &SolveApp, d: &mut Dialog, feature: u64) {
     let Some(component) = doc.component_started_by(feature) else { return };
     let (Kind::Extrude { operation, .. }
     | Kind::Revolve { operation, .. }
+    | Kind::Inflate { operation, .. }
     | Kind::Sweep { operation, .. }
     | Kind::Loft { operation, .. }
     | Kind::Primitive { operation, .. }

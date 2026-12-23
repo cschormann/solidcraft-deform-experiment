@@ -1,5 +1,6 @@
 {
   "en": {
+    "help.body.lattice": "Reshapes a body with a cage of control points or with guide curves. Use it for free-form changes to a finished part.",
     "cmd.body.lattice": "Curve/Lattice Deform",
     "feature_name.Lattice": "Lattice",
     "ui.lattice.title": "CURVE/LATTICE DEFORM",
@@ -89,5 +90,11 @@
     "ui.lattice.pose_none": "Nothing was loaded: no curve here has a name that is in the file.",
     "ui.lattice.pose_loaded": "Loaded for {count} of {all} curves.",
     "ui.lattice.pose_missing": "In the file, but no curve here has the name: {names}."
+  },
+  "ja": {
+    "help.body.lattice": "制御点の格子またはガイド曲線でボディの形を変えます。完成した部品を自由に変形するときに使います。"
+  },
+  "zh": {
+    "help.body.lattice": "用控制点网格或引导曲线改变实体的形状。用于对已完成的零件做自由变形。"
   }
 }

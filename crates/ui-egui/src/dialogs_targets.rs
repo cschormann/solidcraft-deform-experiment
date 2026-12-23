@@ -30,6 +30,7 @@ pub(crate) fn operation(kind: &Kind) -> Option<usize> {
     match kind {
         Kind::Extrude { operation, .. }
         | Kind::Revolve { operation, .. }
+        | Kind::Inflate { operation, .. }
         | Kind::Loft { operation, .. }
         | Kind::Sweep { operation, .. }
         | Kind::Primitive { operation, .. }
@@ -48,7 +49,7 @@ fn changes_bodies(operation: usize) -> bool {
 /// that the body they are on is the one it takes by default ([`profile_body`]), as the command
 /// does. A primitive, a coil, a pipe or a thickened surface has no such body.
 fn from_profiles(kind: &Kind) -> bool {
-    matches!(kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Loft { .. } | Kind::Sweep { .. })
+    matches!(kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Inflate { .. } | Kind::Loft { .. } | Kind::Sweep { .. })
 }
 
 /// The Target Bodies input while the window's operation is Join, Cut or Intersect; `None`
@@ -457,6 +458,7 @@ fn stored_targets(kind: &FeatureKind) -> (&[solidcraft_engine::doc::BodyName], b
     match kind {
         FeatureKind::Extrude { targets, extent, .. } => (targets, extent.to_body_apart),
         FeatureKind::Revolve { targets, .. }
+        | FeatureKind::Inflate { targets, .. }
         | FeatureKind::Loft { targets, .. }
         | FeatureKind::Sweep { targets, .. }
         | FeatureKind::Pipe { targets, .. }

@@ -792,8 +792,8 @@ pub const SECTIONS: &[Section] = &[
     Section {
         tab: "MODEL",
         panel: "CREATE",
-        promoted: 3,
-        ids: &["solid.extrude", "solid.revolve", "solid.hole", "solid.cell_grid", "solid.living_hinge"],
+        promoted: 4,
+        ids: &["solid.extrude", "solid.inflate", "solid.revolve", "solid.hole", "solid.cell_grid", "solid.living_hinge"],
     },
     Section {
         tab: "MODEL",
@@ -2596,6 +2596,10 @@ mod tests {
                 "solid.parting_draft",
                 "solid.scale",
                 "solid.remove",
+                "body.twist",
+                "body.taper",
+                "body.bend",
+                "body.lattice",
                 "sheet.convert",
                 "solid.dogbone",
                 "solid.tab_slot",
@@ -2708,7 +2712,7 @@ mod tests {
         let specs = solidcraft_engine_app::command_specs();
         for (panel, expected) in [
             ("SKETCH", vec!["sketch.create"]),
-            ("CREATE", vec!["solid.extrude", "solid.revolve", "solid.hole"]),
+            ("CREATE", vec!["solid.extrude", "solid.inflate", "solid.revolve", "solid.hole"]),
             ("MODIFY", vec!["solid.fillet", "solid.chamfer", "solid.shell", "solid.press_pull"]),
             ("ARRANGE", vec!["solid.move", "solid.mirror", "solid.pattern.rectangular"]),
             ("CONSTRUCT", vec!["construct.plane", "construct.axis", "construct.point"]),

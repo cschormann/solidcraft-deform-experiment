@@ -218,6 +218,7 @@ import	false
 import_tray	false
 include	false
 infinite	false
+inflate	false
 inspect	false
 interference	false
 intersect	false

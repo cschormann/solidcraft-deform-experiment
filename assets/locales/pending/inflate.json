@@ -1,0 +1,25 @@
+{
+  "en": {
+    "help.solid.inflate": "Blows a closed sketch profile or a flat face up into a smooth pillow. Use it for cushions, soft buttons and organic shapes.",
+    "cmd.solid.inflate": "Inflate",
+    "feature_name.Inflate": "Inflate",
+    "ui.inflate.title": "INFLATE",
+    "ui.inflate.roundness": "Roundness",
+    "ui.inflate.roundness_tip": "0.5 rises upright from the edge, round as an ellipse. 1 is soft as a membrane. Less than 0.5 is flatter on top.",
+    "ui.inflate.sides": "Sides",
+    "ui.inflate.flat_back": "Flat back",
+    "ui.inflate.both": "Both",
+    "ui.inflate.middle": "Middle thickness",
+    "ui.inflate.middle_tip": "A straight layer between the two sides, half on each side of the sketch plane.",
+    "ui.inflate.rounding": "Edge rounding",
+    "ui.inflate.rounding_tip": "How much of the middle layer's edge is rounded: 0 is a straight wall, 1 is fully round.",
+    "ui.inflate.round_back": "Round the back edge",
+    "ui.inflate.tolerance_tip": "How closely the surface follows the shape. A smaller value makes a heavier surface."
+  },
+  "ja": {
+    "help.solid.inflate": "閉じたスケッチのプロファイルまたは平面を、なめらかな枕形にふくらませます。クッション、柔らかいボタン、有機的な形状に使います。"
+  },
+  "zh": {
+    "help.solid.inflate": "将封闭的草图轮廓或平面鼓成光滑的枕形。用于软垫、柔和的按钮和有机形状。"
+  }
+}

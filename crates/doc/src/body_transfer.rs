@@ -14,6 +14,7 @@ pub(crate) fn profile_frame(doc: &Document, feature: &crate::Feature, sketch: u6
     let profile = match &feature.kind {
         crate::FeatureKind::Extrude { sketch, operation: crate::Operation::NewBody, .. }
         | crate::FeatureKind::Revolve { sketch, operation: crate::Operation::NewBody, .. }
+        | crate::FeatureKind::Inflate { sketch, operation: crate::Operation::NewBody, .. }
         | crate::FeatureKind::Coil { sketch: Some(sketch), operation: crate::Operation::NewBody, .. } => sketch,
         _ => return None,
     };

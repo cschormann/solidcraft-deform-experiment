@@ -1,0 +1,15 @@
+[package]
+name = "solidcore-inflate"
+description = "Deform fork: a planar region blown up into a pillow, as one B-spline surface over the region trimmed by its outline"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+cad-values = { path = "../cad-values" }
+cad-geom = { path = "../cad-geom" }
+
+[lints]
+workspace = true

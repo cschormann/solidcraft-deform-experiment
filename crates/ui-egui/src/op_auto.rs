@@ -63,7 +63,7 @@ fn rule(kind: &Kind) -> Option<Rule> {
     match kind {
         Kind::Extrude { .. } => Some(Rule { extrude: true, cut: false }),
         Kind::Revolve { .. } => Some(Rule { extrude: false, cut: true }),
-        Kind::Loft { .. } | Kind::Sweep { .. } => Some(Rule { extrude: false, cut: false }),
+        Kind::Loft { .. } | Kind::Sweep { .. } | Kind::Inflate { .. } => Some(Rule { extrude: false, cut: false }),
         Kind::Primitive { cmd, .. } => Some(Rule { extrude: false, cut: *cmd != "solid.coil" }),
         _ => None,
     }
@@ -73,6 +73,7 @@ fn operation(kind: &mut Kind) -> Option<&mut usize> {
     match kind {
         Kind::Extrude { operation, .. }
         | Kind::Revolve { operation, .. }
+        | Kind::Inflate { operation, .. }
         | Kind::Loft { operation, .. }
         | Kind::Sweep { operation, .. }
         | Kind::Primitive { operation, .. } => Some(operation),

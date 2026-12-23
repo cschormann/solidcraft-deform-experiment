@@ -373,6 +373,7 @@ pub fn crossing_loop_notes(ss: &SolvedSketch, selection: &ProfileSel, feature: &
     let verb = match &feature.kind {
         crate::FeatureKind::Extrude { .. } => "extrudes",
         crate::FeatureKind::Revolve { .. } => "revolves",
+        crate::FeatureKind::Inflate { .. } => "inflates",
         _ => "takes",
     };
     loops

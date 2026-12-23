@@ -232,6 +232,30 @@ are moved in the view. Sketch curves can bend the lattice first.
   out; the kernel refuses that. The kernel's shape can take many seconds and is made only on OK or
   with *Update exact shape*.
 
+## Inflate
+
+`solid.inflate` (`FeatureKind::Inflate`) is a feature of its own in MODEL › CREATE, modelled on Revolve.
+It follows a Rhino script, PillowInflate, that raised a mesh over the solution of −Δh = 1 (h = 0 on the
+outline) as `height * (h / hmax)^roundness`; `hmax` is over all the regions picked.
+
+- **The maths** is `solidcore-inflate`. `outline.rs` has the region's sides and a weight that is 0 on them.
+  `Field::solve` finds the membrane as weight times a B-spline (Galerkin, banded Cholesky).
+  `Field::fit` fits one cubic B-spline per side. A pillow with roundness 0.5 is upright at its edge, which
+  no polynomial in x and y can follow, so the points slide towards the outline (`slide`) and the surface
+  is smooth in its own parameters. Two things decide how good it looks: near a corner the slide goes by
+  the *ratio* of the distances to the two sides, so it works right into the corner, and the fit follows
+  the slopes as well as the points. Outside the outline the surface is smoothed firmly, because the
+  display mesh is as fine as the surface's tightest part, used or not.
+- **Speed**: the membrane depends on the outline alone, so solved outlines are kept and dragging the
+  height only fits again. A hundred cells take about 0.7 s in the preview and 7 s when finished.
+- **The solid** is `kernel-solidcore/src/inflate.rs`: the region is extruded by the middle layer, and
+  the caps' planes are replaced by the fitted surfaces in the caps' own (u, v), so the edges, their
+  pcurves and the walls stay. Without a wall both sides share one set of edges. Edges carry the
+  measured gap as their tolerance.
+- **Edge rounding** differs from the script's superellipse: it is the share of the wall that is round,
+  and the rest stays an exact wall.
+- The script's mesh size and draft mode became a tolerance and a coarser preview (0.1 mm).
+
 ## Fillets and other features after a deform
 
 A deform refits the faces it cannot keep exact. The refit used to keep the source's quarter circles,
@@ -286,6 +310,16 @@ Behaviour that may need cleaning up:
 - **Labels** that may confuse a new user: "Turn" (reads as the bend angle), "Axis distance" (does not
   say it sets how tight the bend is), "Even (G0)" (means no easing), "Formula in u" (`u` is not
   explained).
+- **Inflate, inward corners**: at a reflex corner (an L, a square hole) the surface is pinched a little
+  and lies up to about 0.1 mm off at the default tolerance. Seen when zoomed in.
+- **Inflate, rounding a wall's side edge**: a fillet along an edge that runs up into a pillow's corner
+  fails in about a third of the cases tried, whatever the radius. Softening the slide at the corner
+  makes nearly all of them work, but shows specks at every corner; the look was chosen. Rounding the
+  corner in the sketch avoids it.
+- **Inflate, both sides on a whole face**: the back half touches the body's walls all along its edge, and
+  the booleans mostly fail there; twice of the twelve tried they gave a wrong solid without an error.
+  The window and the command start with a flat back on a face, which joins at every tolerance tried.
+- **Inflate, icon**: the button shows the placeholder; `inflate` is in the list of requested icons.
 
 ## Requested, for later
 

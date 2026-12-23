@@ -2270,6 +2270,7 @@ fn affected_components(doc: &Document, f: &Feature, states: Option<(&[ModelBody]
         }
         FeatureKind::Extrude { targets, .. }
         | FeatureKind::Revolve { targets, .. }
+        | FeatureKind::Inflate { targets, .. }
         | FeatureKind::Loft { targets, .. }
         | FeatureKind::Sweep { targets, .. }
         | FeatureKind::Emboss { targets, .. } => {

@@ -835,6 +835,7 @@ pub(crate) fn inherited_edge_predecessor(b: &ModelBody, edge: usize) -> Option<(
         | FeatureKind::Wedge { operation: Operation::Join, .. }
         | FeatureKind::Extrude { operation: Operation::Join, .. }
         | FeatureKind::Revolve { operation: Operation::Join, .. }
+        | FeatureKind::Inflate { operation: Operation::Join, .. }
         | FeatureKind::Sweep { operation: Operation::Join, .. }
         | FeatureKind::Loft { operation: Operation::Join, .. }
         | FeatureKind::Pipe { operation: Operation::Join, .. }
@@ -1036,6 +1037,7 @@ pub(crate) fn geometric_names(b: &ModelBody, o: &NamingOrigin, nf: usize) -> Vec
             | FeatureKind::Cone { operation: crate::Operation::NewBody, .. }
             | FeatureKind::Extrude { operation: crate::Operation::NewBody, .. }
             | FeatureKind::Revolve { operation: crate::Operation::NewBody, .. }
+            | FeatureKind::Inflate { operation: crate::Operation::NewBody, .. }
     );
     let inputs: Vec<(&ModelBody, FaceIndex, Arc<Vec<String>>)> = o
         .before

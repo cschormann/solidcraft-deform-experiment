@@ -1651,6 +1651,38 @@ pub enum FeatureKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to_ref: Option<ObjectRef>,
     },
+    /// Sketch profiles blown up into pillows, an organic extrude (`solid.inflate`; deform fork):
+    /// `height` is the largest one's, the others rise less, as one pressure would raise them.
+    Inflate {
+        sketch: SketchId,
+        #[walk(profiles_of = sketch)]
+        profiles: ProfileSel,
+        /// Below 0 the pillow is on the sketch plane's other side.
+        #[walk(length = "Height")]
+        height: Expr,
+        /// How the pillow leaves its edge: 0.5 upright and round as an ellipse, 1 soft as a
+        /// membrane, less than 0.5 flatter on top.
+        #[walk(unitless = "Roundness")]
+        roundness: Expr,
+        /// Both sides are raised. Otherwise the back is flat.
+        both_sides: bool,
+        /// The thickness of a layer between the sides, half on each side of the sketch plane.
+        #[walk(length = "Middle Thickness")]
+        middle: Expr,
+        /// The share of the layer's edge that is rounded, 0 to 1.
+        #[walk(unitless = "Rounding")]
+        rounding: Expr,
+        /// A flat back's edge is rounded too.
+        round_back: bool,
+        #[walk(length = "Tolerance")]
+        tolerance: Expr,
+        #[serde(default)]
+        operation: Operation,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        targets: Vec<BodyName>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        target_features: Vec<FeatureId>,
+    },
     Fillet {
         /// Faces whose current boundary edges are rounded on every replay. Empty in older designs.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -6288,6 +6320,7 @@ impl FeatureKind {
             FeatureKind::Extrude { sketch, .. }
             | FeatureKind::Revolve { sketch, .. }
             | FeatureKind::SurfaceExtrude { sketch, .. }
+            | FeatureKind::Inflate { sketch, .. }
             | FeatureKind::SurfaceRevolve { sketch, .. }
             | FeatureKind::Sweep { sketch, .. } => Some(sketch.0),
             // A pipe has no profile sketch: its path sketch places it.
@@ -6305,6 +6338,7 @@ impl FeatureKind {
             FeatureKind::Form { .. } => "FormFeature",
             FeatureKind::Extrude { .. } => "ExtrudeFeature",
             FeatureKind::Revolve { .. } => "RevolveFeature",
+            FeatureKind::Inflate { .. } => "InflateFeature",
             FeatureKind::Fillet { .. } => "FilletFeature",
             FeatureKind::Chamfer { .. } => "ChamferFeature",
             FeatureKind::VertexChamfer { .. } => "VertexChamferFeature",
@@ -6431,6 +6465,7 @@ impl FeatureKind {
             FeatureKind::Sketch { .. } => "sketch",
             FeatureKind::Extrude { .. } => "extrude",
             FeatureKind::Revolve { .. } => "revolve",
+            FeatureKind::Inflate { .. } => "inflate",
             FeatureKind::Fillet { .. } => "fillet",
             FeatureKind::Chamfer { .. } => "chamfer",
             FeatureKind::VertexChamfer { .. } => "vertex_chamfer",
@@ -6553,6 +6588,7 @@ impl FeatureKind {
             "FormFeature" => "form",
             "ExtrudeFeature" => "extrude",
             "RevolveFeature" => "revolve",
+            "InflateFeature" => "inflate",
             "FilletFeature" => "fillet",
             "ChamferFeature" => "chamfer",
             "VertexChamferFeature" => "vertex_chamfer",
@@ -6680,6 +6716,7 @@ impl FeatureKind {
             FeatureKind::Sketch { .. } => DefaultFeatureKind::Sketch,
             FeatureKind::Extrude { .. } => DefaultFeatureKind::Extrude,
             FeatureKind::Revolve { .. } => DefaultFeatureKind::Revolve,
+            FeatureKind::Inflate { .. } => DefaultFeatureKind::Inflate,
             FeatureKind::Fillet { .. } => DefaultFeatureKind::Fillet,
             FeatureKind::Chamfer { .. } => DefaultFeatureKind::Chamfer,
             FeatureKind::VertexChamfer { .. } => DefaultFeatureKind::VertexChamfer,
@@ -6812,6 +6849,7 @@ impl FeatureKind {
             FeatureKind::Thicken { body_features, target_features, .. } => !body_features.is_empty() || !target_features.is_empty(),
             FeatureKind::Extrude { target_features, .. }
             | FeatureKind::Revolve { target_features, .. }
+            | FeatureKind::Inflate { target_features, .. }
             | FeatureKind::Loft { target_features, .. }
             | FeatureKind::Sweep { target_features, .. }
             | FeatureKind::Pipe { target_features, .. }
@@ -6829,6 +6867,7 @@ impl FeatureKind {
         match self {
             FeatureKind::Extrude { target_features, .. }
             | FeatureKind::Revolve { target_features, .. }
+            | FeatureKind::Inflate { target_features, .. }
             | FeatureKind::Loft { target_features, .. }
             | FeatureKind::Sweep { target_features, .. }
             | FeatureKind::Pipe { target_features, .. }
@@ -6864,6 +6903,7 @@ impl FeatureKind {
             }
             FeatureKind::Extrude { target_features, .. }
             | FeatureKind::Revolve { target_features, .. }
+            | FeatureKind::Inflate { target_features, .. }
             | FeatureKind::Loft { target_features, .. }
             | FeatureKind::Sweep { target_features, .. }
             | FeatureKind::Pipe { target_features, .. }
@@ -6939,6 +6979,7 @@ define_default_feature_kinds!(
     Sketch => ("Sketch", "browser.sketch_name", None),
     Extrude => ("Extrude", "feature_name.Extrude", Some("ui.extrude")),
     Revolve => ("Revolve", "feature_name.Revolve", Some("ui.revolve")),
+    Inflate => ("Inflate", "feature_name.Inflate", Some("cmd.solid.inflate")),
     Fillet => ("Fillet", "feature_name.Fillet", Some("ui.fillet")),
     Chamfer => ("Chamfer", "feature_name.Chamfer", Some("ui.chamfer")),
     VertexChamfer => ("VertexChamfer", "feature_name.VertexChamfer", None),

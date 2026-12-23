@@ -156,7 +156,7 @@ impl Parts {
     }
 
     /// The edges a face's loops use, in order.
-    fn uses_of(f: &b::Face) -> impl Iterator<Item = u32> + '_ {
+    pub(crate) fn uses_of(f: &b::Face) -> impl Iterator<Item = u32> + '_ {
         f.loops.iter().flat_map(|l| match l {
             b::Loop::Edges { edges } => edges.iter().map(|u| u.edge).collect::<Vec<_>>(),
             b::Loop::Vertex { .. } => Vec::new(),

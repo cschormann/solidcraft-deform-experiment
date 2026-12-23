@@ -4852,6 +4852,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         .chain(super::body_twist::COMMANDS)
         .chain(super::body_taper::COMMANDS)
         .chain(super::body_lattice::COMMANDS)
+        .chain(super::inflate::COMMANDS)
         .chain(super::body_bend::COMMANDS)
         .chain(super::shaft_spline::COMMANDS)
         .chain(super::vertex_chamfer::COMMANDS)
@@ -4904,6 +4905,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         (cid, &old.kind),
         ("solid.extrude", FeatureKind::Extrude { .. })
             | ("solid.revolve", FeatureKind::Revolve { .. })
+            | ("solid.inflate", FeatureKind::Inflate { .. })
             | ("solid.sweep", FeatureKind::Sweep { .. })
             | ("solid.loft", FeatureKind::Loft { .. })
             | ("solid.box", FeatureKind::Box { .. })

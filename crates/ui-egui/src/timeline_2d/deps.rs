@@ -618,6 +618,7 @@ fn creates_body(f: &Feature) -> bool {
         f.kind,
         FeatureKind::Extrude { .. }
             | FeatureKind::Revolve { .. }
+            | FeatureKind::Inflate { .. }
             | FeatureKind::Sweep { .. }
             | FeatureKind::Loft { .. }
             | FeatureKind::Box { .. }

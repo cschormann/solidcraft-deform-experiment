@@ -140,6 +140,7 @@ pub(super) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
         | Kind::EditInk { .. }
         | Kind::Extrude { .. }
         | Kind::Revolve { .. }
+        | Kind::Inflate { .. }
         | Kind::Fillet { .. }
         | Kind::Mirror
         | Kind::PatternRect { .. }

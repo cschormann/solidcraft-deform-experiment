@@ -65,6 +65,22 @@ pub fn bend_body(target: &Body, options: &adapter::services::bend::BendOptions) 
     crate::held_kernel::reran("bend", || adapter::bend_body(target, options))
 }
 
+/// `regions` on `plane` blown up into pillows as `how` says ([`adapter::inflate`]), one solid each.
+///
+/// # Errors
+/// The run was cancelled, a value out of range, or the kernel's refusal.
+pub fn inflate(
+    plane: &cad_values::Plane,
+    regions: &[cad_values::Region2],
+    how: &adapter::services::InflateOptions,
+    one_curve: &dyn Fn(&cad_values::Seg2, &cad_values::Seg2) -> bool,
+) -> Result<Vec<Body>> {
+    if adapter::watch::cancelled() {
+        return Err(adapter::watch::cancelled_error("inflate"));
+    }
+    adapter::inflate(plane, regions, how, one_curve)
+}
+
 /// `target` deformed by the lattice of points round it `options` describe ([`adapter::lattice_body`]).
 ///
 /// # Errors

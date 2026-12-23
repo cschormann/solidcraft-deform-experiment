@@ -17,6 +17,7 @@
 "solidcore-par" = 0
 "cad-mesh" = 1
 "cad-geom" = 2
+"solidcore-inflate" = 3
 "solidcore-nurbs" = 4
 "cad-refusals" = 0
 "solidcore-weld-values" = 0

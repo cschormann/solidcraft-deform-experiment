@@ -139,6 +139,14 @@ extrude_thin
     Thickness = thin.thickness (Length)
     Thickness 2 = thin.thickness2 (Length)
   expressions: thin.distance, thin.distance2, thin.start_offset, thin.taper, thin.taper2, thin.to_offset, thin.thickness, thin.thickness2
+inflate
+  inputs:
+    Height = inflate.height (Length)
+    Roundness = inflate.roundness (Unitless)
+    Middle Thickness = inflate.middle (Length)
+    Rounding = inflate.rounding (Unitless)
+    Tolerance = inflate.tolerance (Length)
+  expressions: inflate.height, inflate.roundness, inflate.middle, inflate.rounding, inflate.tolerance
 revolve
   inputs:
     Angle = revolve.angle (Angle)

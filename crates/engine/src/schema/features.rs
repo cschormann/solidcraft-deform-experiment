@@ -428,6 +428,96 @@ pub struct RevolveParams {
     pub common: FeatureCommon,
 }
 
+/// Blow sketch profiles (or a planar body face) up into pillows: an organic extrude.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct InflateParams {
+    /// The largest pillow's height over the sketch plane or the middle layer. The others rise
+    /// less, as one pressure would raise them. Below 0 it is on the plane's other side.
+    pub height: LengthExpr,
+    /// How the pillow leaves its edge, 0.1 to 2: 0.5 (default) upright and round as an ellipse, 1
+    /// soft as a membrane, less than 0.5 flatter on top.
+    #[serde(default)]
+    pub roundness: Option<NumberExpr>,
+    /// Raise both sides (default). False leaves the back flat.
+    #[serde(default)]
+    pub both_sides: Option<bool>,
+    /// The thickness of a layer between the sides, half on each side of the plane. Default: 0.
+    #[serde(default)]
+    pub middle: Option<LengthExpr>,
+    /// The share of that layer's edge that is rounded, 0 (default) to 1.
+    #[serde(default)]
+    pub rounding: Option<NumberExpr>,
+    /// Round a flat back's edge too. Default: true.
+    #[serde(default)]
+    pub round_back: Option<bool>,
+    /// How closely the surfaces follow the shape. Default: 0.02 mm.
+    #[serde(default)]
+    pub tolerance: Option<LengthExpr>,
+    /// The sketch to inflate, by id or name. Default: the active sketch, else the last one.
+    /// Ignored when `face` is given.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "IdOrName")]
+    pub sketch: Option<IdOrName>,
+    /// Which of the sketch's profiles to inflate. Default: every drawn profile, a loop inside
+    /// another its hole, worked out again from the sketch on every rebuild. Ignored when `face`
+    /// is given.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ProfilesParam")]
+    pub profiles: Option<ProfilesParam>,
+    /// Each index or point pick is exactly the region it names. Without it, a pick on a drawn
+    /// profile that reference geometry (a face's projected outline) cuts into regions takes the
+    /// whole drawn profile. The dialogs send `true`: they highlight the regions they pick.
+    #[serde(default)]
+    pub exact_regions: Option<bool>,
+    /// A point on a planar body face to inflate instead of a sketch profile.
+    #[serde(default)]
+    pub face: Option<Point3>,
+    /// The body whose face to use, where faces of several bodies meet at `face`.
+    #[serde(default)]
+    pub face_body: Option<String>,
+    /// With `face`: the face's plane as a fixed plane, as `solid.extrude`'s.
+    #[serde(default)]
+    pub fixed: Option<bool>,
+    /// With `face`, among placed instances: the body whose placement `face` is read in (read by
+    /// the engine's frame mapping, before the command runs). Default: `face_body`, else the
+    /// body nearest the point.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// How the pillow combines with existing bodies. Default: new.
+    #[serde(default)]
+    pub operation: Option<OperationParam>,
+    /// True: as `operation: new_component`. False, in `timeline.redefine`: take the feature out
+    /// of the component it started.
+    #[serde(default)]
+    pub new_component: Option<bool>,
+    /// With `new_component`: the component's name. Default: `Component1`, `Component2`…
+    #[serde(default)]
+    pub component_name: Option<String>,
+    /// The bodies a join, cut or intersect works on. Default for a join from a body's face, or
+    /// from a sketch on one: that body. Explicit `targets` or `participants` replace it.
+    #[serde(default)]
+    pub targets: Option<StringList>,
+    /// Upstream features whose live created bodies take part in a join, cut or intersect.
+    #[serde(default)]
+    pub target_features: Option<super::types::FeatureRefList>,
+    /// True with no `targets`: a Join, Cut or Intersect takes every body it touches each time
+    /// the model rebuilds, hidden or not, without a default of its own: the window's All.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub all_bodies_touched: Option<bool>,
+    /// For new profile bodies, one_body unites all profiles under body_name; separate
+    /// keeps one body per profile. For joins, controls pieces that share no face. Default: separate.
+    #[serde(default)]
+    pub touching: Option<TouchingParam>,
+    /// A cut only: each body the cut takes material from also gives a new body of that
+    /// material, the first named `body_name`. Default: false.
+    #[serde(default)]
+    pub keep_removed: Option<bool>,
+    #[serde(flatten, deserialize_with = "feature_common")]
+    pub common: FeatureCommon,
+}
+
 /// Something a feature's result tells the user without stopping them, with an action to take.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct FeatureNotice {

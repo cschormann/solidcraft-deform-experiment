@@ -1471,6 +1471,11 @@ solid.hole .to.plane<Plane>.origin<PointExpr3>.x LengthExpr
 solid.hole .to.plane<Plane>.origin<PointExpr3>.y LengthExpr
 solid.hole .to.plane<Plane>.origin<PointExpr3>.z LengthExpr
 solid.hole .to.plane<Plane>.origin<PointExpr3>[] LengthExpr
+solid.inflate .face Point3
+solid.inflate .height LengthExpr
+solid.inflate .middle LengthExpr
+solid.inflate .profiles<Profiles>[].point Point2
+solid.inflate .tolerance LengthExpr
 solid.living_hinge .anchor PointExpr3
 solid.living_hinge .anchor<PointExpr3>.x LengthExpr
 solid.living_hinge .anchor<PointExpr3>.y LengthExpr

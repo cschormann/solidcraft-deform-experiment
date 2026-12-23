@@ -667,6 +667,12 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
                 && own_sketch(doc, components, sketch.0, f.component)
                 && boolean_body_targets_local(doc, components, before, f, *operation, targets)
         }
+        FeatureKind::Inflate { sketch, operation, targets, target_features, .. } => {
+            no_attachments(f)
+                && target_features.is_empty()
+                && own_sketch(doc, components, sketch.0, f.component)
+                && boolean_body_targets_local(doc, components, before, f, *operation, targets)
+        }
         FeatureKind::Revolve {
             sketch,
             profiles: _,

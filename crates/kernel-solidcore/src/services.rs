@@ -36,6 +36,7 @@ pub use solidcore_ops::ray_spline;
 pub use solidcore_ops::ray_tensor;
 pub use solidcore_ops::taper;
 pub use solidcore_ops::twist;
+pub use crate::inflate::InflateOptions;
 pub use solidcore_ops::lattice;
 /// Bounded ray proofs against a record's faces (forms picking).
 pub use solidcore_tess::ray;

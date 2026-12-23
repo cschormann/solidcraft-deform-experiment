@@ -1990,7 +1990,7 @@ fn ui_start(app: &mut SolveApp, q: params::Start) -> Outcome {
     let preset = match (id, q.params) {
         (_, Value::Null) => None,
         ("joint.drive" | "motion.study", params) => Some(params),
-        ("solid.extrude" | "solid.revolve", params) => return start_on_sketch(app, id, &params),
+        ("solid.extrude" | "solid.revolve" | "solid.inflate", params) => return start_on_sketch(app, id, &params),
         _ => {
             return err(format!(
                 "`{id}` takes no ui.start params yet (joint.drive takes joint, values; motion.study takes study; solid.extrude and solid.revolve take sketch)"

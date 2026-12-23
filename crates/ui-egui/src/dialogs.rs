@@ -101,6 +101,16 @@ pub const MODIFIERS: &[ToolModifiers] = &[
     ToolModifiers { tool: "solid.combine", scopes: SELECT_ONLY, bindings: &[], audit: Audit::VerifiedNoOp },
 ];
 
+/// How far off its shape an Inflate's preview may be, in millimetres.
+const PREVIEW_TOLERANCE: f64 = 0.1;
+
+/// Whether Inflate raises both sides before anyone chose: not on a body's face, where the back half
+/// would lie inside the body, along its walls.
+pub(crate) fn inflates_both(d: &Dialog) -> bool {
+    let picked = d.inputs.first().map_or(&[][..], |i| &i.items);
+    !picked.iter().any(|x| matches!(x, Sel::Face { .. })) || picked.iter().any(|x| matches!(x, Sel::Profile { .. }))
+}
+
 pub(crate) const OPS: [&str; 4] = ["new", "join", "cut", "intersect"];
 pub(crate) const OP_LABELS: [&str; 4] = ["New Body", "Join", "Cut", "Intersect"];
 
@@ -111,6 +121,7 @@ pub(crate) fn body_name_slot(kind: &Kind) -> Option<bool> {
     let operation = match kind {
         Kind::Extrude { operation, .. }
         | Kind::Revolve { operation, .. }
+        | Kind::Inflate { operation, .. }
         | Kind::Loft { operation, .. }
         | Kind::Sweep { operation, .. }
         | Kind::Primitive { operation, .. } => *operation,
@@ -130,6 +141,7 @@ pub(crate) fn keep_removed_offered(kind: &Kind) -> bool {
     match kind {
         Kind::Extrude { operation, .. }
         | Kind::Revolve { operation, .. }
+        | Kind::Inflate { operation, .. }
         | Kind::Loft { operation, .. }
         | Kind::Sweep { operation, .. }
         | Kind::Pipe { operation, .. }
@@ -375,6 +387,18 @@ crate::dialog_descriptor::dialog_descriptors! {
                 wall_side: usize,
                 /// The thickness outside, with Two Sides.
                 wall2: String,
+            },
+            /// Profiles blown up into pillows (`solid.inflate`; deform fork).
+            Inflate {
+                height: String,
+                roundness: String,
+                /// Not chosen yet: both, but a flat back on a body's face ([`inflates_both`]).
+                both_sides: Option<bool>,
+                middle: String,
+                rounding: String,
+                round_back: bool,
+                tolerance: String,
+                operation: usize,
             },
             Revolve {
                 angle: String,
@@ -1415,7 +1439,7 @@ pub(crate) fn fits(a: Accept, s: &Sel) -> bool {
 
 /// Feature forms that keep a saved whole-sketch selection until it is edited.
 fn tracks_profile_selection(kind: &Kind) -> bool {
-    matches!(kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Emboss { .. } | Kind::Primitive { cmd: "solid.coil", .. })
+    matches!(kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Inflate { .. } | Kind::Emboss { .. } | Kind::Primitive { cmd: "solid.coil", .. })
 }
 
 impl Dialog {
@@ -1644,6 +1668,19 @@ impl Dialog {
                 vec![SelInput::new("Profiles", EXTRUDE_ACCEPT, true)],
             )
             .named(s.doc.unique_name("Extrude")),
+            "solid.inflate" => Dialog::new(
+                Kind::Inflate {
+                    height: length_default(s, "6"),
+                    roundness: "0.5".into(),
+                    both_sides: None,
+                    middle: length_default(s, "0"),
+                    rounding: "0".into(),
+                    round_back: true,
+                    tolerance: length_default(s, "0.02"),
+                    operation: 0,
+                },
+                vec![SelInput::new("Profiles", PROFILES | PLANAR_FACES, true)],
+            ),
             "solid.revolve" => Dialog::new(
                 Kind::Revolve { angle: "360 deg".into(), operation: 0, axis: None },
                 vec![SelInput::new("Profile", PROFILES | PLANAR_FACES, true), SelInput::new("Axis", AXIS_PICKS, false)],
@@ -2049,7 +2086,7 @@ impl Dialog {
         } else {
             hole_points
         };
-        let sketch_as_profiles = matches!(d.kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Emboss { .. })
+        let sketch_as_profiles = matches!(d.kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Inflate { .. } | Kind::Emboss { .. })
             && d.inputs.first().is_some_and(|i| i.accept & PROFILES != 0);
         let mut sketch_preselected = false;
         let preselection: Vec<Sel> = if sketch_as_profiles {
@@ -2337,7 +2374,7 @@ impl Dialog {
         }
         // With nothing pre-selected, a single profile in the sketch being used is taken (#684:
         // not one a feature already builds from).
-        if matches!(d.kind, Kind::Extrude { .. } | Kind::Revolve { .. })
+        if matches!(d.kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Inflate { .. })
             && !sketch_preselected
             && let Some(inp) = d.inputs.first_mut()
             && inp.items.is_empty()
@@ -2436,7 +2473,7 @@ impl Dialog {
     /// An Extrude or Revolve works from `sketch`: it stays shown while the dialog is open, as an
     /// edited feature's sketch does (#6940).
     pub(crate) fn work_from_sketch(&mut self, sketch: u64) {
-        if matches!(self.kind, Kind::Extrude { .. } | Kind::Revolve { .. }) {
+        if matches!(self.kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Inflate { .. }) {
             self.started_from_sketch = Some(sketch);
         }
     }
@@ -2466,7 +2503,7 @@ impl Dialog {
 
     /// Extrude and Revolve take the sketch they start from (#14128).
     pub(crate) fn take_sketch_profile(&mut self, s: &Session, sketch: u64) {
-        if !matches!(self.kind, Kind::Extrude { .. } | Kind::Revolve { .. }) {
+        if !matches!(self.kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Inflate { .. }) {
             return;
         }
         self.started_from_sketch = Some(sketch);
@@ -2597,6 +2634,7 @@ impl Dialog {
             self.kind,
             Kind::Extrude { .. }
                 | Kind::Revolve { .. }
+                | Kind::Inflate { .. }
                 | Kind::Fillet { .. }
                 | Kind::Shell { .. }
                 | Kind::Dome { .. }
@@ -2654,6 +2692,7 @@ impl Dialog {
             Kind::Extrude { to_offset, .. } if to_object_on(&self.inputs) => ("To Offset", ValueKind::Length, to_offset),
             Kind::Extrude { distance, .. } => ("Distance", ValueKind::Length, distance),
             Kind::Revolve { angle, .. } => ("Angle", ValueKind::Angle, angle),
+            Kind::Inflate { height, .. } => ("Height", ValueKind::Length, height),
             // Variable and spline fillets have several independent radii. Their dialog
             // fields (and spline handles) remain available, but a single canvas radius
             // field or arrow would misrepresent the feature.
@@ -3390,6 +3429,7 @@ impl Dialog {
             self.kind,
             Kind::Extrude { .. }
                 | Kind::Revolve { .. }
+                | Kind::Inflate { .. }
                 | Kind::Emboss { .. }
                 | Kind::Sweep { .. }
                 | Kind::Surface(Surf::Extrude { .. } | Surf::Revolve { .. } | Surf::Sweep(_))
@@ -4272,6 +4312,7 @@ fn retain_profile_list_sketch(kind: &Kind, input: &mut SelInput, sel: &Sel) {
         kind,
         Kind::Extrude { .. }
             | Kind::Revolve { .. }
+            | Kind::Inflate { .. }
             | Kind::Emboss { .. }
             | Kind::Sweep { .. }
             | Kind::Surface(_)
@@ -5025,6 +5066,7 @@ fn title(k: &Kind) -> &'static str {
         Kind::SketchProject { .. } => "PROJECT",
         Kind::Extrude { .. } => "EXTRUDE",
         Kind::Revolve { .. } => "REVOLVE",
+        Kind::Inflate { .. } => "ui.inflate.title",
         Kind::Fillet { chamfer: false, .. } => "FILLET",
         Kind::Fillet { chamfer: true, .. } => "CHAMFER",
         Kind::Mirror => "MIRROR",
@@ -5133,7 +5175,7 @@ fn repeatable(d: &Dialog) -> bool {
     match &d.kind {
         Kind::SketchModify(k) => crate::sketch_modify_ui::repeatable(k),
         Kind::Extrude { .. } => !press_pull_extrude(d),
-        Kind::Revolve { .. } | Kind::Fillet { .. } | Kind::Hole { .. } | Kind::Weld(_) => true,
+        Kind::Revolve { .. } | Kind::Inflate { .. } | Kind::Fillet { .. } | Kind::Hole { .. } | Kind::Weld(_) => true,
         // A new section: Apply keeps it and leaves the dialog open, its plane cleared, for the next one.
         Kind::Section { add, .. } => *add,
         _ => false,
@@ -7648,6 +7690,7 @@ pub(crate) fn sync_feature_edit(app: &mut SolveApp) {
     let edited = app.dialog.as_ref().and_then(|d| d.editing).and_then(|(id, _)| match &app.session.doc.feature(id)?.kind {
         FeatureKind::Extrude { sketch, .. }
         | FeatureKind::Revolve { sketch, .. }
+        | FeatureKind::Inflate { sketch, .. }
         | FeatureKind::SheetBase { sketch, .. }
         | FeatureKind::SheetContour { sketch, .. }
         | FeatureKind::SheetTab { sketch, .. }
@@ -7658,7 +7701,7 @@ pub(crate) fn sync_feature_edit(app: &mut SolveApp) {
     if let Some(d) = app
         .dialog
         .as_mut()
-        .filter(|d| d.editing.is_none() && d.picked_from_sketch.is_none() && matches!(d.kind, Kind::Extrude { .. } | Kind::Revolve { .. }))
+        .filter(|d| d.editing.is_none() && d.picked_from_sketch.is_none() && matches!(d.kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Inflate { .. }))
     {
         d.picked_from_sketch =
             d.inputs.first().and_then(|i| i.items.iter().find_map(|x| if let Sel::Profile { sketch, .. } = x { Some(*sketch) } else { None }));
@@ -8576,6 +8619,7 @@ fn rememberable(kind: &Kind) -> bool {
         Kind::Mirror
             | Kind::Extrude { .. }
             | Kind::Revolve { .. }
+            | Kind::Inflate { .. }
             | Kind::Fillet { .. }
             | Kind::PatternRect { .. }
             | Kind::PatternCirc { .. }
@@ -10599,6 +10643,7 @@ fn commands_for_apply(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(
                     Some((*sketch, sel.clone()))
                 }
                 FeatureKind::Revolve { sketch, profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial), .. }
+                | FeatureKind::Inflate { sketch, profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial), .. }
                 | FeatureKind::Emboss { sketch, profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial), .. }
                 | FeatureKind::CellGrid { sketch, profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial), .. }
                 | FeatureKind::Sweep { sketch, profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial), .. }
@@ -11162,6 +11207,30 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
                 out.extend(profile);
             }
             return Ok(out);
+        }
+        Kind::Inflate { height, roundness, both_sides, middle, rounding, round_back, tolerance, operation } => {
+            need(0, "profiles")?;
+            // The preview is coarser, so it keeps up with a drag; OK makes the shape asked for.
+            let coarse = preview && crate::length_input::eval(&s.doc, tolerance, ValueKind::Length).is_ok_and(|t| t > 0.0 && t < PREVIEW_TOLERANCE);
+            let mut p = json!({
+                "height": height, "roundness": roundness, "both_sides": both_sides.unwrap_or_else(|| inflates_both(d)), "middle": middle, "rounding": rounding, "round_back": round_back,
+                "tolerance": if coarse { format!("{PREVIEW_TOLERANCE} mm") } else { tolerance.clone() },
+                "operation": OPS.get(*operation).copied().unwrap_or("new"),
+            });
+            // A planar body face is taken like a profile; profiles win when both are picked.
+            let (sketch, idx) = profiles();
+            let face = sels(d, 0).iter().find_map(|x| if let Sel::Face { body, point, .. } = x { Some((body, point)) } else { None });
+            match face {
+                Some((body, point)) if sketch.is_null() => {
+                    p["face"] = pt(*point);
+                    p["face_body"] = json!(body);
+                }
+                _ => {
+                    p["sketch"] = sketch;
+                    p["profiles"] = idx;
+                }
+            }
+            ("solid.inflate", p)
         }
         Kind::Revolve { angle, operation, axis: stored_axis } => {
             need(0, "profiles")?;
@@ -14425,6 +14494,23 @@ fn for_feature_filled(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<
                 if let Some(inp) = d.inputs.first_mut() {
                     inp.items = items.into_iter().map(|index| Sel::Profile { sketch: sketch.0, index }).collect();
                 }
+            }
+            d
+        }
+        FeatureKind::Inflate { sketch, profiles, height, roundness, both_sides, middle, rounding, round_back, tolerance, operation, .. } => {
+            let mut d = start("solid.inflate")?;
+            d.kind = Kind::Inflate {
+                height: height.to_string(),
+                roundness: roundness.to_string(),
+                both_sides: Some(*both_sides),
+                middle: middle.to_string(),
+                rounding: rounding.to_string(),
+                round_back: *round_back,
+                tolerance: tolerance.to_string(),
+                operation: op_index(operation),
+            };
+            if let (Some(ss), Some(input)) = (st.sketch(sketch.0), d.inputs.first_mut()) {
+                input.items = profile_indices(ss, profiles).into_iter().map(|index| Sel::Profile { sketch: sketch.0, index }).collect();
             }
             d
         }

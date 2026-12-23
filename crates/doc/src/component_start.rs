@@ -14,6 +14,7 @@ impl FeatureKind {
             self,
             FeatureKind::Extrude { operation: Operation::NewBody, .. }
                 | FeatureKind::Revolve { operation: Operation::NewBody, .. }
+                | FeatureKind::Inflate { operation: Operation::NewBody, .. }
                 | FeatureKind::Sweep { operation: Operation::NewBody, .. }
                 | FeatureKind::Loft { operation: Operation::NewBody, .. }
                 | FeatureKind::Box { operation: Operation::NewBody, .. }

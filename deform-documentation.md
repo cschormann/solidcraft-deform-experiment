@@ -15,6 +15,7 @@ feature to the History, which you can edit later like any other.
 
 Contents: [The two modes](#the-two-modes) · [Working in the view](#working-in-the-view) ·
 [Step by step](#step-by-step) · [Parameters](#parameters) · [Curve/Lattice Deform](#curvelattice-deform) ·
+[Inflate](#inflate) ·
 [Limits and troubleshooting](#limits-and-troubleshooting)
 
 ## The two modes
@@ -370,6 +371,42 @@ same curve: it goes to the other end.
   curve. So a pose also fits a larger or smaller body.
 - The lattice, the sketches and the attachments are not in the file. A curve drawn from the other end
   also bends from the other end.
+
+## Inflate
+
+**Model › Create › Inflate** blows a closed outline up into a pillow: an organic extrude. It is not a
+deform. It makes a new solid from sketch profiles, or from a flat face of a body, as Extrude does.
+
+1. Draw a closed outline in a sketch. Loops inside it are holes.
+2. Choose **Inflate** and pick the profiles or a flat face. A single profile is picked for you.
+3. Drag the arrow, or type the **Height**.
+4. Choose **Done**.
+
+| Field | What it does |
+| --- | --- |
+| **Height** | How high the largest pillow rises on a side. A negative height raises it on the plane's other side. |
+| **Roundness** | 0.5 rises upright from the edge, round as an ellipse. 1 is soft as a membrane. Less than 0.5 is flatter on top. From 0.1 to 2. |
+| **Sides** | **Both** raises both sides, like a lens. **Flat back** raises one. A face of a body starts with a flat back, a sketch profile with both. |
+| **Middle thickness** | A layer between the two sides, half on each side of the sketch plane. 0 for none. |
+| **Edge rounding** | Shown with a middle layer. The share of its edge that is rounded: 0 is a straight wall, 1 is fully round. |
+| **Round the back edge** | Shown with a flat back and a middle layer. Rounds the edge at the back too. |
+| **Operation** | New Body, Join, Cut, Intersect or New Component, as in Extrude. Until you choose one, the window picks New Body or Join by itself. |
+| **Tolerance** | Under Options. How closely the surface follows the shape. |
+
+Good to know:
+
+- Several profiles rise as if one pressure filled them all: the widest reaches the full height, narrow
+  ones stay lower. Profiles that touch become one pillow.
+- Each side is one smooth face, and the outline stays exactly where you drew it. A straight wall and a
+  flat back are ordinary flat or swept faces, so holes, cuts, joins and fillets work on them.
+- At roundness 0.5 or less the pillow leaves the wall without an edge, so there is nothing there for a
+  fillet to round.
+- On a whole face of a body, use a flat back. With both sides, the back half lies along the body's own
+  walls, and Join and Cut often fail there or give a wrong result. A profile inside the face is fine.
+- To round the upright corners of a pillow with a wall, round them in the sketch first. A fillet along
+  an edge that runs up into the pillow's corner does not always work.
+- At an inward corner, as in an L, the surface is pinched slightly. You see it only when zoomed in.
+- The preview is a little coarser than the finished shape.
 
 ## Limits and troubleshooting
 

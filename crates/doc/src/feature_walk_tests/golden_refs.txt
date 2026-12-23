@@ -29,6 +29,10 @@ extrude_thin
   sketches: [1]
   remap_refs: sketch, target_features[0]
   remap_bodies: targets[0]
+inflate
+  sketches: [1]
+  remap_refs: sketch, target_features[0]
+  remap_bodies: targets[0]
 revolve
   sketches: [1]
   remap_refs: sketch, target_features[0]

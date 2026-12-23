@@ -100,6 +100,12 @@ pub(super) fn fixtures() -> Vec<(&'static str, Value)> {
                 "thin": {"curves": ["c1"], "thickness": "thin.thickness", "side": "two_sides", "thickness2": "thin.thickness2"}}),
         ),
         (
+            "inflate",
+            json!({"type": "inflate", "sketch": 1, "profiles": {"type": "points", "points": [[1.0, 2.0]]}, "height": "inflate.height",
+                "roundness": "inflate.roundness", "both_sides": false, "middle": "inflate.middle", "rounding": "inflate.rounding", "round_back": true,
+                "tolerance": "inflate.tolerance", "operation": "join", "targets": ["B"], "target_features": [7]}),
+        ),
+        (
             "revolve",
             json!({"type": "revolve", "sketch": 1, "profiles": {"type": "all"}, "axis": {"type": "world", "axis": "X"}, "angle": "revolve.angle", "angle2": "revolve.angle2"}),
         ),

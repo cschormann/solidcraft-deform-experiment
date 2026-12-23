@@ -535,6 +535,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "solidcore-inflate"
+version = "0.1.0"
+dependencies = [
+ "cad-geom",
+ "cad-values",
+]
+
+[[package]]
 name = "solidcore-kernel"
 version = "1.0.1"
 dependencies = [
@@ -619,6 +627,7 @@ dependencies = [
  "solidcore",
  "solidcore-convert",
  "solidcore-failure",
+ "solidcore-inflate",
  "solidcore-lattice",
  "solidcore-nurbs",
  "solidcore-record",

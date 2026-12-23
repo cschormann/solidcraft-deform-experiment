@@ -329,6 +329,8 @@ mod blend_arrow_tests;
 #[cfg(test)]
 mod dialogs_deform_body_tests;
 #[cfg(test)]
+mod dialogs_inflate_tests;
+#[cfg(test)]
 mod dialogs_lattice_tests;
 #[cfg(test)]
 mod blend_dialog_tests;
@@ -4264,7 +4266,7 @@ impl SolveApp {
         // and Extrude and Revolve are started to use it (#22673); a point of this sketch likewise
         // places Box, Sphere, Torus and Wedge (#9403).
         let kept_sketch_sels: Vec<_> = match (previous_sketch, id) {
-            (Some(sketch), "solid.extrude" | "solid.revolve") => self
+            (Some(sketch), "solid.extrude" | "solid.revolve" | "solid.inflate") => self
                 .session
                 .selection
                 .iter()

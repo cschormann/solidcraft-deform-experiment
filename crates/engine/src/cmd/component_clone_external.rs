@@ -71,6 +71,7 @@ fn classify_kind_mode(kind: &FeatureKind) -> Option<KindFrameMode> {
         | FeatureKind::Wedge { operation, .. }
         | FeatureKind::Extrude { operation, .. }
         | FeatureKind::Revolve { operation, .. }
+        | FeatureKind::Inflate { operation, .. }
         | FeatureKind::Sweep { operation, .. }
         | FeatureKind::Loft { operation, .. }
         | FeatureKind::Pipe { operation, .. }
@@ -844,6 +845,7 @@ pub(super) fn prepare_brought_feature(
             | FeatureKind::Wedge { .. }
             | FeatureKind::Extrude { .. }
             | FeatureKind::Revolve { .. }
+            | FeatureKind::Inflate { .. }
             | FeatureKind::Loft { .. }
             | FeatureKind::Sweep { .. }
             | FeatureKind::Pipe { .. }

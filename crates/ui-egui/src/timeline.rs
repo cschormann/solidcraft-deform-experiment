@@ -483,6 +483,7 @@ impl TimelineKind {
             FeatureKind::Sketch { .. } => Self::Sketch,
             FeatureKind::Extrude { sketch, .. }
             | FeatureKind::Revolve { sketch, .. }
+            | FeatureKind::Inflate { sketch, .. }
             | FeatureKind::Sweep { sketch, .. }
             | FeatureKind::Coil { sketch: Some(sketch), .. } => Self::Profile(*sketch),
             // Sheet metal drawn from a sketch: the base flange's outline and the contour flange's chain.
@@ -556,6 +557,7 @@ pub(crate) fn icon_of(k: &FeatureKind) -> &'static str {
         FeatureKind::EditFace { .. } => "surface_fair",
         FeatureKind::SurfaceMorph { .. } => "surface_morph",
         FeatureKind::Revolve { .. } => "revolve",
+        FeatureKind::Inflate { .. } => "inflate",
         FeatureKind::Fillet { .. } => "fillet",
         FeatureKind::Chamfer { .. } => "chamfer",
         FeatureKind::Dogbone { .. } => "dogbone",

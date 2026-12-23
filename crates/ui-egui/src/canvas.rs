@@ -204,6 +204,12 @@ pub fn anchor(app: &SolveApp, d: &Dialog) -> Option<(Vec3, Option<Vec3>)> {
             let offset = if start.trim().is_empty() { 0.0 } else { crate::length_input::eval(&app.session.doc, start, ValueKind::Length).ok()? };
             (at + n * (from + offset), Some(n))
         }
+        // A pillow rises from its middle layer.
+        Kind::Inflate { height, middle, .. } => {
+            let n = normal?;
+            let mm = |text: &str| crate::length_input::eval(&app.session.doc, text, ValueKind::Length).unwrap_or(0.0);
+            (at + n * (mm(middle).max(0.0) / 2.0 * if mm(height) < 0.0 { -1.0 } else { 1.0 }), Some(n))
+        }
         // A hole on a curved face drills against the face's normal where it was picked.
         Kind::Hole { .. } if matches!(first, Sel::Face { .. }) => {
             (at, normal.or_else(|| solidcraft_engine::doc::hole_direction_at(&st, at, &[]).map(|d| -d)))
@@ -1351,6 +1357,7 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
     // distance's size only, so a drag past its curve would just turn the arrow round.
     let signed = match &d.kind {
         Kind::Extrude { .. }
+        | Kind::Inflate { .. }
         | Kind::Surface(crate::dialogs_surface::Surf::Extrude { .. })
         | Kind::Move { .. }
         | Kind::Section { .. }

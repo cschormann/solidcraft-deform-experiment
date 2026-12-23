@@ -54,6 +54,7 @@ pub(super) fn command(kind: &Kind) -> Option<&'static str> {
         Kind::PatternRect { .. } => Some("solid.pattern.rectangular"),
         Kind::PatternCirc { .. } => Some("solid.pattern.circular"),
         Kind::Revolve { .. } => Some("solid.revolve"),
+        Kind::Inflate { .. } => Some("solid.inflate"),
         Kind::Mirror => Some("solid.mirror"),
         Kind::Loft { .. } => Some("solid.loft"),
         Kind::Sweep { .. } => Some("solid.sweep"),
@@ -1567,6 +1568,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
 fn trailing_cut_options(kind: &Kind) -> Option<usize> {
     match kind {
         Kind::Revolve { operation, .. }
+        | Kind::Inflate { operation, .. }
         | Kind::Loft { operation, .. }
         | Kind::Pipe { operation, .. }
         | Kind::Surface(crate::dialogs_surface::Surf::Thicken { operation, .. }) => Some(*operation),
@@ -1913,6 +1915,13 @@ fn coil_section_rows(host: &mut impl ToolBody, extra: &mut serde_json::Map<Strin
 
 /// An angle text field stepped by `delta` arrows of `step_deg`: a plain number moves and keeps
 /// its unit, an expression is left as typed, and `max_deg` stops the step past it.
+/// A share stepped by twentieths, kept from `low` to `high`; None for an expression.
+fn share_step(text: &str, delta: i64, low: f64, high: f64) -> Option<String> {
+    let v: f64 = text.trim().replace(',', ".").parse().ok()?;
+    let next = ((v * 20.0).round() + delta as f64) / 20.0;
+    Some(format!("{}", next.clamp(low, high)))
+}
+
 pub(crate) fn angle_step(text: &str, delta: i64, step_deg: f64, max_deg: Option<f64>) -> Option<String> {
     let text = if text.trim().is_empty() { "0 deg" } else { text };
     let next = crate::dim_view::window::stepped(text, delta as f64, solidcraft_engine::doc::expr::Kind::Angle, "", 0.0, step_deg)?;
@@ -2047,7 +2056,42 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
     // Picked components moved earlier and not captured: Revert Position puts just them back.
     let revertible = if placing { crate::dialogs_move::revertible(app, d) } else { Vec::new() };
     let unresolved_axis = unresolved_coil_axis(d, &app.session);
+    let inflates_both = crate::dialogs::inflates_both(d);
     match &mut d.kind {
+        Kind::Inflate { height, roundness, both_sides, middle, rounding, round_back, tolerance, operation } => {
+            let before = both_sides.unwrap_or(inflates_both);
+            let mut both = before;
+            enter |= render(
+                host,
+                [
+                    Field::expr("height", "Height", height, ""),
+                    Field::step("roundness", "ui.inflate.roundness", roundness, "", "0.05", &|text, delta| share_step(text, delta, 0.1, 2.0))
+                        .with_help(tr!("ui.inflate.roundness_tip")),
+                    Field::binary("sides", "ui.inflate.sides", &mut both, ["ui.inflate.flat_back", "ui.inflate.both"]),
+                    Field::positive("middle", "ui.inflate.middle", middle, "").with_help(tr!("ui.inflate.middle_tip")),
+                ],
+            );
+            if both != before {
+                *both_sides = Some(both);
+            }
+            // Only a layer between the sides has an edge to round.
+            if crate::length_input::eval(&app.session.doc, middle, ValueKind::Length).is_ok_and(|m| m > 1e-9) {
+                enter |= render(
+                    host,
+                    [Field::step("rounding", "ui.inflate.rounding", rounding, "", "0.05", &|text, delta| share_step(text, delta, 0.0, 1.0))
+                        .with_help(tr!("ui.inflate.rounding_tip"))],
+                );
+                if !both {
+                    render(host, [Field::toggle("round_back", "ui.inflate.round_back", round_back)]);
+                }
+            }
+            crate::op_auto::component_op_row(host, "inflate_op", operation, &mut d.op_auto);
+            enter |= render(
+                host,
+                [Field::section("inflate_options", "Options", false, vec![Field::positive("tolerance", "Tolerance", tolerance, "").with_help(tr!("ui.inflate.tolerance_tip"))])],
+            );
+            enter |= crate::dialogs_new_component::name_row(d, host);
+        }
         Kind::Revolve { angle, operation, .. } => {
             let cur = usize::from(to_object_on(&d.inputs));
             let mut ty = cur;

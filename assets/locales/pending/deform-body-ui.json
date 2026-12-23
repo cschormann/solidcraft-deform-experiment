@@ -1,5 +1,8 @@
 {
   "en": {
+    "help.body.twist": "Turns a body progressively around an axis between a start and an end. Use it for twisted columns, handles and blades.",
+    "help.body.taper": "Scales a body progressively along an axis between a start and an end. Use it to narrow or widen a finished part.",
+    "help.body.bend": "Bends a body around an axis, with its neutral plane keeping its length. Use it to curve a finished part.",
     "ui.deform_body.twist_title": "TWIST BODY",
     "ui.deform_body.taper_title": "TAPER BODY",
     "ui.deform_body.bend_title": "BEND BODY",
@@ -36,5 +39,15 @@
     "ui.deform_body.axis_moved": "Axis (moved)",
     "ui.deform_body.advanced": "Advanced",
     "ui.deform_body.advanced_formula": "Advanced (formula)"
+  },
+  "ja": {
+    "help.body.twist": "ボディを軸のまわりに、始点から終点まで徐々にねじります。ねじれた柱、取っ手、羽根に使います。",
+    "help.body.taper": "ボディを軸に沿って、始点から終点まで徐々に拡大または縮小します。完成した部品を細くしたり太くしたりするときに使います。",
+    "help.body.bend": "中立面の長さを保ったまま、ボディを軸のまわりに曲げます。完成した部品を湾曲させるときに使います。"
+  },
+  "zh": {
+    "help.body.twist": "将实体绕轴从起点到终点逐渐扭转。用于扭转的立柱、手柄和叶片。",
+    "help.body.taper": "将实体沿轴从起点到终点逐渐缩放。用于把已完成的零件变窄或变宽。",
+    "help.body.bend": "将实体绕轴弯曲，中性面的长度保持不变。用于使已完成的零件弯曲。"
   }
 }

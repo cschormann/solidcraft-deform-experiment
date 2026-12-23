@@ -1175,6 +1175,7 @@ fn stream_key(cmds: &[(String, Value)], revision: u64, colors: Colors) -> Option
         let fields: &[&str] = match command.as_str() {
             "solid.extrude" => &["distance", "distance2", "to_offset", "to_offset2"],
             "solid.offset_face" => &["distance"],
+            "solid.inflate" => &["height", "roundness", "middle", "rounding"],
             "solid.transform_face" => &["translate", "angle"],
             // Each size change can show its result while the next computes. A side
             // swap has its own setup, so the previous side's result is discarded.

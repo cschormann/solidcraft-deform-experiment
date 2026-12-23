@@ -7387,6 +7387,27 @@ fn wedge_body(vals: &BTreeMap<String, Value>, corner: &crate::PointExpr, [l, w, 
     Ok(kernel::wedge(point(vals, corner)?, size, [len(x0)?, len(x1)?], [len(z0)?, len(z1)?])?)
 }
 
+/// What is wrong with an Inflate's values, in the words of its fields.
+fn check_inflate(how: &kernel::services::InflateOptions) -> Result<()> {
+    let wrong = |what: &str| Err(DocError::Invalid(format!("inflate: {what}")));
+    if !(how.height > 0.0) {
+        return wrong("the height cannot be 0");
+    }
+    if !(0.1..=2.0).contains(&how.roundness) {
+        return wrong("the roundness must be from 0.1 to 2");
+    }
+    if !(how.middle >= 0.0) {
+        return wrong("the middle thickness cannot be below 0");
+    }
+    if !(0.0..=1.0).contains(&how.rounding) {
+        return wrong("the rounding must be from 0 to 1");
+    }
+    if !(how.tolerance >= 0.001) {
+        return wrong("the tolerance must be at least 0.001 mm");
+    }
+    Ok(())
+}
+
 fn numeric_tool(kind: &FeatureKind) -> bool {
     matches!(
         kind,
@@ -14544,6 +14565,7 @@ fn takes_material(doc: &Document, f: &Feature, depth: usize) -> bool {
         FeatureKind::Hole { .. } | FeatureKind::Chamfer { .. } | FeatureKind::VertexChamfer { .. } | FeatureKind::Fillet { .. } => true,
         FeatureKind::Extrude { operation, .. }
         | FeatureKind::Revolve { operation, .. }
+        | FeatureKind::Inflate { operation, .. }
         | FeatureKind::Box { operation, .. }
         | FeatureKind::Cylinder { operation, .. }
         | FeatureKind::Sphere { operation, .. }
@@ -14768,6 +14790,7 @@ pub fn keeps_removed_material(kind: &FeatureKind) -> bool {
     match kind {
         FeatureKind::Extrude { operation, .. }
         | FeatureKind::Revolve { operation, .. }
+        | FeatureKind::Inflate { operation, .. }
         | FeatureKind::Box { operation, .. }
         | FeatureKind::Cylinder { operation, .. }
         | FeatureKind::Sphere { operation, .. }
@@ -14794,6 +14817,7 @@ pub fn feature_operation(f: &Feature) -> Option<Operation> {
     Some(match &f.kind {
         FeatureKind::Extrude { operation, .. }
         | FeatureKind::Revolve { operation, .. }
+        | FeatureKind::Inflate { operation, .. }
         | FeatureKind::Box { operation, .. }
         | FeatureKind::Cylinder { operation, .. }
         | FeatureKind::Sphere { operation, .. }
@@ -23077,6 +23101,31 @@ fn feature_tools_with_constructor(
             }
             Ok(tools)
         }
+        FeatureKind::Inflate { sketch, profiles, height, roundness, both_sides, middle, rounding, round_back, tolerance, .. } => {
+            let ss = constructor_profile_in_frame(doc, require_sketch(doc, st, sketch.0, "sketch")?, f)?;
+            let regions = solidcraft_sketch::merge_regions(&select_profiles(&ss, profiles)?);
+            if regions.is_empty() {
+                return Err(DocError::Invalid("inflate: pick at least one profile".into()));
+            }
+            let height = val(vals, height, Kind::Length)?;
+            let how = kernel::services::InflateOptions {
+                height: height.abs(),
+                roundness: val(vals, roundness, Kind::Unitless)?,
+                both_sides: *both_sides,
+                middle: val(vals, middle, Kind::Length)?,
+                rounding: val(vals, rounding, Kind::Unitless)?,
+                round_back: *round_back,
+                flip: height < 0.0,
+                tolerance: val(vals, tolerance, Kind::Length)?,
+            };
+            check_inflate(&how)?;
+            let curves = crate::config::ExactSketchCurves::new(&ss);
+            let one_curve = |s: &cad_values::Seg2, t: &cad_values::Seg2| {
+                curves.find_free_form(s).is_some_and(|id| curves.find_free_form(t).is_some_and(|other| other == id))
+            };
+            let bodies = kernel::inflate(&ss.plane, &regions, &how, &one_curve)?;
+            Ok(regions.iter().zip(bodies).map(|(r, body)| crate::lineage::ProfileRoles::swept(Some(&ss), Some(r)).tool(body, None)).collect())
+        }
         FeatureKind::Revolve {
             sketch,
             profiles,
@@ -24799,6 +24848,7 @@ pub(crate) fn feature_op(f: &Feature) -> (Operation, Vec<String>) {
     match &f.kind {
         FeatureKind::Extrude { operation, targets, .. }
         | FeatureKind::Form { operation, targets, .. }
+        | FeatureKind::Inflate { operation, targets, .. }
         | FeatureKind::Revolve { operation, targets, .. } => (*operation, crate::plain(targets)),
         FeatureKind::Box { operation, .. }
         | FeatureKind::Cylinder { operation, .. }
@@ -34421,6 +34471,7 @@ fn eval_feature_kind(
         FeatureKind::Extrude { operation, targets, target_features, .. }
         | FeatureKind::Pipe { operation, targets, target_features, .. }
         | FeatureKind::Revolve { operation, targets, target_features, .. }
+        | FeatureKind::Inflate { operation, targets, target_features, .. }
         | FeatureKind::Loft { operation, targets, target_features, .. }
         | FeatureKind::Coil { operation, targets, target_features, .. }
         | FeatureKind::Sweep { operation, targets, target_features, .. } => {
@@ -37526,6 +37577,7 @@ fn drawn_tools_change_bodies(kind: &FeatureKind) -> bool {
         | FeatureKind::Wedge { operation, .. }
         | FeatureKind::Extrude { operation, .. }
         | FeatureKind::Revolve { operation, .. }
+        | FeatureKind::Inflate { operation, .. }
         | FeatureKind::Loft { operation, .. }
         | FeatureKind::Sweep { operation, .. }
         | FeatureKind::Pipe { operation, .. }

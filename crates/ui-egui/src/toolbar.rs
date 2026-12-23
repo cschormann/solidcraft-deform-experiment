@@ -6388,7 +6388,7 @@ mod dropdown_tests {
     fn a_drop_down_shows_all_its_rows_after_a_shorter_one() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
-        h.call("ui.resize", json!({"width":1600,"height":1000}));
+        h.call("ui.resize", json!({"width":1600,"height":1100}));
         let open = |h: &mut crate::scenario::Harness, tab: &str, panel: &str| {
             h.app.ui.tab = tab.into();
             h.frames(4);
@@ -6787,10 +6787,10 @@ mod dropdown_tests {
             assert!(all.iter().any(|id| id == "dropdown:solid.extrude"), "grid {grid}: listed by default: {all:?}");
             h.call("ui.prefs", json!({"ribbon_menus_skip_pinned": true}));
             let rest = rows(&mut h, "panel:MODEL:CREATE");
-            for pinned in ["solid.extrude", "solid.revolve", "solid.hole"] {
+            for pinned in ["solid.extrude", "solid.inflate", "solid.revolve", "solid.hole"] {
                 assert!(!rest.iter().any(|id| *id == format!("dropdown:{pinned}")), "grid {grid}: {pinned} is on the ribbon: {rest:?}");
             }
-            assert_eq!(rest.len() + 3, all.len(), "grid {grid}: only the ribbon's buttons are left out");
+            assert_eq!(rest.len() + 4, all.len(), "grid {grid}: only the ribbon's buttons are left out");
             // In a window too narrow for the Extrude button, MODEL CREATE's menu lists it again.
             let narrow = (3..=16).rev().map(|w| w as f32 * 100.0).find(|w| {
                 h.call("ui.resize", json!({"width": w, "height": 1000}));

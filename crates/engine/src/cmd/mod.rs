@@ -38,6 +38,7 @@ mod board_import;
 mod board_layers;
 mod body_bend;
 mod body_lattice;
+mod inflate;
 mod body_taper;
 mod body_twist;
 mod bom;
@@ -928,6 +929,7 @@ fn gather_command_specs() -> Vec<&'static CommandSpec> {
     v.extend(body_bend::COMMANDS.iter());
     v.extend(body_taper::COMMANDS.iter());
     v.extend(body_lattice::COMMANDS.iter());
+    v.extend(inflate::COMMANDS.iter());
     v.extend(body_twist::COMMANDS.iter());
     v.extend(surface_offset_curve::COMMANDS.iter());
     v.extend(sketch_modify::COMMANDS.iter());

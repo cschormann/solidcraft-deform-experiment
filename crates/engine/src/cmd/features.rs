@@ -1178,6 +1178,7 @@ pub(super) fn check_drawn_material(kind: &FeatureKind, cmd: &str) -> Result<()> 
         kind,
         FeatureKind::Extrude { .. }
             | FeatureKind::Revolve { .. }
+            | FeatureKind::Inflate { .. }
             | FeatureKind::Sweep { .. }
             | FeatureKind::Loft { .. }
             | FeatureKind::CellGrid { .. }
@@ -1323,7 +1324,7 @@ pub(super) fn check_expr(s: &Session, e: &str, kind: Kind, cmd: &str, what: &str
 /// A number or an expression under `key` that may be left out: `None` when absent, null or blank
 /// (a dialog sends an empty field). A value given that is neither (a number past 1e9, `true`, a
 /// list) is refused naming it, never read as left out, which would build the default instead.
-fn optional_expr(p: &Value, key: &str, cmd: &str) -> Result<Option<Expr>> {
+pub(super) fn optional_expr(p: &Value, key: &str, cmd: &str) -> Result<Option<Expr>> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(t)) if t.trim().is_empty() => Ok(None),
@@ -2244,7 +2245,7 @@ pub fn sketch_join_target(s: &Session, sketch: u64) -> Option<String> {
 /// later is cut too (T-6296). `None` when the body is one of the active component's own, whose
 /// bodies a cut that names none already takes, or the sketch is on no body's face: a component
 /// with no body of its own then cuts every body (#1234).
-fn cut_scope(s: &Session, p: &Value, operation: Operation, sketch: u64, face_body: Option<String>, cmd: &str) -> Result<Option<Vec<String>>> {
+pub(super) fn cut_scope(s: &Session, p: &Value, operation: Operation, sketch: u64, face_body: Option<String>, cmd: &str) -> Result<Option<Vec<String>>> {
     if !matches!(operation, Operation::Cut | Operation::Intersect)
         || !string_list(cmd, p, "targets")?.is_empty()
         || !string_list(cmd, p, "participants")?.is_empty()
@@ -2386,7 +2387,7 @@ pub(crate) fn sketch_profiles(s: &Session, p: &Value, sketch: u64, cmd: &str) ->
 }
 
 /// A solid feature's `profiles`: as given, or, when omitted, what an extrude takes (#14395).
-fn profiles_or_default(s: &Session, p: &Value, sketch: u64, cmd: &str) -> Result<ProfileSel> {
+pub(super) fn profiles_or_default(s: &Session, p: &Value, sketch: u64, cmd: &str) -> Result<ProfileSel> {
     if p.get("profiles").is_none() { Ok(default_extrude_profiles(s, sketch)) } else { sketch_profiles(s, p, sketch, cmd) }
 }
 
@@ -2539,7 +2540,7 @@ fn shown_face_body(s: &Session, sketch: u64, cmd: &str) -> Result<Option<String>
 /// sketch that is on one), as for an extrude, also in a component inside the active one, moved
 /// or turned (#5679; refused as [`shown_face_body`] says). Explicit `targets` or
 /// `participants` keep theirs, and `all_bodies_touched` takes no default.
-fn face_join_targets(s: &Session, p: &Value, operation: Operation, sketches: &[u64], cmd: &str) -> Result<Vec<BodyName>> {
+pub(super) fn face_join_targets(s: &Session, p: &Value, operation: Operation, sketches: &[u64], cmd: &str) -> Result<Vec<BodyName>> {
     let mut targets = string_list(cmd, p, "targets")?;
     let has_target_features = !feature_body_refs(s, p, "target_features", cmd)?.is_empty();
     if operation == Operation::Join
@@ -2889,7 +2890,7 @@ fn object_param(s: &Session, v: Option<&Value>, cmd: &str, key: &str, what: &str
 }
 
 /// `fixed` of a face extrude or revolve: the face's plane as a fixed plane ([`super::face::sketch_of_face`]).
-fn fixed_param(p: &Value, cmd: &str) -> Result<bool> {
+pub(super) fn fixed_param(p: &Value, cmd: &str) -> Result<bool> {
     match p.get("fixed") {
         None => Ok(false),
         Some(Value::Bool(fixed)) => Ok(*fixed),
