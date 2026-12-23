@@ -272,7 +272,7 @@ no axis.
    points at the back too.
 3. Drag the gizmo. Its arrows, small squares and centre ball move the points, and its rings turn
    them. The small box past each arrow scales in that direction, and the larger box beside the gizmo
-   scales in all three. A single point can only be moved.
+   scales in all three. A single point can only be moved, unless soft selection is on.
 4. Press **OK**. Calculating the exact shape can take several seconds, or longer on a detailed body.
 
 | Setting | What it does |
@@ -280,6 +280,12 @@ no axis.
 | **Undo**, **Redo** | Go back and forward through the changes in this dialog. There are no keys for them yet. |
 | **Points along X, Y, Z** | The number of points in each direction, 4 to 16. More points give finer control, fewer give broader shapes. The shape is kept as closely as the new lattice allows. |
 | **Reset selected**, **Reset all** | Put the points back where they started. |
+| **Soft selection** | The points around the selected ones follow in part, less the farther away they are. They turn from blue to orange: pale where they follow a little, strong where they follow a lot. With this on, a single point can also be turned and scaled. |
+| **Measured in** | Whether the influence counts lattice **Steps** or **Distance** in mm. |
+| **Influence** | How far it reaches. |
+| **Falloff** | How it fades: **Smooth**, **Linear**, or **Even** (everything in reach follows fully). |
+| **Limit to** | Which points may follow: **Everywhere**, only those on the **Same side** of the lattice, or only those in the **Same X, Y or Z layer** as a selected point. |
+| **Saved selections** | **Save selection** keeps the selected points under the name you type, or the next free one. Click a saved name to select its points again. They are saved with the feature. |
 | **Tolerance** (Advanced) | How closely the result follows the exact shape. |
 | **Update exact shape** | Calculates the exact shape now, without closing the dialog. Until then you see a fast preview. |
 

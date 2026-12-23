@@ -1070,6 +1070,14 @@ pub struct LatticeMove {
     pub by: [f64; 3],
 }
 
+/// Points of a [`FeatureKind::LatticeBody`] kept under a name, by their places as in
+/// [`LatticeMove::at`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+pub struct LatticeSelection {
+    pub name: String,
+    pub points: Vec<[u32; 3]>,
+}
+
 /// The part of the bodies a twist or taper runs over, measured inwards from where the bodies
 /// themselves start and end along the axis, so it follows them ([`crate::deform_range`]). With
 /// it the feature's own `start` and `length` are not used.
@@ -4546,6 +4554,10 @@ pub enum FeatureKind {
         counts: [u32; 3],
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         moves: Vec<LatticeMove>,
+        /// Named groups of points, to pick again when the feature is edited. They do not change
+        /// the shape.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        selections: Vec<LatticeSelection>,
         #[walk(length = "Tolerance")]
         tolerance: Expr,
     },

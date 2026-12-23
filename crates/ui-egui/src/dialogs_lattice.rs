@@ -14,12 +14,13 @@ use std::sync::Arc;
 use cad_values::Vec3;
 use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
-use solidcraft_engine::doc::{Feature, FeatureKind, LatticeMove, expr::Kind as ValueKind};
+use solidcraft_engine::doc::{Feature, FeatureKind, LatticeMove, LatticeSelection, expr::Kind as ValueKind};
 use solidcraft_kernel::services::lattice::{COUNTS, LatticeMap, LatticeOptions, lattice_map};
 
 use crate::SolveApp;
 use crate::dialogs::{Kind, shown_expr, tool_body::ToolBody};
 use crate::dialogs_deform_body::{bend_box, picked_bodies, round};
+use crate::lattice_soft::{DISTANCE, MOST_STEPS, STEPS, Soft, carried};
 use crate::selection::{BODIES, SelInput};
 use crate::tool_form::{Content, Control, Field};
 
@@ -34,14 +35,23 @@ struct State {
     bodies: Vec<Sel>,
     counts: [usize; 3],
     moves: Vec<[f64; 3]>,
+    saved: Vec<Saved>,
     tolerance: String,
+}
+
+/// Points kept under a name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Saved {
+    pub name: String,
+    pub points: BTreeSet<usize>,
 }
 
 /// The points a drag moves, as they were when it began.
 #[derive(Clone, Debug)]
 pub(crate) struct Drag {
     pub centre: Vec3,
-    pub from: Vec<(usize, Vec3)>,
+    /// Each point with how far it follows ([`Soft::weights`]).
+    pub from: Vec<(usize, Vec3, f64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -51,15 +61,19 @@ pub struct LatticeBody {
     count_text: [String; 3],
     /// How far each point is moved from where it rests, in the lattice's order ([`Grid::place`]).
     pub moves: Vec<[f64; 3]>,
-    /// The counts and moves before the counts were last changed: another change starts from these,
-    /// so trying a few numbers and coming back loses nothing.
-    before_counts: Option<([usize; 3], Vec<[f64; 3]>)>,
+    /// The counts, moves and saved selections before the counts were last changed: another change
+    /// starts from these, so trying a few numbers and coming back loses nothing.
+    before_counts: Option<([usize; 3], Vec<[f64; 3]>, Vec<Saved>)>,
     /// The counts follow the bodies: they have not been set by hand and no point is moved.
     auto: bool,
     /// The bodies the counts were last worked out for.
     fitted: Vec<String>,
     /// The picked points.
     pub picked: BTreeSet<usize>,
+    pub(crate) soft: Soft,
+    pub(crate) saved: Vec<Saved>,
+    /// The name the picked points are saved under next.
+    pub(crate) save_as: String,
     /// A click in the view picks bodies (1) rather than points of the lattice (0).
     pub click: usize,
     pub tolerance: String,
@@ -82,6 +96,9 @@ impl Default for LatticeBody {
             auto: true,
             fitted: Vec::new(),
             picked: BTreeSet::new(),
+            soft: Soft::default(),
+            saved: Vec::new(),
+            save_as: String::new(),
             click: 1,
             tolerance: "0.01 mm".into(),
             drag: None,
@@ -115,7 +132,7 @@ impl LatticeBody {
 
     fn state(&self, inputs: &[SelInput]) -> (State, BTreeSet<usize>) {
         let bodies = crate::selection::items(inputs, 0).to_vec();
-        (State { bodies, counts: self.counts, moves: self.moves.clone(), tolerance: self.tolerance.clone() }, self.picked.clone())
+        (State { bodies, counts: self.counts, moves: self.moves.clone(), saved: self.saved.clone(), tolerance: self.tolerance.clone() }, self.picked.clone())
     }
 
     /// The counts or the tolerance differ from the last noted change.
@@ -155,6 +172,7 @@ impl LatticeBody {
         }
         self.fitted = picked_bodies(inputs);
         self.set_counts(state.counts, state.moves);
+        self.saved = state.saved;
         self.before_counts = None;
         self.tolerance = state.tolerance;
         self.picked = picked;
@@ -171,12 +189,40 @@ impl LatticeBody {
         self.before_counts = None;
     }
 
-    /// Writes the points a drag moves: each to `to` of where it began.
-    pub(crate) fn drag_to(&mut self, grid: &Grid, to: impl Fn(Vec3) -> Vec3) {
+    /// How far each point follows a drag of the picked ones.
+    pub(crate) fn weights(&self, grid: &Grid) -> Vec<f64> {
+        self.soft.weights(&self.picked, &grid.rest, grid.counts, |i| grid.place(i))
+    }
+
+    /// Keeps the picked points under the name typed, or the next free one; under a name in use they
+    /// take the place of the ones kept there.
+    pub(crate) fn save_picked(&mut self) {
+        if self.picked.is_empty() {
+            return;
+        }
+        let name = match self.save_as.trim() {
+            "" => self.next_name(),
+            name => name.to_string(),
+        };
+        let points = self.picked.clone();
+        match self.saved.iter_mut().find(|s| s.name == name) {
+            Some(s) => s.points = points,
+            None => self.saved.push(Saved { name, points }),
+        }
+        self.save_as.clear();
+        self.before_counts = None;
+    }
+
+    fn next_name(&self) -> String {
+        (1..).map(|n| tr!("ui.lattice.saved_name", number = &n.to_string())).find(|n| !self.saved.iter().any(|s| s.name == *n)).unwrap_or_default()
+    }
+
+    /// Writes the points a drag moves: each to `to` of where it began and how far it follows.
+    pub(crate) fn drag_to(&mut self, grid: &Grid, to: impl Fn(Vec3, f64) -> Vec3) {
         let Some(drag) = &self.drag else { return };
-        for (i, from) in &drag.from {
+        for (i, from, share) in &drag.from {
             if let (Some(m), Some(rest)) = (self.moves.get_mut(*i), grid.rest.get(*i)) {
-                let by = to(*from) - *rest;
+                let by = to(*from, *share) - *rest;
                 *m = [round(by.x), round(by.y), round(by.z)];
             }
         }
@@ -272,7 +318,9 @@ pub(crate) fn refresh(app: &SolveApp, k: &mut LatticeBody, inputs: &[SelInput]) 
         && [x, y, z] != k.counts
     {
         k.auto = false;
-        let (counts, moves) = k.before_counts.clone().unwrap_or_else(|| (k.counts, k.moves.clone()));
+        let (counts, moves, saved) = k.before_counts.clone().unwrap_or_else(|| (k.counts, k.moves.clone(), k.saved.clone()));
+        let picked = carried(&k.picked, k.counts, [x, y, z]);
+        k.saved = saved.iter().map(|s| Saved { name: s.name.clone(), points: carried(&s.points, counts, [x, y, z]) }).collect();
         let made = bend_box(app, &bodies)
             .and_then(|around| lattice_map(&options(around, counts, &moves)).ok())
             .and_then(|map| map.resampled([x, y, z]).ok());
@@ -282,7 +330,8 @@ pub(crate) fn refresh(app: &SolveApp, k: &mut LatticeBody, inputs: &[SelInput]) 
             None => vec![[0.0; 3]; x * y * z],
         };
         k.set_counts([x, y, z], made);
-        k.before_counts = Some((counts, moves));
+        k.picked = picked;
+        k.before_counts = Some((counts, moves, saved));
     }
 }
 
@@ -301,6 +350,19 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, input
     let typing = k.settled.as_ref().is_some_and(|s| s.0 != k.state(inputs).0);
     let (can_undo, can_redo) = (!k.undo.is_empty() || typing, !k.redo.is_empty());
     let mut enter = false;
+    // First, to be in view however long the rest is.
+    host.show([Field::control(
+        "lattice_undo",
+        Control::Actions {
+            buttons: vec![
+                ("lattice_undo_back", tr!(app, "ui.lattice.undo"), can_undo, &mut undo),
+                ("lattice_undo_again", tr!(app, "ui.lattice.redo"), can_redo, &mut redo),
+            ],
+        },
+    )]);
+    if k.moved() && crate::lattice_preview::folds() {
+        host.show([Field::content("lattice_folds", Content::Error(tr!(app, "ui.lattice.folds")))]);
+    }
     if host.expanded("lattice_section", tr!(app, "ui.lattice.section"), true) {
         let whole = |text: &str| text.trim().parse::<usize>().ok().map(|n| n as f64);
         let range = *COUNTS.start() as i64..=*COUNTS.end() as i64;
@@ -323,25 +385,16 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, input
                 ],
             },
         )]);
+        soft_rows(app, host, k, inputs);
+    }
+    if host.expanded("lattice_saved_section", tr!(app, "ui.lattice.saved"), !k.saved.is_empty()) {
+        enter |= saved_rows(app, host, k, inputs);
     }
     if host.expanded("lattice_advanced", tr!(app, "ui.deform_body.advanced"), false) {
         enter |= host.show([Field::expr("lattice_tolerance", tr!(app, "ui.deform_body.tolerance"), &mut k.tolerance, "")]);
     }
-    if k.moved() && crate::lattice_preview::folds() {
-        host.show([Field::content("lattice_folds", Content::Error(tr!(app, "ui.lattice.folds")))]);
-    }
     let key = key(app, k, inputs);
     host.show([Field::action("lattice_exact", tr!(app, "ui.lattice.exact"), key.is_some() && key != k.exact, &mut exact)]);
-    // Last, so they stay in view when a message makes the dialog scroll.
-    host.show([Field::control(
-        "lattice_undo",
-        Control::Actions {
-            buttons: vec![
-                ("lattice_undo_back", tr!(app, "ui.lattice.undo"), can_undo, &mut undo),
-                ("lattice_undo_again", tr!(app, "ui.lattice.redo"), can_redo, &mut redo),
-            ],
-        },
-    )]);
     if undo || redo {
         k.step(inputs, undo);
     } else if reset || reset_all {
@@ -353,12 +406,95 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, input
     enter
 }
 
+/// The soft selection's switch and, while it is on, its settings.
+fn soft_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, inputs: &[SelInput]) {
+    host.show([Field::toggle("lattice_soft", tr!(app, "ui.lattice.soft"), &mut k.soft.on)]);
+    if !k.soft.on {
+        return;
+    }
+    // The longest influence worth having, and the mean distance between points.
+    let around = grid(app, k, inputs).map(|g| g.around.1 - g.around.0).unwrap_or(Vec3::new(1.0, 1.0, 1.0));
+    let half = ((around.x.powi(2) + around.y.powi(2) + around.z.powi(2)).sqrt() * 0.5).max(1e-3);
+    let step = [around.x, around.y, around.z].iter().zip(k.counts).map(|(l, n)| l / (n - 1) as f64).sum::<f64>() / 3.0;
+    let mut measure = k.soft.measure;
+    let measures = [tr!(app, "ui.lattice.by_steps"), tr!(app, "ui.lattice.by_distance")];
+    host.show([Field::segments("lattice_measure", tr!(app, "ui.lattice.measure"), &mut measure, &measures, &["lattice_by_steps", "lattice_by_distance"])]);
+    if measure != k.soft.measure {
+        k.soft.measure_by(measure, step.max(1e-6));
+    }
+    let mut changed = false;
+    let label = tr!(app, "ui.lattice.influence");
+    let slider = if k.soft.measure == DISTANCE {
+        k.soft.reach = k.soft.reach.min(half);
+        Control::Slider { label, value: &mut k.soft.reach, range: 0.0..=half, logarithmic: false, format: |v| format!("{v:.1} mm"), changed: &mut changed }
+    } else {
+        Control::Slider { label, value: &mut k.soft.steps, range: 0.0..=MOST_STEPS, logarithmic: false, format: |v| format!("{v:.0}"), changed: &mut changed }
+    };
+    host.show([Field::control("lattice_influence", slider)]);
+    if k.soft.measure == STEPS {
+        k.soft.steps = k.soft.steps.round();
+    }
+    let falloffs = [tr!(app, "ui.lattice.smooth"), tr!(app, "ui.lattice.linear"), tr!(app, "ui.lattice.even")];
+    let limits = [
+        tr!(app, "ui.lattice.everywhere"),
+        tr!(app, "ui.lattice.same_side"),
+        tr!(app, "ui.lattice.layer_x"),
+        tr!(app, "ui.lattice.layer_y"),
+        tr!(app, "ui.lattice.layer_z"),
+    ];
+    host.show([
+        Field::choice("lattice_falloff", tr!(app, "ui.lattice.falloff"), &mut k.soft.falloff, &falloffs),
+        Field::choice("lattice_limit", tr!(app, "ui.lattice.limit"), &mut k.soft.limit, &limits),
+    ]);
+}
+
+/// The saved selections, each a button that picks its points, and the row that saves another.
+fn saved_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, inputs: &[SelInput]) -> bool {
+    let (mut pick, mut delete) = (None, None);
+    for (i, s) in k.saved.iter().enumerate() {
+        let (mut picks, mut deletes) = (false, false);
+        let ids = [format!("lattice_pick_{i}"), format!("lattice_delete_{i}")];
+        host.show([Field::control(
+            &format!("lattice_saved_{i}"),
+            Control::Actions { buttons: vec![(&ids[0], &s.name, true, &mut picks), (&ids[1], tr!(app, "ui.lattice.delete"), true, &mut deletes)] },
+        )]);
+        if picks {
+            pick = Some(s.points.clone());
+        }
+        if deletes {
+            delete = Some(i);
+        }
+    }
+    let next = k.next_name();
+    let mut save = false;
+    let any = !k.picked.is_empty();
+    let enter = host.show([Field::text("lattice_save_as", tr!(app, "ui.lattice.save_as"), &mut k.save_as, &next)]);
+    host.show([Field::action("lattice_save", tr!(app, "ui.lattice.save"), any, &mut save)]);
+    if let Some(points) = pick {
+        k.picked = points;
+        k.click = 0;
+    }
+    if let Some(i) = delete {
+        k.record(inputs);
+        k.saved.remove(i);
+        k.before_counts = None;
+    } else if save || (enter && any && !k.save_as.trim().is_empty()) {
+        k.record(inputs);
+        k.save_picked();
+        return false;
+    }
+    enter
+}
+
 /// The values as one number, `None` while they make no lattice.
 fn key(app: &SolveApp, k: &LatticeBody, inputs: &[SelInput]) -> Option<u64> {
     let cmds = commands(app, k, inputs).ok()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     app.session.revision.hash(&mut h);
-    cmds.first()?.1.to_string().hash(&mut h);
+    // A saved selection does not change the shape.
+    let mut p = cmds.into_iter().next()?.1;
+    p.as_object_mut()?.remove("selections");
+    p.to_string().hash(&mut h);
     Some(h.finish())
 }
 
@@ -387,11 +523,16 @@ pub fn commands(app: &SolveApp, k: &LatticeBody, inputs: &[SelInput]) -> Result<
         .filter(|(_, m)| m.iter().any(|v| *v != 0.0))
         .map(|(i, m)| json!({"at": [i / (ny * nz), i / nz % ny, i % nz], "by": m}))
         .collect();
-    Ok(vec![(COMMAND.into(), json!({"bodies": bodies, "counts": k.counts, "moves": moves, "tolerance": k.tolerance}))])
+    let mut p = json!({"bodies": bodies, "counts": k.counts, "moves": moves, "tolerance": k.tolerance});
+    if !k.saved.is_empty() {
+        let places = |s: &Saved| s.points.iter().map(|i| [i / (ny * nz), i / nz % ny, i % nz]).collect::<Vec<_>>();
+        p["selections"] = k.saved.iter().map(|s| json!({"name": s.name, "points": places(s)})).collect();
+    }
+    Ok(vec![(COMMAND.into(), p)])
 }
 
 pub fn for_feature(_: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, Map<String, Value>)> {
-    let FeatureKind::LatticeBody { bodies, counts, moves, tolerance } = &f.kind else { return None };
+    let FeatureKind::LatticeBody { bodies, counts, moves, selections, tolerance } = &f.kind else { return None };
     let mut input = SelInput::new("Bodies", BODIES, true);
     input.items = bodies.iter().map(|b| Sel::Body { name: b.0.clone() }).collect();
     let counts = counts.map(|n| n as usize);
@@ -404,6 +545,8 @@ pub fn for_feature(_: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, Ma
         }
     }
     k.set_counts(counts, all);
+    let index = |at: &[u32; 3]| (at[0] as usize * counts[1] + at[1] as usize) * counts[2] + at[2] as usize;
+    k.saved = selections.iter().map(|LatticeSelection { name, points }| Saved { name: name.clone(), points: points.iter().map(index).collect() }).collect();
     let inputs = vec![input];
     k.fitted = picked_bodies(&inputs);
     Some((Kind::LatticeBody(Box::new(k)), inputs, Map::new()))

@@ -1675,7 +1675,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             Ok(())
         }
-        FeatureKind::LatticeBody { bodies, counts, moves, tolerance } => {
+        FeatureKind::LatticeBody { bodies, counts, moves, tolerance, .. } => {
             let tol = val(vals, tolerance, Kind::Length)?;
             if !(tol.is_finite() && tol > 0.0) {
                 return Err(DocError::Invalid("Lattice: the tolerance must be above zero".into()));

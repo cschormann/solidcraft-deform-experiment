@@ -17,6 +17,26 @@
     "ui.lattice.folds": "Where it is red the shape folds over itself, which cannot be built. Move those points back.",
     "ui.lattice.move_points": "Move a point of the lattice",
     "ui.lattice.scale_axis": "Scale along {axis}",
-    "ui.lattice.scale_all": "Scale"
+    "ui.lattice.scale_all": "Scale",
+    "ui.lattice.soft": "Soft selection",
+    "ui.lattice.measure": "Measured in",
+    "ui.lattice.by_steps": "Steps",
+    "ui.lattice.by_distance": "Distance",
+    "ui.lattice.influence": "Influence",
+    "ui.lattice.falloff": "Falloff",
+    "ui.lattice.smooth": "Smooth",
+    "ui.lattice.linear": "Linear",
+    "ui.lattice.even": "Even",
+    "ui.lattice.limit": "Limit to",
+    "ui.lattice.everywhere": "Everywhere",
+    "ui.lattice.same_side": "Same side",
+    "ui.lattice.layer_x": "Same X layer",
+    "ui.lattice.layer_y": "Same Y layer",
+    "ui.lattice.layer_z": "Same Z layer",
+    "ui.lattice.saved": "Saved selections",
+    "ui.lattice.saved_name": "Selection {number}",
+    "ui.lattice.save_as": "Name",
+    "ui.lattice.save": "Save selection",
+    "ui.lattice.delete": "Delete"
   }
 }

@@ -18,6 +18,9 @@ pub struct LatticeBodyParams {
     /// The points moved from where they rest.
     #[serde(default)]
     pub moves: Vec<LatticeMoveParams>,
+    /// Groups of points kept under a name, to pick again later. They do not change the shape.
+    #[serde(default)]
+    pub selections: Vec<LatticeSelectionParams>,
     /// Refitting tolerance (length, default `0.01 mm`).
     #[serde(default)]
     pub tolerance: Option<LengthExpr>,
@@ -27,6 +30,16 @@ pub struct LatticeBodyParams {
     /// Bodies taking part, recorded on the feature.
     #[serde(default)]
     pub participants: Option<StringList>,
+}
+
+/// A named group of the lattice's points.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct LatticeSelectionParams {
+    /// Its name, unlike the others'.
+    pub name: String,
+    /// The points' places along X, Y and Z, counted from 0.
+    pub points: Vec<[u32; 3]>,
 }
 
 /// One moved point of the lattice.

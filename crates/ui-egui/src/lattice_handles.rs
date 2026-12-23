@@ -105,7 +105,8 @@ fn triad(k: &LatticeBody, g: &Grid) -> Option<Triad> {
     let picked: Vec<Vec3> = k.picked.iter().filter_map(|i| all.get(*i).copied()).collect();
     let n = picked.len();
     let sum = picked.into_iter().reduce(|a, b| a + b)?;
-    Some(Triad::world(sum * (1.0 / n as f64), true, n > 1))
+    // One point alone has nothing to turn or scale, unless others follow it.
+    Some(Triad::world(sum * (1.0 / n as f64), true, n > 1 || k.soft.on))
 }
 
 /// The scale squares: which direction (3: all), its place, the way out from the middle and how far
@@ -175,10 +176,9 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painte
         }
         let centre = k.drag.as_ref().map_or(t.center, |d| d.centre);
         match g_drag.change {
-            Change::Translate(by) => k.drag_to(&g, |p| p + by),
+            Change::Translate(by) => k.drag_to(&g, |p, w| p + by * w),
             Change::Rotate { axis, angle } => {
-                let m = gizmo::rotation(t.frame[axis.min(2)], angle);
-                k.drag_to(&g, |p| centre + gizmo::apply(&m, p - centre));
+                k.drag_to(&g, |p, w| centre + gizmo::apply(&gizmo::rotation(t.frame[axis.min(2)], angle * w), p - centre));
             }
         }
         if g_drag.done {
@@ -191,7 +191,7 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painte
 
 fn begin(k: &LatticeBody, g: &Grid, t: &Triad) -> Drag {
     let all = positions(k, g);
-    Drag { centre: t.center, from: k.picked.iter().filter_map(|i| Some((*i, *all.get(*i)?))).collect() }
+    Drag { centre: t.center, from: all.into_iter().zip(k.weights(g)).enumerate().filter(|(_, (_, w))| *w > 0.0).map(|(i, (p, w))| (i, p, w)).collect() }
 }
 
 /// The scale squares and their drag. True while one is dragged.
@@ -227,7 +227,8 @@ fn scale(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, k: &mut Lattic
             }
             let f: [f64; 3] = std::array::from_fn(|i| if a == 3 || a == i { by } else { 1.0 });
             let c = k.drag.as_ref().map_or(t.center, |d| d.centre);
-            k.drag_to(g, |p| c + Vec3::new((p.x - c.x) * f[0], (p.y - c.y) * f[1], (p.z - c.z) * f[2]));
+            let part = |w: f64, i: usize| 1.0 + w * (f[i] - 1.0);
+            k.drag_to(g, |p, w| c + Vec3::new((p.x - c.x) * part(w, 0), (p.y - c.y) * part(w, 1), (p.z - c.z) * part(w, 2)));
             painter.text(p + vec2(16.0, -16.0), egui::Align2::LEFT_BOTTOM, format!("{by:.2}"), egui::FontId::proportional(13.0), tk.accent);
             if r.drag_stopped() {
                 k.drag = None;
@@ -247,6 +248,8 @@ fn draw(painter: &egui::Painter, proj: &Proj, k: &LatticeBody, g: &Grid, hover: 
     let view = proj.ray(proj.rect.center()).1;
     let depth: Vec<f64> = all.iter().map(|p| p.dot(view)).collect();
     let front = facing(proj, g);
+    // How far each point follows the picked ones, while soft selection is on and there are any.
+    let follow = if k.soft.on && !k.picked.is_empty() { k.weights(g) } else { Vec::new() };
     let at: Vec<Option<Pos2>> = all.iter().map(|p| proj.to_screen(*p).filter(|s| s.is_finite())).collect();
     for i in 0..all.len() {
         for j in (0..3).filter_map(|a| g.next(i, a)) {
@@ -261,7 +264,12 @@ fn draw(painter: &egui::Painter, proj: &Proj, k: &LatticeBody, g: &Grid, hover: 
         let Some(p) = at[i] else { continue };
         let picked = k.picked.contains(&i);
         let lit = hover == Some(i) && k.click == 0;
-        if picked || lit || front[i] {
+        let share = follow.get(i).copied().unwrap_or(0.0) as f32;
+        if !picked && share > 0.0 {
+            // A follower goes from pale to the picked ones' orange.
+            let colour = egui::Color32::WHITE.lerp_to_gamma(t.warning, 0.25 + 0.75 * share);
+            painter.circle(p, if lit { 5.0 } else { 2.5 + 2.0 * share }, colour, Stroke::new(1.0, t.viewport_top));
+        } else if picked || lit || front[i] {
             painter.circle(p, if picked || lit { 5.0 } else { 3.0 }, if picked { t.warning } else { t.manipulator }, Stroke::new(1.0, t.viewport_top));
         } else {
             painter.circle_filled(p, 1.5, t.manipulator.gamma_multiply(0.35));

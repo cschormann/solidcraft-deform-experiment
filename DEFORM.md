@@ -175,8 +175,7 @@ Twist and Taper work the same way:
 ## Lattice Body
 
 `body.lattice` (`FeatureKind::LatticeBody`): one cubic lattice round the picked bodies, whose points
-are moved in the view. First stage; guide curves come next, then soft selection and saved
-selections.
+are moved in the view. Guide curves come next.
 
 - **Kernel**: `LatticeMap` in `solidcore-lattice`, used by `solidcore-ops::lattice`. The lattice
   reaches 2 % past the bodies' box, as in the testbed. `LatticeMap::basis` gives the preview its
@@ -191,6 +190,12 @@ selections.
   included.
 - **View** (`lattice_handles.rs`): the clicks and SolidCraft's own box and lasso pick points; one
   gizmo moves, turns and scales. Ctrl or Cmd toggles points here, so it does not hide the preview.
+- **Soft selection** (`lattice_soft.rs`), as in the testbed: the points round the picked ones take a
+  share of the move, the angle and the scale. The influence is measured in lattice steps or mm at
+  rest, and can be kept to the same side or layer. It only matters while dragging: the moves
+  themselves are saved. Its settings are not saved and not part of Undo.
+- **Saved selections** are kept in the feature (`selections`) and carried to another number of
+  points: a side stays a side.
 - **Preview** (`lattice_preview.rs`): the display mesh, cut to at most 1/48 of the bodies' diagonal
   and moved by the same cubic map, on every frame. Red is where the lattice turns the material inside
   out; the kernel refuses that. The kernel's shape can take many seconds and is made only on OK or

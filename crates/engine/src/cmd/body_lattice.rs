@@ -2,7 +2,7 @@
 //! bodies follow the points smoothly.
 
 use serde_json::Value;
-use solidcraft_doc::{BodyName, Expr, FeatureKind, LatticeMove};
+use solidcraft_doc::{BodyName, Expr, FeatureKind, LatticeMove, LatticeSelection};
 
 use super::CommandSpec;
 use super::features::add_feature;
@@ -21,7 +21,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.lattice", "Lattic
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(
-        "bodies: [body names]; counts: [x, y, z] (points of the lattice along X, Y and Z, 4 to 16 each; it is fitted round the bodies' box, which it follows); moves: [{at: [i, j, k], by: [x, y, z]}] (points moved from where they rest: a point's place along each direction from 0, and by how much in mm; the bodies follow the points smoothly); tolerance?: length or expr (default 0.01 mm)",
+        "bodies: [body names]; counts: [x, y, z] (points of the lattice along X, Y and Z, 4 to 16 each; it is fitted round the bodies' box, which it follows); moves: [{at: [i, j, k], by: [x, y, z]}] (points moved from where they rest: a point's place along each direction from 0, and by how much in mm; the bodies follow the points smoothly); selections?: [{name, points: [[i, j, k]]}] (named groups of points kept for later edits; they do not change the shape); tolerance?: length or expr (default 0.01 mm)",
     )];
 
 fn lattice_body(s: &mut Session, p: &Value) -> Result<Value> {
@@ -44,13 +44,25 @@ fn lattice_body(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => Vec::new(),
         Some(v) => serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("`moves`: {e}")))?,
     };
+    let selections: Vec<LatticeSelection> = match p.get("selections") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("`selections`: {e}")))?,
+    };
+    for (i, s) in selections.iter().enumerate() {
+        if s.name.trim().is_empty() || selections[..i].iter().any(|o| o.name == s.name) {
+            return Err(bad(cmd, "each of `selections` needs a name of its own"));
+        }
+        if s.points.iter().any(|at| (0..3).any(|a| at[a] >= counts[a])) {
+            return Err(bad(cmd, format!("selection `{}` has a point outside the lattice", s.name)));
+        }
+    }
     let names: Vec<&str> = bodies.iter().map(String::as_str).collect();
     let around = solidcraft_doc::bend_ring_box(&s.doc, &s.model.state(), s.active_component, &names).map_err(|e| bad(cmd, e.to_string()))?;
     // Checked here, so the error names the parameter's own fault, not the evaluation's.
     solidcraft_doc::lattice_options(around, counts, &moves, 0.005).map_err(|e| bad(cmd, e.to_string()))?;
     let tolerance = expr(p, "tolerance").unwrap_or_else(|| Expr::from("0.01 mm"));
     let bodies = bodies.into_iter().map(BodyName::from).collect();
-    add_feature(s, p, FeatureKind::LatticeBody { bodies, counts, moves, tolerance })
+    add_feature(s, p, FeatureKind::LatticeBody { bodies, counts, moves, selections, tolerance })
 }
 
 #[cfg(test)]
@@ -122,6 +134,9 @@ mod tests {
             json!({"bodies": ["Block"], "counts": [4, 4, 17], "moves": []}),
             json!({"bodies": ["Block"], "counts": [4, 4, 4], "moves": [{"at": [4, 0, 0], "by": [0, 0, 1]}]}),
             json!({"bodies": ["Block"], "counts": [4, 4, 4], "moves": [], "tolerance": 0}),
+            json!({"bodies": ["Block"], "counts": [4, 4, 4], "selections": [{"name": "A", "points": [[0, 4, 0]]}]}),
+            json!({"bodies": ["Block"], "counts": [4, 4, 4], "selections": [{"name": "", "points": []}]}),
+            json!({"bodies": ["Block"], "counts": [4, 4, 4], "selections": [{"name": "A", "points": []}, {"name": "A", "points": []}]}),
             // The top pushed through the bottom.
             json!({"bodies": ["Block"], "counts": [4, 4, 4], "moves": top([0.0, 0.0, -30.0])}),
         ] {

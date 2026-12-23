@@ -437,6 +437,7 @@ pub(super) fn fixtures() -> Vec<(&'static str, Value)> {
         (
             "lattice_body",
             json!({"type": "lattice_body", "bodies": ["B"], "counts": [4, 5, 6], "moves": [{"at": [0, 1, 2], "by": [1.0, 2.0, 3.0]}],
+                "selections": [{"name": "Top", "points": [[0, 1, 5]]}],
                 "tolerance": "lattice.tolerance"}),
         ),
         ("unstitch", json!({"type": "unstitch", "body": "B"})),

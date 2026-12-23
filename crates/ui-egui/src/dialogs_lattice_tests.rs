@@ -177,3 +177,68 @@ fn a_lattice_opens_again() {
     let p = p.get("params").unwrap_or(&p);
     assert_eq!((&p["moves"], &p["tolerance"], &p["bodies"]), (&moves, &json!("0.02 mm"), &json!(["Block"])));
 }
+
+/// Soft selection takes the points round the picked one along, less the farther they lie, and a
+/// single point can then be turned and scaled about.
+#[test]
+fn soft_selection_takes_neighbours_along() {
+    let mut h = open();
+    let i = 5 * 48 + 3 * 6 + 5;
+    let k = lattice(&mut h);
+    k.picked.insert(i);
+    k.soft.on = true;
+    h.frames(3);
+    let from = at("move_z");
+    h.step(&json!({"drag": [[from.x, from.y], [from.x, from.y - 40.0]]})).unwrap();
+    h.frames(3);
+    let up = |h: &mut Harness, i: usize| lattice(h).moves[i][2];
+    let (own, next, after, far) = (up(&mut h, i), up(&mut h, i + 48), up(&mut h, i + 96), up(&mut h, i + 4 * 48));
+    assert!(own > next && next > after && after > 0.0 && far == 0.0, "{own} {next} {after} {far}");
+    let from = at("lattice:scale_x");
+    let ball = at("move_ball");
+    let to = from + (from - ball) * 0.5;
+    h.step(&json!({"drag": [[from.x, from.y], [to.x, to.y]]})).unwrap();
+    h.frames(2);
+    let k = lattice(&mut h);
+    assert!(k.moves[i][0] == 0.0 && k.moves[i + 48][0] > 0.0 && k.moves[i - 48][0] < 0.0);
+}
+
+/// A selection is saved under the next free name, picked again, kept by Undo and by the feature,
+/// and follows the lattice to another number of points.
+#[test]
+fn selections_are_saved() {
+    use crate::dialogs_lattice::refresh;
+    let mut h = open();
+    let top: std::collections::BTreeSet<usize> = (0..528).filter(|i| i % 6 == 5).collect();
+    let k = lattice(&mut h);
+    k.picked = top.clone();
+    k.save_picked();
+    k.picked = [3].into();
+    k.save_as = "Corner".into();
+    k.save_picked();
+    assert_eq!(k.saved.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Selection 1", "Corner"]);
+    k.moves[5] = [0.0, 0.0, 1.0];
+    h.frames(3);
+    let mut p = params(&h);
+    assert_eq!(p["selections"][1], json!({"name": "Corner", "points": [[0, 0, 3]]}));
+    if crate::scenario::handle_at("dialog:button::Selection 1").is_none() {
+        h.step(&json!({"click": {"handle": "dialog:section:Saved selections"}})).unwrap();
+        h.frames(3);
+    }
+    h.step(&json!({"click": {"handle": "dialog:button::Selection 1"}})).unwrap();
+    assert_eq!(lattice(&mut h).picked, top);
+
+    let mut d = h.app.dialog.take().unwrap();
+    let Kind::LatticeBody(k) = &mut d.kind else { panic!() };
+    k.type_counts([7, 8, 4]);
+    refresh(&h.app, k, &d.inputs);
+    let layer: std::collections::BTreeSet<usize> = (0..224).filter(|i| i % 4 == 3).collect();
+    assert_eq!((&k.saved[0].points, &k.picked), (&layer, &layer));
+
+    p["name"] = json!("L");
+    h.app.run("body.lattice", p.clone()).unwrap();
+    let id = h.app.session.doc.features.last().unwrap().id;
+    h.app.dialog = dialogs::for_feature(&h.app, id, None);
+    h.frames(3);
+    assert_eq!(lattice(&mut h).saved[0].points, top);
+}

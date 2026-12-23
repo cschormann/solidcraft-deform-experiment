@@ -126,6 +126,7 @@ pub(crate) mod deform_handles;
 pub mod dialogs_lattice;
 pub(crate) mod lattice_handles;
 mod lattice_preview;
+pub(crate) mod lattice_soft;
 mod deform_preview;
 pub mod dialogs_urdf;
 pub mod dialogs_view_dxf;
