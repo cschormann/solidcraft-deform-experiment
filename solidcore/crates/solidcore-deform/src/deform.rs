@@ -17,6 +17,7 @@
 pub mod bend_map;
 pub mod brep;
 pub mod law;
+pub(crate) mod smooth;
 mod straight;
 pub mod surface_map;
 pub mod taper_map;

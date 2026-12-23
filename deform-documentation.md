@@ -347,3 +347,13 @@ times the bend radius.
 **A sketch cannot be placed on a deformed face**
 Sketches need a flat face. Many faces are curved after a deformation. The flat end faces of a twisted
 or tapered body usually stay flat if the axis is not tilted.
+
+**A fillet, chamfer or shell fails after a deformation**
+Fillets and chamfers usually work after a deformation, also at the foot of a round boss and at the rim
+of a hole. These can still fail:
+
+- edges of a boss that hangs over the side of a plate
+- a large fillet that runs into a hole or another edge
+- a shell, most often after a bend
+
+Try a smaller radius, or put the fillet or shell before the deformation in the History.

@@ -217,6 +217,36 @@ are moved in the view. Sketch curves can bend the lattice first.
   out; the kernel refuses that. The kernel's shape can take many seconds and is made only on OK or
   with *Update exact shape*.
 
+## Fillets and other features after a deform
+
+A deform refits the faces it cannot keep exact. The refit used to keep the source's quarter circles,
+whose joints are only smooth to the first derivative, and closed faces met only approximately at their
+seam. Fillets and chamfers failed at those places. Now (`deform/smooth.rs` and `deform/brep.rs` in
+`solidcore-deform`):
+
+- Round faces and edges get an evenly running, smooth spline (within 1e-8 mm) before the deform.
+  Those the deform keeps exact are left alone, and so are deforms asked for closer than 1e-5 mm.
+- Closed faces and edges are refitted as closed, so the seam is smooth.
+- Fits go down to 5e-7 mm while that takes at most 96 samples per direction; beyond that the asked
+  tolerance rules, as before.
+
+`SC_DEFORM_SMOOTH=0` turns the first point off, for comparing. The test is
+`solidcore-ops/tests/fillet_after_deform.rs`; its ignored test `matrix` prints nine bodies against eight
+deforms (`ONLY=<body>` for some of them).
+
+Still refused at times:
+
+- **Bosses that hang over the plate's side**, whose foot is an open arc: often refused. The kernel
+  refuses many of these after its own uneven scale too, so part of the cause is outside the deform.
+- **A boss centred on the plate's side face after a 20 degree twist**: small fillets and the chamfer
+  worked before this change and are refused now. A shell of a partly rounded square boss after a twist
+  about X is the other such case found.
+- **Shells**: after a bend (`LoopGapUncertified`), of overhanging bosses, and of the app's Sample Plate
+  after most deforms (only the 20 degree twist and the lattice worked).
+- **Large fillets that run into something else**: on the Sample Plate a fillet at the boss's foot that
+  reaches the holes (12 to 14 mm) works on the plain part, but mostly not after a deform. Up to 10 mm
+  worked after each of the deforms tried.
+
 ## Known issues, for later
 
 Recorded, not being worked on.
