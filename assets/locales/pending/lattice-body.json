@@ -15,7 +15,6 @@
     "ui.lattice.redo": "Redo",
     "ui.lattice.exact": "Update exact shape",
     "ui.lattice.folds": "Where it is red the shape folds over itself, which cannot be built. Move those points back or bend the curves less.",
-    "ui.lattice.move_points": "Move a point of the lattice or bend a guide curve",
     "ui.lattice.scale_axis": "Scale along {axis}",
     "ui.lattice.scale_all": "Scale",
     "ui.lattice.soft": "Soft selection",

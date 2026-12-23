@@ -230,7 +230,7 @@ impl LatticeBody {
     }
 
     /// Puts the picked points, or all of them, back to where they rest.
-    fn reset(&mut self, all: bool) {
+    pub(crate) fn reset(&mut self, all: bool) {
         for (i, m) in self.moves.iter_mut().enumerate() {
             if all || self.picked.contains(&i) {
                 *m = [0.0; 3];
@@ -583,9 +583,8 @@ pub fn commands(app: &SolveApp, k: &LatticeBody, inputs: &[SelInput]) -> Result<
     if bodies.is_empty() {
         return Err(tr!(app, "ui.deform_body.pick_bodies").into());
     }
-    if !k.shapes() {
-        return Err(tr!(app, "ui.lattice.move_points").into());
-    }
+    // Nothing moved or bent is fine too, as a zero Move is: a reset lattice leaves the bodies as they
+    // are and keeps its place in the timeline.
     let [_, ny, nz] = k.counts;
     let moves: Vec<Value> = k
         .moves

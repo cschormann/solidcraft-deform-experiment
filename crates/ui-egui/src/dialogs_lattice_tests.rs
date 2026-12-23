@@ -38,7 +38,7 @@ fn the_lattice_fits_the_body() {
     let mut h = open();
     let k = lattice(&mut h);
     assert_eq!((k.counts, k.click, k.moves.len()), ([11, 8, 6], 0, 528));
-    assert!(dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).is_err(), "nothing moved, nothing to do");
+    assert!(dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).is_ok(), "a lattice may leave the body as it is");
 }
 
 /// A click picks a point, Shift adds one, a click beside them lets go; a box takes the points in it,
@@ -333,4 +333,43 @@ fn guide_curves_are_listed() {
     let k = lattice(&mut h);
     assert_eq!((k.curves.len(), k.curves[0].parent), (1, None));
     assert_eq!(h.app.dialog.as_ref().unwrap().inputs[1].items.len(), 1);
+}
+
+/// A lattice that later features build on can be reset and kept: OK takes it, the body is as it was
+/// before the lattice, and the later features still work.
+#[test]
+fn a_reset_lattice_can_be_kept() {
+    for curves in [false, true] {
+        let (mut h, _) = guided();
+        if curves {
+            lattice(&mut h).curves[0].pivots[0].amount = 30.0;
+        } else {
+            lattice(&mut h).moves[3][2] = 1.0;
+        }
+        h.frames(3);
+        let made = params(&h);
+        h.app.dialog = None;
+        h.app.run("body.lattice", made).unwrap();
+        let id = h.app.session.doc.features.last().unwrap().id;
+        h.app.run("solid.box", json!({"corner": [0, -5, -2], "length": 5, "width": 5, "height": 2, "operation": "cut"})).unwrap();
+        h.app.dialog = dialogs::for_feature(&h.app, id, None);
+        h.frames(3);
+        let k = lattice(&mut h);
+        assert!(k.shapes());
+        k.reset(true);
+        for c in &mut k.curves {
+            c.pivots.iter_mut().for_each(|p| p.amount = 0.0);
+        }
+        h.frames(3);
+        assert!(!lattice(&mut h).shapes());
+        h.step(&json!({"click": {"handle": "dialog:OK"}})).unwrap();
+        h.frames(20);
+        assert!(h.app.dialog.is_none(), "OK closes the dialog, curves {curves}: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let s = &h.app.session;
+        assert_eq!(s.doc.features.len(), 4);
+        let broken: Vec<_> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
+        assert!(broken.is_empty(), "{broken:?}");
+        let v = solidcraft_kernel::measure(&s.model.state().body("Bar").unwrap().body).unwrap().volume;
+        assert!((v - 2350.0).abs() < 1e-6, "the box less the cut: {v}");
+    }
 }

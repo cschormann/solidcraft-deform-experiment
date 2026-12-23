@@ -279,7 +279,7 @@ no axis.
 |---|---|
 | **Undo**, **Redo** | Go back and forward through the changes in this dialog. There are no keys for them yet. |
 | **Points along X, Y, Z** | The number of points in each direction, 4 to 16. More points give finer control, fewer give broader shapes. The shape is kept as closely as the new lattice allows. |
-| **Reset selected**, **Reset all** | Put the points back where they started. |
+| **Reset selected**, **Reset all** | Put the points back where they started. **OK** still works after that: the feature stays in the timeline and leaves the body as it was. |
 | **Soft selection** | The points around the selected ones follow in part, less the farther away they are. They turn from blue to orange: pale where they follow a little, strong where they follow a lot. With this on, a single point can also be turned and scaled. |
 | **Measured in** | Whether the influence counts lattice **Steps** or **Distance** in mm. |
 | **Influence** | How far it reaches. |
