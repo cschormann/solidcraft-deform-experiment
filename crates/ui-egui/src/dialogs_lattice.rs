@@ -22,7 +22,7 @@ use crate::dialogs::{Kind, shown_expr, tool_body::ToolBody};
 use crate::dialogs_deform_body::{bend_box, picked_bodies, round};
 use crate::lattice_curves::{self, Curve};
 use crate::lattice_soft::{DISTANCE, MOST_STEPS, STEPS, Soft, carried};
-use crate::selection::{BODIES, CURVES, SelInput};
+use crate::selection::{BODIES, SelInput};
 use crate::tool_form::{Content, Control, Field};
 
 pub(crate) const COMMAND: &str = "body.lattice";
@@ -72,6 +72,14 @@ pub struct LatticeBody {
     pub(crate) held: Option<Vec<egui::Pos2>>,
     /// When a slider last changed a pivot, in seconds.
     pub(crate) slid: f64,
+    /// The lattice is not drawn and its points cannot be picked, to work on the curves.
+    pub(crate) hide: bool,
+    /// The curve or pivot copied last ([`crate::lattice_clip`]).
+    pub(crate) copied: Option<crate::lattice_clip::Copied>,
+    /// The menu a right-click asked for, and where.
+    pub(crate) menu: Option<(egui::Pos2, crate::context_menu::Target)>,
+    /// The curve whose pivots are to be replaced by the copied ones, once that is confirmed.
+    pub(crate) replacing: Option<(usize, crate::lattice_clip::How)>,
     /// The input that was active when the rows were last shown.
     active: usize,
     /// How far each point is moved from where it rests or the curves take it, in the lattice's order ([`Grid::place`]).
@@ -111,6 +119,10 @@ impl Default for LatticeBody {
             pivot: 0,
             held: None,
             slid: f64::NEG_INFINITY,
+            hide: false,
+            copied: None,
+            menu: None,
+            replacing: None,
             active: 0,
             moves: vec![[0.0; 3]; 125],
             before_counts: None,
@@ -391,7 +403,7 @@ pub(crate) fn refresh(app: &SolveApp, k: &mut LatticeBody, inputs: &[SelInput]) 
 }
 
 pub fn start(_: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
-    (id == COMMAND).then(|| (Kind::LatticeBody(Box::default()), vec![SelInput::new("Bodies", BODIES, true), SelInput::new(lattice_curves::INPUT, CURVES, true)]))
+    (id == COMMAND).then(|| (Kind::LatticeBody(Box::default()), vec![SelInput::new("Bodies", BODIES, true), lattice_curves::input()]))
 }
 
 pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, inputs: &mut [SelInput], active: &mut usize) -> bool {
@@ -453,6 +465,9 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, input
     }
     if host.expanded("lattice_curves_section", tr!(app, "ui.lattice.curves"), true) {
         lattice_curves::rows(app, host, k, inputs);
+    } else if k.click != 2 {
+        // While the clicks pick curves the field stays in reach.
+        host.hide_picks(&[lattice_curves::INPUT]);
     }
     if host.expanded("lattice_saved_section", tr!(app, "ui.lattice.saved"), !k.saved.is_empty()) {
         enter |= saved_rows(app, host, k, inputs);
@@ -621,7 +636,7 @@ pub fn for_feature(_: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, Ma
     let index = |at: &[u32; 3]| (at[0] as usize * counts[1] + at[1] as usize) * counts[2] + at[2] as usize;
     k.saved = selections.iter().map(|LatticeSelection { name, points }| Saved { name: name.clone(), points: points.iter().map(index).collect() }).collect();
     k.curves = lattice_curves::from_doc(curves);
-    let mut guides = SelInput::new(lattice_curves::INPUT, CURVES, true);
+    let mut guides = lattice_curves::input();
     guides.items = k.curves.iter().map(Curve::pick).collect();
     let inputs = vec![input, guides];
     k.fitted = picked_bodies(&inputs);

@@ -301,9 +301,11 @@ open curves in a sketch that runs through the body. Lines, arcs and splines all 
 3. Drag a diamond to move the pivot along the curve.
 4. To make a curve follow another one, drag it onto that curve in the list. Drop it below the list to
    detach it.
+5. To reuse a pivot or a whole curve, right-click it and choose **Copy** (see below).
 
 | Setting | What it does |
 |---|---|
+| **Hide lattice** | Hides the lattice's points and lines while you work on the curves. The shape stays the same. |
 | **Curves** | Click to select, drag to attach, cross to remove. The numbers are the bends. |
 | **Pivots** | The places where the curve bends. **Add pivot** adds one, the cross removes one. |
 | **Mode** | **Curl** spreads the bend evenly from the pivot to the end of the curve. **Hinge** bends within a set width. |
@@ -325,6 +327,27 @@ change the sketch later.
 
 Where the preview is **red**, the shape folds over itself and cannot be built. Move those points back
 until the red is gone.
+
+#### Copy and paste
+
+Right-click a curve or a pivot, in the list or in the view.
+
+- A **pivot** pasted on a curve is added at the same position, or replaces the pivot that is there.
+- A **pivot** pasted on another pivot replaces its values, except its position.
+- A **curve** pasted on another curve replaces all of that curve's pivots. You are asked first, and
+  **Undo** brings them back.
+
+There are three ways to paste. The difference matters when two parts face each other, like wings:
+
+| Paste | Result on the opposite wing |
+|---|---|
+| **Paste** | The same values. A bend straight up or down looks the same on both wings, but a sideways bend or a twist goes the opposite way. |
+| **Paste Mirrored** | The mirror image, also with sideways bends and twists. |
+| **Paste Inverse** | The opposite of the mirror image: one wing up, the other down. |
+
+**Paste Mirrored** and **Paste Inverse** also work when the two curves are drawn in opposite
+directions, or when one curve runs through both wings. For that, copy a pivot and paste it on the
+same curve: it goes to the other end.
 
 ## Limits and troubleshooting
 

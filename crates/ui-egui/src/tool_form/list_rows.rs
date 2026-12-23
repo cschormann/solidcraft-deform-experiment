@@ -38,6 +38,8 @@ pub(super) fn show(ui: &mut egui::Ui, id: &str, rows: &[ListRow], remove: &str, 
             act = Some(ListAct::Remove(i));
         } else if out.clicked {
             act = Some(ListAct::Pick(i));
+        } else if let Some(at) = out.secondary {
+            act = Some(ListAct::Menu(i, at.into()));
         }
         let Some(resp) = out.resp.filter(|_| loose.is_some()) else { continue };
         if resp.drag_started() {

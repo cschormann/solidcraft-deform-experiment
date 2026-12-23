@@ -201,6 +201,12 @@ are moved in the view. Sketch curves can bend the lattice first.
     piece's frame. The taper scales the sections before they are turned, along the frame's own axes at
     rest: length, width, height. Scales of several pivots multiply, and an attached curve is scaled
     with its parent's section. Only sliders, no handles.
+  - Copy and paste (`lattice_clip.rs`) from the lists or the view; the copy lasts as long as the
+    dialog. A direction is measured from the sketch's normal and to the left of the curve, a twist
+    round the part's own way out. So the mirror image has the direction and the twist negated;
+    Inverse negates the mirror image's turns (bend and twist). Where the other curve is drawn the
+    other way round (its far ends are the near ones), or on the same curve, the position is counted
+    from the other end and the part moves the other way.
   - A point follows the nearest place on each curve, seen along the sketch's normal. Where several
     are about as near, the lead passes over gradually, within 3 % of the box's diagonal.
   - An attached curve starts at the end nearer to its parent and rides rigidly on the parent's

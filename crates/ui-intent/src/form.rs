@@ -713,11 +713,13 @@ pub struct ListRow {
 }
 
 /// What happened in a [`Control::List`], by the rows' places.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ListAct {
     Pick(usize),
     Remove(usize),
     Under(usize, Option<usize>),
+    /// A right-click, with where on screen.
+    Menu(usize, [f32; 2]),
 }
 
 pub enum Control<'a> {

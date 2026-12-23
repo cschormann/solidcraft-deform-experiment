@@ -16,7 +16,8 @@ use crate::SolveApp;
 use crate::dialogs::tool_body::ToolBody;
 use crate::dialogs_lattice::{Grid, LatticeBody, options};
 use crate::gizmo;
-use crate::selection::SelInput;
+use crate::context_menu::Target;
+use crate::selection::{CURVES, SelInput};
 use crate::tool_form::{Content, Control, Field};
 use crate::ui_kit::BackingTooltipExt as _;
 use crate::viewport::Proj;
@@ -54,9 +55,20 @@ impl Curve {
         Sel::SketchCurve { id: self.id.clone(), sketch: Some(self.sketch) }
     }
 
-    fn plain(&self) -> bool {
+    /// The same sketch curve, whatever is done with it.
+    pub fn same(&self, other: &Curve) -> bool {
+        self.id == other.id && self.sketch == other.sketch
+    }
+
+    /// As it was picked: one flat pivot in the middle.
+    pub fn plain(&self) -> bool {
         self.pivots == [pivot(0.5)]
     }
+}
+
+/// The field the curves are picked into. It shows in its own section, not with the bodies.
+pub(crate) fn input() -> SelInput {
+    SelInput::new(INPUT, CURVES, true).follows_control()
 }
 
 pub(crate) fn from_doc(curves: &[LatticeCurve]) -> Vec<Curve> {
@@ -224,6 +236,7 @@ fn short(p: &LatticePivot) -> String {
 }
 
 pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, inputs: &mut [SelInput]) {
+    host.show([Field::toggle("lattice_hide", tr!(app, "ui.lattice.hide"), &mut k.hide).reveals(&[INPUT])]);
     if k.curves.is_empty() {
         host.show([Field::content("lattice_no_curves", Content::Note(tr!(app, "ui.lattice.no_curves")))]);
         return;
@@ -272,6 +285,10 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody
                 k.show_curve(Some(i));
             }
         }
+        Some(ListAct::Menu(row, p)) => {
+            k.menu = at(row).map(|curve| (p.into(), Target::LatticeCurve { curve }));
+            host.request_repaint();
+        }
         None => {}
     }
     if order.len() > 1 {
@@ -299,6 +316,10 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody
     ]);
     match act {
         Some(ListAct::Pick(j)) => k.pivot = j,
+        Some(ListAct::Menu(pivot, p)) => {
+            k.menu = Some((p.into(), Target::LatticePivot { curve: i, pivot }));
+            host.request_repaint();
+        }
         Some(ListAct::Remove(j)) if j < k.curves[i].pivots.len() => {
             k.record(inputs);
             k.curves[i].pivots.remove(j);
@@ -596,6 +617,10 @@ pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, p
             && (r.clicked() || r.drag_started())
         {
             k.pivot = j;
+        }
+        if let (Grip::Pivot(pivot), true, Some(p)) = (grip, r.secondary_clicked(), r.interact_pointer_pos()) {
+            k.menu = Some((p, Target::LatticePivot { curve: i, pivot }));
+            ui.ctx().request_repaint();
         }
         if on && let Some(p) = r.interact_pointer_pos() {
             dragged = true;

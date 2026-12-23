@@ -124,6 +124,7 @@ pub mod dialogs_tspline;
 pub mod dialogs_deform_body;
 pub(crate) mod deform_handles;
 pub mod dialogs_lattice;
+pub(crate) mod lattice_clip;
 pub(crate) mod lattice_curves;
 pub(crate) mod lattice_handles;
 mod lattice_preview;
@@ -6814,6 +6815,7 @@ impl SolveApp {
         // Refresh persistent chrome before the host's early confirmation pair.
         self.viewport.host_windows = ui_kit::Container::host_window_regions(ui.ctx());
         viewport::refresh_layout(self, ui.ctx());
+        lattice_clip::show(self, ui.ctx());
         // Before the dialog: a click on the view's OK or Cancel is for this frame's dialog.
         if self.view_windows.child_tool_owner(self.docs.current_tab()).is_none() {
             view_confirm::show(self, ui.ctx());

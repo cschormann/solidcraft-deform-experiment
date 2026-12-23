@@ -186,6 +186,15 @@ pub enum Target {
     LoftOutline,
     /// The cage of the T-spline Surface being edited: Split in Four, Finish, Cancel (#446).
     TsplineCage,
+    /// A guide curve of the Lattice Body dialog: Copy and Paste (deform fork).
+    LatticeCurve {
+        curve: usize,
+    },
+    /// A pivot of such a curve.
+    LatticePivot {
+        curve: usize,
+        pivot: usize,
+    },
     /// A component's Bodies, Sketches or Construction folder, under the design (`scope` `c0`)
     /// or a placement (`o:<path>`).
     Folder {
@@ -880,6 +889,7 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
         Target::FrameTubes => crate::dialogs_frame::menu_items(app),
         Target::LoftOutline => crate::loft_handles::menu_items(app),
         Target::TsplineCage => crate::tspline_edit::menu_items(app),
+        Target::LatticeCurve { .. } | Target::LatticePivot { .. } => crate::lattice_clip::menu_items(app, target),
         Target::Joint { id } => joint_items(app, *id),
         Target::JointOrigin { name } => joint_origin_items(app, name),
         Target::Link { index } => link_items(app, *index),
@@ -4009,6 +4019,7 @@ pub fn check_target(app: &SolveApp, target: &Target) -> Result<(), String> {
         Target::ViewToSheet { .. } => crate::drawing_sheet_page::selected_drawing_view(app).is_some(),
         Target::LoftOutline => crate::loft_handles::menu_valid(app),
         Target::TsplineCage => crate::tspline_edit::active(app),
+        Target::LatticeCurve { .. } | Target::LatticePivot { .. } => crate::lattice_clip::menu_valid(app, target),
     };
     if found {
         return Ok(());

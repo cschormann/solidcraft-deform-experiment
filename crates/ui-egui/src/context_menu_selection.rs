@@ -72,6 +72,7 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, _bodies: &[String]
             crate::dialogs_frame::remove_picked(app);
         }
         "ui.loftAddConnector" => crate::loft_handles::add_from_menu(app),
+        id @ ("ui.latticeCopy" | "ui.latticePaste" | "ui.latticePasteMirrored" | "ui.latticePasteInverse") => crate::lattice_clip::run(app, id),
         "ui.tsplineSplit" => crate::tspline_edit::split(app),
         "ui.tsplineMerge" => crate::tspline_edit::merge(app),
         "ui.tsplineFinish" => crate::tspline_edit::finish(app),

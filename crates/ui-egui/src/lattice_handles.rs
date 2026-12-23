@@ -68,7 +68,8 @@ pub(crate) fn hit(app: &SolveApp, proj: &Proj, pos: Pos2) -> Option<usize> {
     let d = app.dialog.as_ref()?;
     let k = lattice(d)?;
     let g = grid(app, k, &d.inputs)?;
-    at(proj, k, &g, &shape(app, k, &g).base, pos).or_else(|| lattice_curves::hit(app, proj, k, &g, pos).map(|i| CURVE + i))
+    let point = if k.hide { None } else { at(proj, k, &g, &shape(app, k, &g).base, pos) };
+    point.or_else(|| lattice_curves::hit(app, proj, k, &g, pos).map(|i| CURVE + i))
 }
 
 fn at(proj: &Proj, k: &LatticeBody, g: &Grid, base: &[Vec3], pos: Pos2) -> Option<usize> {
@@ -87,7 +88,7 @@ fn at(proj: &Proj, k: &LatticeBody, g: &Grid, base: &[Vec3], pos: Pos2) -> Optio
 /// The points a box or lasso takes.
 pub(crate) fn boxed(app: &SolveApp, proj: &Proj, takes: impl Fn(Pos2) -> bool) -> Vec<usize> {
     let Some(d) = app.dialog.as_ref() else { return Vec::new() };
-    let Some((k, g)) = lattice(d).and_then(|k| Some((k, grid(app, k, &d.inputs)?))) else { return Vec::new() };
+    let Some((k, g)) = lattice(d).and_then(|k| Some((k, grid(app, k, &d.inputs)?))).filter(|(k, _)| !k.hide) else { return Vec::new() };
     positions(k, &shape(app, k, &g).base).iter().enumerate().filter(|(_, p)| proj.to_screen(**p).is_some_and(&takes)).map(|(i, _)| i).collect()
 }
 
@@ -112,6 +113,9 @@ pub(crate) fn apply_picks(app: &mut SolveApp, points: Vec<usize>, add: bool, tog
 }
 
 fn triad(k: &LatticeBody, base: &[Vec3]) -> Option<Triad> {
+    if k.hide {
+        return None;
+    }
     let all = positions(k, base);
     let picked: Vec<Vec3> = k.picked.iter().filter_map(|i| all.get(*i).copied()).collect();
     let n = picked.len();
@@ -169,7 +173,9 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painte
     let Some(g) = grid(app, k, &d.inputs).filter(|g| g.counts == k.counts) else { return };
     let base = shape(app, k, &g);
     let base = &base.base[..];
-    draw(painter, proj, k, &g, base, hover);
+    if !k.hide {
+        draw(painter, proj, k, &g, base, hover);
+    }
     let inputs = &d.inputs;
     lattice_curves::show(app, ui, painter, proj, k, inputs, &g, hover.and_then(|h| h.checked_sub(CURVE)));
     if k.click != 0 {

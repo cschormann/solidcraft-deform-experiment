@@ -13439,6 +13439,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                 // A section's outline in a loft dialog: its Add Connector menu (#16528).
             } else if crate::tspline_edit::open_menu(app, p) {
                 // The T-spline cage editor: its menu, on the hovered point, line or square.
+            } else if crate::lattice_clip::open_menu(app, &proj, p) {
+                // A guide curve of the Lattice Body dialog: Copy and Paste (deform fork).
             } else if app.preferences.right_click_confirms {
                 crate::dialogs::right_click(app);
             }

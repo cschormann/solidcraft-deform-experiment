@@ -1,10 +1,12 @@
 //! Lattice Body's dialog (deform fork): points picked and dragged in the view, Undo and Redo, another
 //! number of points, the fast preview with its folds, and the feature it makes and opens again.
+use crate::context_menu::Target;
 use crate::dialogs::{self, Dialog, Kind};
 use crate::dialogs_lattice::LatticeBody;
 use crate::scenario::Harness;
 use serde_json::{Value, json};
 use solidcraft_engine::Sel;
+use solidcraft_engine::doc::LatticePivot;
 
 /// A 40 x 20 x 10 block, its Lattice Body dialog open on it, seen from the corner.
 fn open() -> Harness {
@@ -337,6 +339,67 @@ fn guide_curves_are_listed() {
     let k = lattice(&mut h);
     assert_eq!((k.curves.len(), k.curves[0].parent), (1, None));
     assert_eq!(h.app.dialog.as_ref().unwrap().inputs[1].items.len(), 1);
+}
+
+/// The menu on a pivot and on a curve: a pivot is added or takes another's values, a curve's pivots
+/// are replaced once that is confirmed, and Undo brings them back. Hiding the lattice keeps clicks
+/// off its points.
+#[test]
+fn pivots_are_copied_and_the_lattice_hides() {
+    let (mut h, _) = guided();
+    let p = LatticePivot { amount: 60.0, direction: 30.0, twist: 20.0, ..LatticePivot::new(0.2) };
+    lattice(&mut h).curves[0].pivots = vec![p.clone()];
+    h.frames(3);
+    let pick = |h: &mut Harness, target: Target, id: &str| {
+        lattice(h).menu = Some((egui::pos2(400.0, 300.0), target.clone()));
+        h.frames(2);
+        assert_eq!((h.app.menu.target.clone(), h.app.viewport.context_menu.is_some()), (target.clone(), true));
+        let item = crate::context_menu::items(&h.app, &target).into_iter().find(|i| i.id == id).unwrap();
+        crate::context_menu::close(&mut h.app);
+        crate::context_menu::run_item(&mut h.app, &item, egui::Pos2::ZERO);
+        h.frames(2);
+        item.enabled
+    };
+    lattice(&mut h).menu = Some((egui::pos2(400.0, 300.0), Target::LatticeCurve { curve: 0 }));
+    h.frames(3);
+    h.step(&json!({"key": "Escape"})).unwrap();
+    h.frames(3);
+    assert!(h.app.viewport.context_menu.is_none() && h.app.dialog.is_some(), "Esc closes the menu, not the dialog");
+    let (one, two) = (Target::LatticeCurve { curve: 0 }, Target::LatticeCurve { curve: 1 });
+    assert!(!pick(&mut h, two.clone(), "ui.latticePaste"), "nothing is copied yet");
+    pick(&mut h, Target::LatticePivot { curve: 0, pivot: 0 }, "ui.latticeCopy");
+    assert!(pick(&mut h, two.clone(), "ui.latticePaste"));
+    let k = lattice(&mut h);
+    assert_eq!((k.curve, k.pivot, k.curves[1].pivots.len()), (Some(1), 1, 2));
+    assert_eq!(k.curves[1].pivots[1], p);
+    pick(&mut h, Target::LatticePivot { curve: 1, pivot: 0 }, "ui.latticePaste");
+    assert_eq!(lattice(&mut h).curves[1].pivots[0], LatticePivot { at: 0.5, ..p.clone() });
+
+    pick(&mut h, one.clone(), "ui.latticeCopy");
+    assert!(!pick(&mut h, one, "ui.latticePaste"), "not on itself");
+    let before = lattice(&mut h).curves.clone();
+    for (key, len) in [("Escape", 2), ("Enter", 1)] {
+        pick(&mut h, two.clone(), "ui.latticePaste");
+        assert!(lattice(&mut h).replacing.is_some() && lattice(&mut h).curves == before, "it asks first");
+        h.step(&json!({"key": key})).unwrap();
+        h.frames(3);
+        assert!(h.app.dialog.is_some(), "{key} answers the question, not the dialog");
+        let k = lattice(&mut h);
+        assert_eq!((k.replacing, k.curves[1].pivots.len()), (None, len), "{key}");
+    }
+    assert_eq!(lattice(&mut h).curves[1].pivots, [p]);
+    let d = h.app.dialog.as_mut().unwrap();
+    let Kind::LatticeBody(k) = &mut d.kind else { panic!() };
+    k.step(&mut d.inputs, true);
+    assert_eq!(k.curves, before);
+
+    lattice(&mut h).click = 0;
+    h.frames(3);
+    let corner = at("lattice:0");
+    lattice(&mut h).hide = true;
+    h.frames(3);
+    h.step(&json!({"click": [corner.x, corner.y]})).unwrap();
+    assert!(lattice(&mut h).picked.is_empty());
 }
 
 /// A lattice that later features build on can be reset and kept: OK takes it, the body is as it was
