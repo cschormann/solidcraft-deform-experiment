@@ -153,7 +153,7 @@ impl LatticeBody {
 
     /// Whether anything changes the bodies: a moved point or a bent curve.
     pub(crate) fn shapes(&self) -> bool {
-        self.moved() || self.curves.iter().flat_map(|c| &c.pivots).any(|p| p.amount != 0.0)
+        self.moved() || self.curves.iter().flat_map(|c| &c.pivots).any(|p| !p.idle())
     }
 
     /// Shows a curve with its grips in place of the picked points' gizmo, or none.

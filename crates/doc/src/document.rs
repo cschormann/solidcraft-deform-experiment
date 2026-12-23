@@ -1091,6 +1091,16 @@ pub struct LatticePivot {
     pub at: f64,
     /// The whole turn, in degrees.
     pub amount: f64,
+    /// How far the part is twisted round the curve in all, in degrees.
+    #[serde(default, skip_serializing_if = "LatticePivot::no_twist")]
+    pub twist: f64,
+    /// The scale the part reaches at its end, or past a hinge, in the directions of `scaled`.
+    #[serde(default = "LatticePivot::full_size", skip_serializing_if = "LatticePivot::is_full_size")]
+    pub scale: f64,
+    /// What `scale` changes: the length along the curve, the width sideways in the sketch's plane
+    /// and the height up from it, as they are at rest.
+    #[serde(default = "LatticePivot::across", skip_serializing_if = "LatticePivot::is_across")]
+    pub scaled: [bool; 3],
     /// Which way it bends, in degrees: 0 up from the sketch's plane, 90 sideways in it.
     #[serde(default)]
     pub direction: f64,
@@ -1100,6 +1110,43 @@ pub struct LatticePivot {
     /// It turns the part towards the curve's start. Without effect on an attached curve.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub to_start: bool,
+}
+
+impl LatticePivot {
+    /// A pivot at `at` that changes nothing yet.
+    pub fn new(at: f64) -> Self {
+        Self { at, amount: 0.0, twist: 0.0, scale: 1.0, scaled: Self::across(), direction: 0.0, hinge: None, to_start: false }
+    }
+
+    /// The scale it reaches along the curve, sideways and up.
+    pub fn scales(&self) -> [f64; 3] {
+        self.scaled.map(|on| if on { self.scale } else { 1.0 })
+    }
+
+    /// Whether it changes nothing.
+    pub fn idle(&self) -> bool {
+        self.amount == 0.0 && self.twist == 0.0 && self.scales() == [1.0; 3]
+    }
+
+    fn full_size() -> f64 {
+        1.0
+    }
+
+    fn across() -> [bool; 3] {
+        [false, true, true]
+    }
+
+    fn no_twist(v: &f64) -> bool {
+        *v == 0.0
+    }
+
+    fn is_full_size(v: &f64) -> bool {
+        *v == 1.0
+    }
+
+    fn is_across(v: &[bool; 3]) -> bool {
+        *v == Self::across()
+    }
 }
 
 /// Points of a [`FeatureKind::LatticeBody`] kept under a name, by their places as in

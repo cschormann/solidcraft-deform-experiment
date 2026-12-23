@@ -197,6 +197,10 @@ are moved in the view. Sketch curves can bend the lattice first.
     it). A pivot turns the frames past it towards its direction; turns add up in the turned frames,
     like joints, so pivots with different directions combine. Sections stay rigid, and the curve
     keeps its length.
+  - A pivot can also twist and taper its part (an experiment). The twist joins the bend's turn in each
+    piece's frame. The taper scales the sections before they are turned, along the frame's own axes at
+    rest: length, width, height. Scales of several pivots multiply, and an attached curve is scaled
+    with its parent's section. Only sliders, no handles.
   - A point follows the nearest place on each curve, seen along the sketch's normal. Where several
     are about as near, the lead passes over gradually, within 3 % of the box's diagonal.
   - An attached curve starts at the end nearer to its parent and rides rigidly on the parent's

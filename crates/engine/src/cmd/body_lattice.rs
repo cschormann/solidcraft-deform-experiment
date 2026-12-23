@@ -21,7 +21,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.lattice", "Lattic
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(
-        "bodies: [body names]; counts: [x, y, z] (points of the lattice along X, Y and Z, 4 to 16 each; it is fitted round the bodies' box, which it follows); moves: [{at: [i, j, k], by: [x, y, z]}] (points moved from where they rest: a point's place along each direction from 0, and by how much in mm; the bodies follow the points smoothly); curves?: [{sketch, curve, parent?, pivots: [{at, amount, direction?, hinge?, to_start?}]}] (open sketch curves that bend the lattice before the moves: parent is the place in this list of the curve it rides on; a pivot sits at 0 to 1 along the curve and turns what is past it by amount degrees, up from the sketch plane at direction 0 and sideways at 90; hinge is the width in mm the turn is made in, without it the turn grows to the curve's end; to_start turns the part before it instead); selections?: [{name, points: [[i, j, k]]}] (named groups of points kept for later edits; they do not change the shape); tolerance?: length or expr (default 0.01 mm)",
+        "bodies: [body names]; counts: [x, y, z] (points of the lattice along X, Y and Z, 4 to 16 each; it is fitted round the bodies' box, which it follows); moves: [{at: [i, j, k], by: [x, y, z]}] (points moved from where they rest: a point's place along each direction from 0, and by how much in mm; the bodies follow the points smoothly); curves?: [{sketch, curve, parent?, pivots: [{at, amount, direction?, hinge?, to_start?, twist?, scale?, scaled?}]}] (open sketch curves that bend the lattice before the moves: parent is the place in this list of the curve it rides on; a pivot sits at 0 to 1 along the curve and turns what is past it by amount degrees, up from the sketch plane at direction 0 and sideways at 90; hinge is the width in mm the turn is made in, without it the turn grows to the curve's end; to_start turns the part before it instead; twist turns the part round the curve by degrees, scale 0.05 to 20 tapers it to that size, in the directions of scaled: [length along the curve, width sideways, height up], by default the last two); selections?: [{name, points: [[i, j, k]]}] (named groups of points kept for later edits; they do not change the shape); tolerance?: length or expr (default 0.01 mm)",
     )];
 
 fn lattice_body(s: &mut Session, p: &Value) -> Result<Value> {
@@ -87,6 +87,9 @@ fn curves(s: &Session, p: &Value, cmd: &str) -> Result<Vec<LatticeCurve>> {
             };
             if pivots.iter().any(|v| !(0.0..=1.0).contains(&v.at) || v.hinge.is_some_and(|w| w.is_nan() || w <= 0.0)) {
                 return Err(bad(cmd, "`curves`: a pivot's `at` is from 0 to 1, and a `hinge` wider than 0"));
+            }
+            if pivots.iter().any(|v| !(0.05..=20.0).contains(&v.scale)) {
+                return Err(bad(cmd, "`curves`: a pivot's `scale` is from 0.05 to 20"));
             }
             Ok(LatticeCurve { sketch: SketchId(sketch_id(s, c.get("sketch"), cmd, "curves.sketch")?), curve: curve.into(), parent, pivots })
         })
@@ -177,7 +180,21 @@ mod tests {
         run(&mut s, "body.lattice", p(60.0, 90.0));
         let (_, lo, hi) = measure(&s, "Bar");
         assert!(hi[1] > 20.0 && hi[2] < 2.1 && lo[2] > -2.1, "{lo:?} {hi:?}");
-        for (key, value) in [("parent", json!(1)), ("parent", json!(5)), ("curve", json!("nope")), ("pivots", json!([{"at": 2, "amount": 5}]))] {
+        run(&mut s, "edit.undo", json!({}));
+        // Twisted and tapered in height only: a quarter turn stands the wide bar on edge at its end.
+        let mut turned = p(0.0, 0.0);
+        turned["curves"][0]["pivots"][0]["twist"] = json!(90.0);
+        run(&mut s, "body.lattice", turned);
+        let (_, lo, hi) = measure(&s, "Bar");
+        assert!(hi[2] > 4.0 && lo[2] < -4.0 && (hi[0] - 60.0).abs() < 0.2, "{lo:?} {hi:?}");
+        run(&mut s, "edit.undo", json!({}));
+        let mut thin = p(0.0, 0.0);
+        thin["curves"][0]["pivots"][0]["scale"] = json!(0.5);
+        thin["curves"][0]["pivots"][0]["scaled"] = json!([false, false, true]);
+        run(&mut s, "body.lattice", thin);
+        let (v, lo, hi) = measure(&s, "Bar");
+        assert!(v < 2100.0 && v > 1900.0 && (hi[1] - lo[1] - 10.0).abs() < 0.1, "{v} {lo:?} {hi:?}");
+        for (key, value) in [("pivots", json!([{"at": 0.5, "amount": 5, "scale": 0}])), ("parent", json!(1)), ("parent", json!(5)), ("curve", json!("nope")), ("pivots", json!([{"at": 2, "amount": 5}]))] {
             let mut p = p(10.0, 0.0);
             p["curves"][1][key] = value;
             assert!(s.execute("body.lattice", &p).is_err(), "accepted {p}");

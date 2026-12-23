@@ -58,6 +58,16 @@ pub struct LatticePivotParams {
     pub at: f64,
     /// The whole turn, in degrees.
     pub amount: f64,
+    /// How far the part is twisted round the curve in all, in degrees.
+    #[serde(default)]
+    pub twist: f64,
+    /// The scale the part reaches, 0.05 to 20 (default 1). It grows along the curve as the turn does.
+    #[serde(default)]
+    pub scale: Option<f64>,
+    /// Whether `scale` changes the length along the curve, the width sideways in the sketch plane and
+    /// the height up from it (default `[false, true, true]`).
+    #[serde(default)]
+    pub scaled: Option<[bool; 3]>,
     /// Which way, in degrees: 0 up from the sketch plane, 90 sideways in it.
     #[serde(default)]
     pub direction: f64,

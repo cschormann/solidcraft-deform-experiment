@@ -42,7 +42,7 @@ pub struct Curve {
 }
 
 pub(crate) fn pivot(at: f64) -> LatticePivot {
-    LatticePivot { at, amount: 0.0, direction: 0.0, hinge: None, to_start: false }
+    LatticePivot::new(at)
 }
 
 impl Curve {
@@ -208,6 +208,21 @@ fn degrees(v: f64) -> String {
     format!("{}\u{b0}", (v * 10.0).round() / 10.0)
 }
 
+/// What a pivot does, in short: its bend, its twist and its scale, those that are used.
+fn short(p: &LatticePivot) -> String {
+    let mut out = Vec::new();
+    if p.amount != 0.0 || p.idle() {
+        out.push(degrees(p.amount));
+    }
+    if p.twist != 0.0 {
+        out.push(format!("\u{21bb} {}", degrees(p.twist)));
+    }
+    if p.scales() != [1.0; 3] {
+        out.push(format!("\u{d7} {}", p.scale));
+    }
+    out.join(" ")
+}
+
 pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, inputs: &mut [SelInput]) {
     if k.curves.is_empty() {
         host.show([Field::content("lattice_no_curves", Content::Note(tr!(app, "ui.lattice.no_curves")))]);
@@ -223,7 +238,7 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody
         .iter()
         .map(|(i, depth)| ListRow {
             label: tr!(app, "ui.lattice.curve", number = &(i + 1).to_string()),
-            detail: k.curves[*i].pivots.iter().filter(|p| p.amount != 0.0).map(|p| degrees(p.amount)).collect::<Vec<_>>().join(", "),
+            detail: k.curves[*i].pivots.iter().filter(|p| !p.idle()).map(short).collect::<Vec<_>>().join(", "),
             depth: *depth,
             selected: k.curve == Some(*i),
             faint: false,
@@ -270,7 +285,7 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody
         .enumerate()
         .map(|(j, p)| ListRow {
             label: tr!(app, "ui.lattice.pivot", number = &(j + 1).to_string()),
-            detail: format!("{}% \u{b7} {}", (p.at * 100.0).round(), degrees(p.amount)),
+            detail: format!("{}% \u{b7} {}", (p.at * 100.0).round(), short(p)),
             depth: 0,
             selected: k.pivot == j,
             faint: ignored(i, j),
@@ -295,7 +310,7 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody
         k.record(inputs);
         let pivots = &mut k.curves[i].pivots;
         // Like the one shown but still flat, a little further on.
-        let new = pivots.get(k.pivot).map_or_else(|| pivot(0.5), |p| LatticePivot { at: if p.at < 0.85 { p.at + 0.15 } else { p.at - 0.15 }, amount: 0.0, ..p.clone() });
+        let new = pivots.get(k.pivot).map_or_else(|| pivot(0.5), |p| LatticePivot { at: if p.at < 0.85 { p.at + 0.15 } else { p.at - 0.15 }, amount: 0.0, twist: 0.0, scale: 1.0, ..p.clone() });
         pivots.push(new);
         k.pivot = pivots.len() - 1;
     }
@@ -312,8 +327,8 @@ fn pivot_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, i: 
     let modes = [tr!(app, "ui.lattice.curl"), tr!(app, "ui.lattice.hinge")];
     let mut mode = usize::from(p.hinge.is_some());
     let (mut percent, mut width) = (p.at * 100.0, p.hinge.unwrap_or(length * WIDTH));
-    let mut changed = [false; 4];
-    let [a, b, c, d] = &mut changed;
+    let mut changed = [false; 6];
+    let [a, b, c, d, e, f] = &mut changed;
     let turn = |v: f64| format!("{v:.0}\u{b0}");
     let slider = |label, value, range, format, changed| Control::Slider { label, value, range, logarithmic: false, format, changed };
     host.show([Field::segments("lattice_pivot_mode", tr!(app, "ui.lattice.mode"), &mut mode, &modes, &["lattice_curl", "lattice_hinge"])]);
@@ -326,7 +341,23 @@ fn pivot_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, i: 
     if mode == 1 {
         host.show([Field::control("lattice_width", slider(tr!(app, "ui.lattice.width"), &mut width, 0.0..=length * 0.5, |v| format!("{v:.1} mm"), d))]);
     }
+    let mut size = p.scale * 100.0;
+    host.show([
+        Field::control("lattice_twist", slider(tr!(app, "ui.lattice.twist"), &mut p.twist, -360.0..=360.0, turn, e)).with_help(tr!(app, "ui.lattice.twist_help")),
+        Field::control("lattice_scale", slider(tr!(app, "ui.lattice.taper"), &mut size, 10.0..=200.0, |v| format!("{v:.0} %"), f))
+            .with_help(tr!(app, "ui.lattice.taper_help")),
+    ]);
+    let [long, wide, high] = &mut p.scaled;
+    host.show([
+        Field::toggle("lattice_scale_width", tr!(app, "ui.lattice.taper_width"), wide),
+        Field::toggle("lattice_scale_height", tr!(app, "ui.lattice.taper_height"), high),
+        Field::toggle("lattice_scale_length", tr!(app, "ui.lattice.taper_length"), long),
+    ]);
     let round = |v: f64, by: f64| (v * by).round() / by;
+    p.twist = round(p.twist, 10.0);
+    if changed[5] {
+        p.scale = round(size / 100.0, 100.0).max(0.05);
+    }
     p.amount = round(p.amount, 10.0);
     p.direction = round(p.direction, 10.0);
     if changed[1] {

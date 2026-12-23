@@ -4,7 +4,8 @@
 //! place along each direction from 0, and `by`, its displacement in millimetres), `curves` (sketch
 //! curves that bend the lattice first: each a `sketch` and `curve`, the `parent` it is attached to by
 //! its place in the list, and `pivots` with `at` from 0 to 1 along it, `amount` and `direction` in
-//! degrees, a `hinge`'s width in millimetres and `to_start`), `selections` (groups of points kept
+//! degrees, a `hinge`'s width in millimetres, `to_start`, and where they are used `twist` in degrees and
+//! `scale` with `scaled`, whether it changes the length, width and height), `selections` (groups of points kept
 //! under a `name`, their `points` given like `at`; they do not change the shape) and the refitting
 //! tolerance. Empty lists are left out. The lattice's box is not saved: it is fitted round the bodies
 //! on every evaluation.

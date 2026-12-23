@@ -291,6 +291,10 @@ fn guide_curves_bend_the_lattice() {
     assert!(!lattice(&mut h).moved(), "the points' own moves are left alone");
 
     lattice(&mut h).curves[1].parent = Some(0);
+    // Twist and taper alone shape the bodies too, and are kept.
+    let twisted = &mut lattice(&mut h).curves[1].pivots[0];
+    (twisted.twist, twisted.scale, twisted.scaled) = (25.0, 0.8, [false, true, false]);
+    assert!(!twisted.idle());
     let made = params(&h);
     assert_eq!((&made["curves"][0]["sketch"], &made["curves"][1]["parent"]), (&json!(sketch), &json!(0)));
     let mut d = h.app.dialog.take().unwrap();

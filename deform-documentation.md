@@ -307,12 +307,18 @@ open curves in a sketch that runs through the body. Lines, arcs and splines all 
 | **Curves** | Click to select, drag to attach, cross to remove. The numbers are the bends. |
 | **Pivots** | The places where the curve bends. **Add pivot** adds one, the cross removes one. |
 | **Mode** | **Curl** spreads the bend evenly from the pivot to the end of the curve. **Hinge** bends within a set width. |
-| **Amount** | How far it bends in all, in degrees. |
+| **Bend** | How far it bends in all, in degrees. |
+| **Twist** | How far the part is turned round the curve in all, in degrees. Together with a bend it makes a spiral. |
+| **Taper to** | The size the part reaches: 50 % is half as large, 200 % twice. It changes along the curve like the bend: evenly to the end with **Curl**, within the hinge width with **Hinge**. |
+| **Taper width**, **height**, **length** | What the taper changes, seen from the curve: width is sideways in the sketch plane, height is up from it, and length is along the curve. |
 | **Position** | Where the pivot is, from the start of the curve to its end. An attached curve starts where it is attached. |
 | **Direction** | Which way it bends. 0° is up from the sketch plane, 90° is sideways in it, and 180° is down. |
 | **Hinge width** | The length the hinge bends over. |
 | **Moves** | Whether the part towards the end or towards the start of the curve moves. Only for curves that are not attached. |
 | **Reset curve**, **Reset all curves** | Back to one flat pivot. |
+
+An attached curve is twisted and tapered along with the place it is attached to. Tapers of several
+pivots multiply. Twist and taper have no handles in the view, only the sliders.
 
 The curves act first, and points you have moved keep their offsets on top. The body follows if you
 change the sketch later.

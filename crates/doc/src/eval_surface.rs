@@ -249,6 +249,8 @@ pub fn lattice_guides(doc: &Document, st: &ModelState, component: u64, curves: &
                 .map(|p| kernel::services::lattice::Pivot {
                     at: p.at,
                     amount: p.amount.to_radians(),
+                    twist: p.twist.to_radians(),
+                    scale: p.scales(),
                     direction: p.direction.to_radians(),
                     hinge: p.hinge,
                     to_start: p.to_start,
