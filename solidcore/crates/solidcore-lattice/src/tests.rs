@@ -479,3 +479,21 @@ fn contracted_derivs_enclose_and_are_no_wider() {
         }
     }
 }
+
+/// Another number of points keeps the shape: the same number exactly, a finer lattice closely, and
+/// a uniform stretch exactly on any.
+#[test]
+fn a_resampled_lattice_keeps_its_shape() {
+    let mut l = LatticeMap::new([0.0; 3], [30.0, 20.0, 10.0], [3; 3], [6, 5, 4]).unwrap();
+    l.set_control_point(2, 2, 3, [l.rest_point(2, 2, 3)[0] + 1.0, 9.0, 14.0]);
+    let probes = [[3.0, 4.0, 5.0], [11.0, 9.0, 8.0], [15.0, 12.0, 10.0], [27.0, 19.0, 1.0]];
+    let far = |a: &LatticeMap, b: &LatticeMap| {
+        probes.iter().map(|p| (0..3).map(|c| (a.eval(*p)[c] - b.eval(*p)[c]).abs()).fold(0.0, f64::max)).fold(0.0, f64::max)
+    };
+    assert!(far(&l, &l.resampled([6, 5, 4]).unwrap()) < 1e-12);
+    let fine = far(&l, &l.resampled([11, 9, 7]).unwrap());
+    assert!(fine < 0.15, "{fine}");
+    let mut s = LatticeMap::new([0.0; 3], [30.0, 20.0, 10.0], [3; 3], [6, 5, 4]).unwrap();
+    s.apply(|p| [p[0] * 1.5, p[1], p[2] + 0.1 * p[0]]);
+    assert!(far(&s, &s.resampled([4, 7, 9]).unwrap()) < 1e-10);
+}

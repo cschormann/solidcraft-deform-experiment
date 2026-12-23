@@ -651,7 +651,7 @@ pub fn groups(tab: &str, panel: &str) -> &'static [CommandGroup] {
                     "solid.remove",
                 ],
             },
-            CommandGroup { label: "Deform", ids: &["body.twist", "body.taper", "body.bend"] },
+            CommandGroup { label: "Deform", ids: &["body.twist", "body.taper", "body.bend", "body.lattice"] },
             CommandGroup { label: "Specialise", ids: &["sheet.convert", "solid.dogbone", "solid.tab_slot"] },
         ],
         _ => &[],
@@ -799,7 +799,7 @@ pub const SECTIONS: &[Section] = &[
         tab: "MODEL",
         panel: "MODIFY",
         promoted: 4,
-        ids: &["solid.fillet", "solid.chamfer", "solid.shell", "solid.press_pull", "sheet.convert", "solid.tab_slot", "body.twist", "body.taper", "body.bend"],
+        ids: &["solid.fillet", "solid.chamfer", "solid.shell", "solid.press_pull", "sheet.convert", "solid.tab_slot", "body.twist", "body.taper", "body.bend", "body.lattice"],
     },
     Section {
         tab: "MODEL",

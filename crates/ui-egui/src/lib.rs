@@ -123,6 +123,9 @@ pub mod dialogs_tspline;
 /// Twist, Taper and Bend Body dialogs (deform fork prototype).
 pub mod dialogs_deform_body;
 pub(crate) mod deform_handles;
+pub mod dialogs_lattice;
+pub(crate) mod lattice_handles;
+mod lattice_preview;
 mod deform_preview;
 pub mod dialogs_urdf;
 pub mod dialogs_view_dxf;
@@ -321,6 +324,8 @@ pub use file_picker::{FilePickerFuture, FilesPickerFuture, OpenFilter};
 mod blend_arrow_tests;
 #[cfg(test)]
 mod dialogs_deform_body_tests;
+#[cfg(test)]
+mod dialogs_lattice_tests;
 #[cfg(test)]
 mod blend_dialog_tests;
 #[cfg(test)]
@@ -5091,6 +5096,10 @@ impl SolveApp {
             // (a gentle bend). Before there is a preview the pick is lit as usual.
             if matches!(d.kind, dialogs::Kind::DeformBody(_)) && self.preview.active {
                 lit.retain(|sel| !matches!(sel, solidcraft_engine::Sel::Body { name } if self.preview.replaced.contains(name)));
+            }
+            // Nor is it lit once the clicks pick the points of its lattice, blue on blue.
+            if matches!(&d.kind, dialogs::Kind::LatticeBody(k) if k.click == 0) {
+                lit.retain(|sel| !matches!(sel, solidcraft_engine::Sel::Body { .. }));
             }
             v.extend(lit);
         }

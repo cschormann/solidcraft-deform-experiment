@@ -14,7 +14,7 @@ You find them on the **Model** tab, in the **Modify** menu, under **Deform**. Ea
 feature to the History, which you can edit later like any other.
 
 Contents: [The two modes](#the-two-modes) · [Working in the view](#working-in-the-view) ·
-[Step by step](#step-by-step) · [Parameters](#parameters) ·
+[Step by step](#step-by-step) · [Parameters](#parameters) · [Lattice Body](#lattice-body) ·
 [Limits and troubleshooting](#limits-and-troubleshooting)
 
 ## The two modes
@@ -258,6 +258,33 @@ The whole body is bent, from end to end. Bend has no insets and no Ease menus.
 
 If you leave Axis distance empty, the field shows *the bodies' length* and that length is used. Clicking
 OK stores it as a fixed number, so it does not change when the body gets longer later.
+
+## Lattice Body
+
+**Lattice Body** is a fourth tool in the same menu, and newer than the other three. It puts a box of
+points around the bodies. Move the points, and the bodies follow them smoothly. It has no modes and
+no axis.
+
+1. Start **Lattice Body** and click a body. The lattice appears. To add another body, set
+   **Click selects** to **Bodies**, click it, and set it back to **Points**.
+2. Click a point. **Shift**-click adds a point, **Cmd**-click (Ctrl on Windows and Linux) adds or
+   removes one. Drag over an empty place to select every point in the box or lasso. This takes the
+   points at the back too.
+3. Drag the gizmo. Its arrows, small squares and centre ball move the points, and its rings turn
+   them. The small box past each arrow scales in that direction, and the larger box beside the gizmo
+   scales in all three. A single point can only be moved.
+4. Press **OK**. Calculating the exact shape can take several seconds, or longer on a detailed body.
+
+| Setting | What it does |
+|---|---|
+| **Undo**, **Redo** | Go back and forward through the changes in this dialog. There are no keys for them yet. |
+| **Points along X, Y, Z** | The number of points in each direction, 4 to 16. More points give finer control, fewer give broader shapes. The shape is kept as closely as the new lattice allows. |
+| **Reset selected**, **Reset all** | Put the points back where they started. |
+| **Tolerance** (Advanced) | How closely the result follows the exact shape. |
+| **Update exact shape** | Calculates the exact shape now, without closing the dialog. Until then you see a fast preview. |
+
+Where the preview is **red**, the shape folds over itself and cannot be built. Move those points back
+until the red is gone.
 
 ## Limits and troubleshooting
 

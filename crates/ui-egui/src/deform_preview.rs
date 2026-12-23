@@ -315,6 +315,9 @@ pub(crate) fn deform_mesh(map: &impl SliceMap, mesh: &Mesh, mut tri: impl FnMut(
 /// deform yet, a component placed away from the origin) and the kernel's preview serves alone.
 pub(crate) fn compute(app: &SolveApp, colors: Colors) -> Option<Built> {
     let d = app.dialog.as_ref()?;
+    if matches!(d.kind, Kind::LatticeBody(_)) {
+        return crate::lattice_preview::compute(app, colors);
+    }
     let Kind::DeformBody(k) = &d.kind else { return None };
     if let Some(path) = app.session.active_occurrence_path.as_ref() {
         // The view draws a placed component's bodies elsewhere than the model holds them.

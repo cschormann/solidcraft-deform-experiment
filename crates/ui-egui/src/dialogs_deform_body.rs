@@ -428,7 +428,7 @@ pub(crate) struct BendFrame {
 }
 
 /// The box round the bodies, as the feature works it out: from the bodies' exact shapes.
-fn bend_box(app: &SolveApp, bodies: &[String]) -> Option<(Vec3, Vec3)> {
+pub(crate) fn bend_box(app: &SolveApp, bodies: &[String]) -> Option<(Vec3, Vec3)> {
     if bodies.is_empty() {
         return None;
     }

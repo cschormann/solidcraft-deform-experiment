@@ -434,6 +434,11 @@ pub(super) fn fixtures() -> Vec<(&'static str, Value)> {
             json!({"type": "taper_body", "bodies": ["B"], "axis": {"type": "model", "geo": {"type": "edge", "at": o}},
                 "start": "taper.start", "length": "taper.length", "scale": "taper.scale", "tolerance": "taper.tolerance"}),
         ),
+        (
+            "lattice_body",
+            json!({"type": "lattice_body", "bodies": ["B"], "counts": [4, 5, 6], "moves": [{"at": [0, 1, 2], "by": [1.0, 2.0, 3.0]}],
+                "tolerance": "lattice.tolerance"}),
+        ),
         ("unstitch", json!({"type": "unstitch", "body": "B"})),
         ("reverse_normal", json!({"type": "reverse_normal", "body": "B"})),
         ("surface_untrim", json!({"type": "surface_untrim", "face": {"body": "B", "point": o}, "holes": [o], "outer": true})),

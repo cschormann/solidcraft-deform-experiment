@@ -36,6 +36,7 @@ pub use solidcore_ops::ray_spline;
 pub use solidcore_ops::ray_tensor;
 pub use solidcore_ops::taper;
 pub use solidcore_ops::twist;
+pub use solidcore_ops::lattice;
 /// Bounded ray proofs against a record's faces (forms picking).
 pub use solidcore_tess::ray;
 /// The record's geometry evaluated: curve and surface evaluation, exact NURBS forms, normal sections.

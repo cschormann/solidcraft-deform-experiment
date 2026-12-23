@@ -1,0 +1,179 @@
+//! Lattice Body's dialog (deform fork): points picked and dragged in the view, Undo and Redo, another
+//! number of points, the fast preview with its folds, and the feature it makes and opens again.
+use crate::dialogs::{self, Dialog, Kind};
+use crate::dialogs_lattice::LatticeBody;
+use crate::scenario::Harness;
+use serde_json::{Value, json};
+use solidcraft_engine::Sel;
+
+/// A 40 x 20 x 10 block, its Lattice Body dialog open on it, seen from the corner.
+fn open() -> Harness {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"corner": [0, 0, 0], "length": 40, "width": 20, "height": 10, "body_name": "Block"})).unwrap();
+    let mut d = Dialog::for_command(&h.app, "body.lattice").expect("a dialog");
+    d.inputs[0].items = vec![Sel::Body { name: "Block".into() }];
+    h.app.dialog = Some(d);
+    h.frames(6);
+    h
+}
+
+fn lattice(h: &mut Harness) -> &mut LatticeBody {
+    match &mut h.app.dialog.as_mut().expect("open").kind {
+        Kind::LatticeBody(k) => k,
+        k => panic!("{k:?}"),
+    }
+}
+
+fn at(name: &str) -> egui::Pos2 {
+    crate::scenario::handle_at(name).unwrap_or_else(|| panic!("no {name}"))
+}
+
+fn params(h: &Harness) -> Value {
+    dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap()[0].1.clone()
+}
+
+/// The longest side gets the most points, and the clicks go to the points once a body is picked.
+#[test]
+fn the_lattice_fits_the_body() {
+    let mut h = open();
+    let k = lattice(&mut h);
+    assert_eq!((k.counts, k.click, k.moves.len()), ([11, 8, 6], 0, 528));
+    assert!(dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).is_err(), "nothing moved, nothing to do");
+}
+
+/// A click picks a point, Shift adds one, a click beside them lets go; a box takes the points in it,
+/// and the arrow moves them as one change that Undo takes back and Redo makes again.
+#[test]
+fn points_are_picked_and_dragged() {
+    let mut h = open();
+    let corner = 10 * 8 * 6 + 5;
+    h.step(&json!({"click": {"handle": format!("lattice:{corner}")}})).unwrap();
+    assert_eq!(lattice(&mut h).picked.iter().copied().collect::<Vec<_>>(), [corner]);
+    h.step(&json!({"click": {"handle": "lattice:5"}, "shift": true})).unwrap();
+    assert_eq!(lattice(&mut h).picked.len(), 2);
+    // Beside the lattice, and across it.
+    let ends: Vec<egui::Pos2> = (0..528).map(|i| at(&format!("lattice:{i}"))).collect();
+    let r = egui::Rect::from_points(&ends).expand(12.0);
+    let (a, b) = (r.left_top(), r.right_bottom());
+    h.step(&json!({"click": [a.x, a.y]})).unwrap();
+    assert!(lattice(&mut h).picked.is_empty());
+    h.step(&json!({"drag": [[a.x, a.y], [b.x, b.y]]})).unwrap();
+    assert_eq!(lattice(&mut h).picked.len(), 528, "the box holds them all");
+
+    h.step(&json!({"click": [a.x, a.y]})).unwrap();
+    h.step(&json!({"click": {"handle": format!("lattice:{corner}")}})).unwrap();
+    h.frames(3);
+    let from = at("move_z");
+    h.step(&json!({"drag": [[from.x, from.y], [from.x, from.y - 40.0]]})).unwrap();
+    h.frames(3);
+    let up = lattice(&mut h).moves[corner];
+    assert!(up[2] > 0.5 && up[0] == 0.0 && up[1] == 0.0, "{up:?}");
+    let p = params(&h);
+    assert_eq!((&p["counts"], &p["moves"]), (&json!([11, 8, 6]), &json!([{"at": [10, 0, 5], "by": up}])));
+
+    let mut d = h.app.dialog.take().unwrap();
+    let Kind::LatticeBody(k) = &mut d.kind else { panic!() };
+    k.step(&mut d.inputs, true);
+    assert!(!k.moved());
+    k.step(&mut d.inputs, true);
+    assert!(!k.moved() && k.counts == [11, 8, 6], "nothing before that");
+    k.step(&mut d.inputs, false);
+    assert_eq!(k.moves[corner], up);
+}
+
+/// With Shift held a click picks a point the gizmo covers; without it the gizmo has the press. The
+/// key is held throughout, as by a hand: a scenario's own click lets go of it before the press.
+#[test]
+fn shift_picks_through_the_gizmo() {
+    let mut h = open();
+    let first = 5 * 48 + 3 * 6 + 5;
+    lattice(&mut h).picked.insert(first);
+    h.frames(3);
+    let (from, to) = (at("move_ball"), at("move_x"));
+    // A point beside the red arrow's shaft, where the arrow takes a press.
+    let along = |p: egui::Pos2| {
+        let t = ((p - from).dot(to - from) / (to - from).length_sq()).clamp(0.3, 0.9);
+        p.distance(from + (to - from) * t)
+    };
+    let (i, p) = (0..528)
+        .filter(|i| *i != first)
+        .map(|i| (i, at(&format!("lattice:{i}"))))
+        .min_by(|a, b| along(a.1).total_cmp(&along(b.1)))
+        .unwrap();
+    let on = from + (to - from) * ((p - from).dot(to - from) / (to - from).length_sq()).clamp(0.3, 0.9);
+    assert!(on.distance(p) < 4.0, "no point near the arrow: {}", on.distance(p));
+    for shift in [false, true] {
+        let m = egui::Modifiers { shift, ..Default::default() };
+        let button = |pressed| egui::Event::PointerButton { pos: on, button: egui::PointerButton::Primary, pressed, modifiers: m };
+        for events in [vec![egui::Event::PointerMoved(on)], vec![], vec![button(true)], vec![button(false)], vec![]] {
+            h.frame_with_modifiers(events, m);
+        }
+        let k = lattice(&mut h);
+        assert_eq!((k.picked.len(), k.moved()), (if shift { 2 } else { 1 }, false), "shift {shift}, point {i}");
+        assert!(k.picked.contains(&first));
+    }
+}
+
+/// The gizmo's squares scale the picked points about their middle.
+#[test]
+fn the_squares_scale() {
+    let mut h = open();
+    let ends = [0, 10 * 8 * 6];
+    lattice(&mut h).picked.extend(ends);
+    h.frames(3);
+    let from = at("lattice:scale_all");
+    h.step(&json!({"drag": [[from.x, from.y], [from.x + 60.0, from.y + 60.0]]})).unwrap();
+    h.frames(2);
+    let k = lattice(&mut h);
+    let (a, b) = (k.moves[0], k.moves[480]);
+    assert!(a[0] < -2.0 && b[0] > 2.0 && (a[0] + b[0]).abs() < 1e-5, "{a:?} {b:?}");
+}
+
+/// Another number of points keeps the shape, and going back gives the points as they were.
+#[test]
+fn another_number_of_points_keeps_the_shape() {
+    use crate::dialogs_lattice::refresh;
+    let mut h = open();
+    lattice(&mut h).moves[5 * 48 + 4 * 6 + 5] = [0.0, 0.0, 6.0];
+    let before = lattice(&mut h).moves.clone();
+    let mut d = h.app.dialog.take().unwrap();
+    let Kind::LatticeBody(k) = &mut d.kind else { panic!() };
+    let to = |k: &mut LatticeBody, n: [usize; 3]| {
+        k.type_counts(n);
+        refresh(&h.app, k, &d.inputs);
+    };
+    to(k, [5, 8, 6]);
+    assert_eq!((k.counts, k.moves.len()), ([5, 8, 6], 240));
+    assert!(k.moves.iter().any(|m| m[2] > 0.5), "the bump is still there");
+    to(k, [11, 8, 6]);
+    assert_eq!(k.moves, before);
+}
+
+/// Pulled inside out the preview says so, and the kernel does not work until it is asked.
+#[test]
+fn the_preview_shows_folds_and_waits_for_the_kernel() {
+    let mut h = open();
+    lattice(&mut h).moves[5 * 48 + 4 * 6 + 5] = [0.0, 0.0, 3.0];
+    h.frames(40);
+    assert!(h.app.preview.active && !h.app.preview.busy && !crate::lattice_preview::folds());
+    assert!(h.app.preview.answer().is_none(), "only the fast preview");
+    lattice(&mut h).moves[5 * 48 + 4 * 6 + 5] = [0.0, 0.0, -60.0];
+    h.frames(4);
+    assert!(crate::lattice_preview::folds());
+}
+
+/// The feature opens again with its points, and moving one on keeps the others.
+#[test]
+fn a_lattice_opens_again() {
+    let mut h = open();
+    h.app.dialog = None;
+    let moves = json!([{"at": [1, 2, 3], "by": [0.0, 0.0, 1.5]}]);
+    h.app.run("body.lattice", json!({"bodies": ["Block"], "counts": [4, 5, 6], "moves": moves, "tolerance": "0.02 mm"})).unwrap();
+    let id = h.app.session.doc.features.last().unwrap().id;
+    h.app.dialog = dialogs::for_feature(&h.app, id, None);
+    h.frames(4);
+    assert_eq!(lattice(&mut h).counts, [4, 5, 6]);
+    let p = params(&h);
+    let p = p.get("params").unwrap_or(&p);
+    assert_eq!((&p["moves"], &p["tolerance"], &p["bodies"]), (&moves, &json!("0.02 mm"), &json!(["Block"])));
+}

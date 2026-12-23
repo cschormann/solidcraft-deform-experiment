@@ -1062,6 +1062,14 @@ pub enum ScaleAbout {
     Pick { at: GeoRef },
 }
 
+/// A point of a [`FeatureKind::LatticeBody`] moved from where it rests: its place along X, Y and Z
+/// from 0, and by how much in millimetres.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+pub struct LatticeMove {
+    pub at: [u32; 3],
+    pub by: [f64; 3],
+}
+
 /// The part of the bodies a twist or taper runs over, measured inwards from where the bodies
 /// themselves start and end along the axis, so it follows them ([`crate::deform_range`]). With
 /// it the feature's own `start` and `length` are not used.
@@ -4529,6 +4537,18 @@ pub enum FeatureKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<DeformRange>,
     },
+    /// Deform bodies by a lattice of points round them (`body.lattice`; deform fork): `counts`
+    /// points along X, Y and Z fitted round the bodies' own box on every evaluation, so the lattice
+    /// follows them. `moves` are the points moved from where they rest, and the bodies follow the
+    /// points smoothly. Faces and edges are refitted within `tolerance`.
+    LatticeBody {
+        bodies: Vec<BodyName>,
+        counts: [u32; 3],
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        moves: Vec<LatticeMove>,
+        #[walk(length = "Tolerance")]
+        tolerance: Expr,
+    },
     /// A surface body trimmed by a plane, a complete bounded sheet (`tool_body`), a face of a
     /// body (`tool`, its surface extended), or sketch curves swept onto it (`curves`). A sheet
     /// keeps the connected region of `keep`; a plane or face keeps its side. With `keep_more`,
@@ -6285,6 +6305,7 @@ impl FeatureKind {
             FeatureKind::BendBody { .. } => "BendBodyFeature",
             FeatureKind::TwistBody { .. } => "TwistBodyFeature",
             FeatureKind::TaperBody { .. } => "TaperBodyFeature",
+            FeatureKind::LatticeBody { .. } => "LatticeBodyFeature",
             FeatureKind::Stitch { .. } => "StitchFeature",
             FeatureKind::Thicken { .. } => "ThickenFeature",
             FeatureKind::SurfaceTrim { .. } => "TrimFeature",
@@ -6412,6 +6433,7 @@ impl FeatureKind {
             FeatureKind::BendBody { .. } => "bend_body",
             FeatureKind::TwistBody { .. } => "twist_body",
             FeatureKind::TaperBody { .. } => "taper_body",
+            FeatureKind::LatticeBody { .. } => "lattice_body",
             FeatureKind::SurfaceTrim { .. } => "surface_trim",
             FeatureKind::SurfaceFillet { .. } => "surface_fillet",
             FeatureKind::SurfaceChamfer { .. } => "surface_chamfer",
@@ -6657,6 +6679,7 @@ impl FeatureKind {
             FeatureKind::BendBody { .. } => DefaultFeatureKind::Bend,
             FeatureKind::TwistBody { .. } => DefaultFeatureKind::Twist,
             FeatureKind::TaperBody { .. } => DefaultFeatureKind::Taper,
+            FeatureKind::LatticeBody { .. } => DefaultFeatureKind::Lattice,
             FeatureKind::Stitch { .. } => DefaultFeatureKind::Stitch,
             FeatureKind::Thicken { .. } => DefaultFeatureKind::Thicken,
             FeatureKind::SurfaceTrim { .. } => DefaultFeatureKind::Trim,
@@ -6915,6 +6938,7 @@ define_default_feature_kinds!(
     Bend => ("Bend", "feature_name.Bend", Some("cmd.body.bend")),
     Twist => ("Twist", "feature_name.Twist", Some("cmd.body.twist")),
     Taper => ("Taper", "feature_name.Taper", Some("cmd.body.taper")),
+    Lattice => ("Lattice", "feature_name.Lattice", Some("cmd.body.lattice")),
     Stitch => ("Stitch", "feature_name.Stitch", Some("cmd.surface_stitch")),
     Thicken => ("Thicken", "feature_name.Thicken", Some("cmd.surface_thicken")),
     Trim => ("Trim", "feature_name.Trim", Some("ui.trim")),

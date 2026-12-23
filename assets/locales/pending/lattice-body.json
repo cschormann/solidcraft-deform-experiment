@@ -1,0 +1,22 @@
+{
+  "en": {
+    "cmd.body.lattice": "Lattice Body",
+    "feature_name.Lattice": "Lattice",
+    "ui.lattice.title": "LATTICE BODY",
+    "ui.lattice.section": "Lattice",
+    "ui.lattice.points": "Points along {axis}",
+    "ui.lattice.click": "Click selects",
+    "ui.lattice.click_points": "Points",
+    "ui.lattice.click_bodies": "Bodies",
+    "ui.lattice.selected": "Points selected: {count} of {all}",
+    "ui.lattice.reset_selected": "Reset selected",
+    "ui.lattice.reset_all": "Reset all",
+    "ui.lattice.undo": "Undo",
+    "ui.lattice.redo": "Redo",
+    "ui.lattice.exact": "Update exact shape",
+    "ui.lattice.folds": "Where it is red the shape folds over itself, which cannot be built. Move those points back.",
+    "ui.lattice.move_points": "Move a point of the lattice",
+    "ui.lattice.scale_axis": "Scale along {axis}",
+    "ui.lattice.scale_all": "Scale"
+  }
+}

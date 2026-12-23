@@ -4851,6 +4851,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         .chain(super::tab_slot::COMMANDS)
         .chain(super::body_twist::COMMANDS)
         .chain(super::body_taper::COMMANDS)
+        .chain(super::body_lattice::COMMANDS)
         .chain(super::body_bend::COMMANDS)
         .chain(super::shaft_spline::COMMANDS)
         .chain(super::vertex_chamfer::COMMANDS)

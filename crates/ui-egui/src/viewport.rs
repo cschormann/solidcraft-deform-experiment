@@ -228,6 +228,9 @@ pub struct ViewportState {
     /// egui's ordinary `clicked` for the same release so a second on-click cannot finish the
     /// shape (or wipe its Diameter box) when the centre is an existing sketch point (#8899).
     pub(crate) draw_drag_handled: bool,
+    /// Shift, Ctrl or Cmd is held over an open Lattice Body: a click picks a point the gizmo covers
+    /// (deform fork).
+    pub(crate) lattice_adds: bool,
     /// A tool's click moved on the way (#2448): egui takes a press that moves past its
     /// click distance, or is held past its click time, as a drag, so its release is the click.
     pub(crate) tool_click: bool,
@@ -6672,6 +6675,10 @@ fn pick_cached_with(app: &mut SolveApp, proj: &Proj, pos: Pos2, feedback: Option
     if crate::tspline_edit::active(app) {
         return crate::tspline_edit::hit(app, proj, pos).map(|handle| Hit::TsplineMarker { handle }).into_iter().collect();
     }
+    // Lattice Body picks its own points (deform fork).
+    if crate::lattice_handles::active(app) {
+        return crate::lattice_handles::hit(app, proj, pos).map(|handle| Hit::TsplineMarker { handle }).into_iter().collect();
+    }
     if crate::pattern_skip::active(app) {
         let markers = crate::pattern_skip::project(app, proj);
         return crate::selection::nearest_glyph(markers, pos, crate::pattern_skip::MARKER_RADIUS + 3.0)
@@ -12074,7 +12081,9 @@ pub(crate) fn preview_should_roll_back(
     platform: crate::tool_modifiers::Platform,
     manipulator_dragging: bool,
 ) -> bool {
-    app.dialog.as_ref().is_some_and(|d| d.previews())
+    // Lattice Body has nothing to pick on the body behind its preview, and Ctrl or Cmd toggles
+    // its points (deform fork).
+    app.dialog.as_ref().is_some_and(|d| d.previews() && !matches!(d.kind, crate::dialogs::Kind::LatticeBody(_)))
         && app.preview.active
         && crate::tool_modifiers::preview_reselect(app.preferences.preview_reselect_modifier, held, platform, manipulator_dragging)
 }
@@ -13073,6 +13082,10 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                 // The GD&T tool's place on its plane, or a placed frame or datum opened in it.
             } else if app.tool.is_none() && app.dialog.is_none() && crate::model_notes::click(app, p, resp.double_clicked()) {
                 // A note's callout: selected, or edited in place on a double-click.
+            } else if crate::lattice_handles::active(app) {
+                // A point of the lattice; a plain click beside them lets go of the picks (deform fork).
+                let at = if let Some((Hit::TsplineMarker { handle }, _)) = &cand { vec![*handle] } else { Vec::new() };
+                crate::lattice_handles::apply_picks(app, at, add, allow_toggle);
             } else if let Some((Hit::TsplineMarker { handle }, None)) = &cand {
                 // A control point or grid square of the T-spline net editor.
                 crate::tspline_edit::apply_picks(app, std::iter::once(*handle), add, allow_toggle);
@@ -14504,6 +14517,12 @@ fn box_select(app: &mut SolveApp, proj: &Proj, bx: BoxSel, add: bool, allow_togg
         let size = egui::Vec2::splat(2.0 * crate::tspline_edit::POINT_REACH);
         let handles = crate::tspline_edit::boxed(app, proj, |at| bx.takes_rect(Rect::from_center_size(at, size)));
         crate::tspline_edit::apply_picks(app, handles.into_iter(), add, allow_toggle);
+        return;
+    }
+    if crate::lattice_handles::active(app) {
+        let size = egui::Vec2::splat(2.0);
+        let points = crate::lattice_handles::boxed(app, proj, |at| bx.takes_rect(Rect::from_center_size(at, size)));
+        crate::lattice_handles::apply_picks(app, points, add, allow_toggle);
         return;
     }
     if crate::pattern_skip::active(app) {

@@ -168,6 +168,7 @@ pub mod taper;
 pub mod threads;
 pub mod trim;
 pub mod twist;
+pub mod lattice;
 pub mod untrim;
 pub mod vertex_chamfer;
 pub mod vertex_meet;

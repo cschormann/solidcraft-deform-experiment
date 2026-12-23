@@ -230,6 +230,21 @@ pub fn bend_ring_box(doc: &Document, st: &ModelState, component: u64, bodies: &[
     Ok((out.min, out.max))
 }
 
+/// The lattice of `counts` points round `around` with `moves` made, as the kernel takes it.
+pub fn lattice_options(around: (Vec3, Vec3), counts: [u32; 3], moves: &[crate::LatticeMove], tolerance: f64) -> Result<kernel::services::lattice::LatticeOptions> {
+    let allowed = kernel::services::lattice::COUNTS;
+    let counts = counts.map(|n| n as usize);
+    if counts.iter().any(|n| !allowed.contains(n)) {
+        return Err(DocError::Invalid(format!("Lattice: each direction takes {} to {} points", allowed.start(), allowed.end())));
+    }
+    let moves: Vec<_> = moves.iter().map(|m| (m.at.map(|i| i as usize), m.by)).collect();
+    if moves.iter().any(|(at, by)| (0..3).any(|a| at[a] >= counts[a] || !by[a].is_finite())) {
+        return Err(DocError::Invalid("Lattice: a moved point is not one of the lattice's".into()));
+    }
+    let xyz = |v: Vec3| [v.x, v.y, v.z];
+    Ok(kernel::services::lattice::LatticeOptions { min: xyz(around.0), max: xyz(around.1), counts, moves, tolerance })
+}
+
 /// A bend's axis line and its neutral plane (origin, normal, `true`) or neutral line (origin,
 /// direction, `false`) in component `component`'s frame, as `axis` and `neutral` pick them: a
 /// circle or arc of a sketch gives its own axis, a line of a sketch the line itself.
@@ -1656,6 +1671,50 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 let tapered = kernel::taper_body(&mb.body, &opts)?;
                 if let Some(slot) = st.bodies.get_mut(i) {
                     *slot = mb.remade(crate::lineage::Traced::step(tapered, &[&mb.traced()]));
+                }
+            }
+            Ok(())
+        }
+        FeatureKind::LatticeBody { bodies, counts, moves, tolerance } => {
+            let tol = val(vals, tolerance, Kind::Length)?;
+            if !(tol.is_finite() && tol > 0.0) {
+                return Err(DocError::Invalid("Lattice: the tolerance must be above zero".into()));
+            }
+            let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
+            let (min, max) = bend_ring_box(doc, st, f.component, &names)?;
+            let opts = lattice_options((min, max), *counts, moves, tol)?;
+            let to_component = crate::mat_inverse(&doc.component_transform(f.component))
+                .ok_or_else(|| DocError::Invalid("Lattice: the component's placement cannot be inverted".into()))?;
+            for name in bodies {
+                let i = st.bodies.iter().position(|b| &b.name == name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
+                let Some(mb) = st.bodies.get(i).cloned() else {
+                    return Err(DocError::Invalid("body".into()));
+                };
+                // The lattice in the body's own frame. It lies square to the component's axes, so a
+                // body may be placed away from them but not turned.
+                let m = doc.component_transform(doc.model_body_component(&mb));
+                let m = doc.model_body_offset(&mb).map(|o| crate::mat_mul(&m, o)).unwrap_or(m);
+                let m = crate::mat_mul(&to_component, &m);
+                let shift = crate::apply_point(&m, Vec3::ZERO);
+                let turned = [Vec3::X, Vec3::Y, Vec3::Z].iter().any(|d| (crate::apply_vector(&m, *d) - *d).length() > 1e-9);
+                if turned {
+                    return Err(DocError::Invalid(format!("Lattice: `{name}` is turned against the component it is deformed in")));
+                }
+                let by = [shift.x, shift.y, shift.z];
+                let own = kernel::services::lattice::LatticeOptions {
+                    min: std::array::from_fn(|a| opts.min[a] - by[a]),
+                    max: std::array::from_fn(|a| opts.max[a] - by[a]),
+                    ..opts.clone()
+                };
+                let made = kernel::lattice_body(&mb.body, &own).map_err(|e| {
+                    if e.to_string().contains("folds space") {
+                        DocError::Invalid("Lattice: the moved points fold the shape over itself. Move them back a little".into())
+                    } else {
+                        e.into()
+                    }
+                })?;
+                if let Some(slot) = st.bodies.get_mut(i) {
+                    *slot = mb.remade(crate::lineage::Traced::step(made, &[&mb.traced()]));
                 }
             }
             Ok(())

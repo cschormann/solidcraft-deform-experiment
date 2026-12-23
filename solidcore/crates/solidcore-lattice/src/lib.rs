@@ -530,6 +530,63 @@ impl LatticeMap {
         [self.axes[0].rest(i), self.axes[1].rest(j), self.axes[2].rest(k)]
     }
 
+    /// The four (degree + 1) basis functions of axis `a` that count at coordinate `x`: the first
+    /// one's index, their values and their first derivatives. For previews: a point's image is the
+    /// sum of `value * value * value * displacement` over them.
+    #[must_use]
+    pub fn basis(&self, a: usize, x: f64) -> (usize, Vec<[f64; 2]>) {
+        let b = self.axes[a.min(2)].basis_at(x);
+        (b.first().map_or(0, |v| v.0), b.iter().map(|v| [v.1, v.2]).collect())
+    }
+
+    /// The displacement of control point `(i, j, k)`.
+    #[must_use]
+    pub fn displacement(&self, i: usize, j: usize, k: usize) -> [f64; 3] {
+        self.disp[self.idx(i, j, k)]
+    }
+
+    /// The same deformation on another number of control points per axis: the new map agrees with
+    /// this one at the new points' rest positions. Fewer points lose detail; the same number gives
+    /// the same map.
+    ///
+    /// # Errors
+    /// As [`LatticeMap::new`].
+    pub fn resampled(&self, count: [usize; 3]) -> Result<Self> {
+        let axis = |a: usize| Axis::new(self.axes[a].lo, self.axes[a].lo + self.axes[a].len, self.axes[a].degree, count[a], Knots::Clamped);
+        let axes = [axis(0)?, axis(1)?, axis(2)?];
+        let at = |a: usize| -> Vec<f64> { (0..count[a]).map(|i| axes[a].rest(i)).collect() };
+        let (xs, ys, zs) = (at(0), at(1), at(2));
+        let mut disp = Vec::with_capacity(count[0] * count[1] * count[2]);
+        for &x in &xs {
+            for &y in &ys {
+                for &z in &zs {
+                    let q = self.eval([x, y, z]);
+                    disp.push([q[0] - x, q[1] - y, q[2] - z]);
+                }
+            }
+        }
+        // The values wanted at the rest positions, turned into control displacements one axis at
+        // a time.
+        let strides = [count[1] * count[2], count[2], 1];
+        for a in 0..3 {
+            let n = count[a];
+            let mut m = vec![vec![0.0; n]; n];
+            for (row, r) in m.iter_mut().enumerate() {
+                for (k, v, _, _) in axes[a].basis_at(axes[a].rest(row)) {
+                    r[k] = v;
+                }
+            }
+            let inv = inverse(m).ok_or_else(|| SolidError::invalid_input(OP, "the lattice cannot be resampled"))?;
+            let before = disp.clone();
+            for (at, d) in disp.iter_mut().enumerate() {
+                let i = at / strides[a] % n;
+                let base = at - i * strides[a];
+                *d = std::array::from_fn(|c| (0..n).map(|k| inv[i][k] * before[base + k * strides[a]][c]).sum());
+            }
+        }
+        Ok(Self { axes, disp, nets3: std::sync::OnceLock::new(), version: next_version() })
+    }
+
     /// Deformed position of control point `(i, j, k)`.
     #[must_use]
     pub fn control_point(&self, i: usize, j: usize, k: usize) -> [f64; 3] {
@@ -1101,6 +1158,30 @@ impl LatticeMap {
         }
         out
     }
+}
+
+/// The inverse of a small square matrix (Gauss-Jordan with pivoting).
+fn inverse(mut m: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
+    let n = m.len();
+    for (i, r) in m.iter_mut().enumerate() {
+        r.extend((0..n).map(|j| f64::from(u8::from(i == j))));
+    }
+    for c in 0..n {
+        let p = (c..n).max_by(|&a, &b| m[a][c].abs().total_cmp(&m[b][c].abs()))?;
+        if m[p][c].abs() < 1e-12 {
+            return None;
+        }
+        m.swap(c, p);
+        let d = m[c][c];
+        m[c].iter_mut().for_each(|v| *v /= d);
+        let pivot = m[c].clone();
+        for (i, r) in m.iter_mut().enumerate().filter(|(i, _)| *i != c) {
+            let _ = i;
+            let f = r[c];
+            r.iter_mut().zip(&pivot).for_each(|(v, p)| *v -= f * p);
+        }
+    }
+    Some(m.into_iter().map(|r| r[n..].to_vec()).collect())
 }
 
 fn det3(m: &[[Ivl; 3]; 3]) -> Ivl {

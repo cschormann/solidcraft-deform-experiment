@@ -25,7 +25,7 @@ cschormann/solidcore: its deform files are the same as `kernel/lattice-deform` a
 | SolidCraft | `upstream/main` (tangency-labs/solidcraft) at `aedad533f4`, 2026-12-20 |
 | jamnut's features and maps | `jamnut/taper` at `0580e89628` (contains `bend-twist`): Twist Body, Bend Body, Taper Body (`body.twist`, `body.bend`, `body.taper`), his twist, bend and taper maps, `Law`, and the SpaceMap hooks (pieces, exact images) in `solidcore-deform` |
 | Our kernel changes | `kernel/lattice-deform` (cschormann/solidcore) at `4075c544da`: `deform.rs`, `deform/brep.rs`, `deform/surface_map.rs` copied (upstream has not touched them apart from jamnut's code, which they already contain); `solidcore-kernel/.../brep/mirror.rs` merged three ways |
-| Our maps | `solidcore/crates/solidcore-lattice` (library name `lattice_deform`): the lattice (cage) map and the programmed map (`ProcMap`, `ExactThenLattice`) from brep-deform-prototype's `lattice-deform` crate at `8bec9bd`, unchanged |
+| Our maps | `solidcore/crates/solidcore-lattice` (library name `lattice_deform`): the lattice (cage) map and the programmed map (`ProcMap`, `ExactThenLattice`) from brep-deform-prototype's `lattice-deform` crate at `8bec9bd`, with `basis`, `displacement` and `resampled` added for Lattice Body |
 
 Remotes: `upstream` (tangency-labs/solidcraft), `jamnut` (jamnut/solidcraft), `kernel`
 (cschormann/solidcore, our kernel fork). To take newer work: `git fetch upstream jamnut`, then
@@ -171,6 +171,30 @@ Twist and Taper work the same way:
   `body.taper`'s `range`), so it follows the bodies. A feature made with jamnut's `start` and
   `length` still works, and opens in the dialog as the same range in insets.
 - The fast preview cuts the mesh at slices square to the axis, and at both ends of the range.
+
+## Lattice Body
+
+`body.lattice` (`FeatureKind::LatticeBody`): one cubic lattice round the picked bodies, whose points
+are moved in the view. First stage; guide curves come next, then soft selection and saved
+selections.
+
+- **Kernel**: `LatticeMap` in `solidcore-lattice`, used by `solidcore-ops::lattice`. The lattice
+  reaches 2 % past the bodies' box, as in the testbed. `LatticeMap::basis` gives the preview its
+  weights, `resampled` moves a shape to another number of points.
+- **What is saved**: the number of points per direction, the points that are moved (their place and
+  by how much in mm) and the tolerance. The box is fitted round the bodies on every rebuild, so the
+  lattice follows them; the moves stay in mm.
+- **Limits**: a body turned against the component's axes is refused. In a component that is placed
+  away from the origin the dialog shows no lattice.
+- **Dialog** (`dialogs_lattice.rs`): the longest side starts with 11 points, the others fewer in
+  proportion, at least 4; 16 at most. Undo and Redo are buttons and cover every change, typed ones
+  included.
+- **View** (`lattice_handles.rs`): the clicks and SolidCraft's own box and lasso pick points; one
+  gizmo moves, turns and scales. Ctrl or Cmd toggles points here, so it does not hide the preview.
+- **Preview** (`lattice_preview.rs`): the display mesh, cut to at most 1/48 of the bodies' diagonal
+  and moved by the same cubic map, on every frame. Red is where the lattice turns the material inside
+  out; the kernel refuses that. The kernel's shape can take many seconds and is made only on OK or
+  with *Update exact shape*.
 
 ## Known issues, for later
 

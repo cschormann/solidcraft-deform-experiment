@@ -1285,6 +1285,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
         | FeatureKind::BendBody { .. }
         | FeatureKind::TwistBody { .. }
         | FeatureKind::TaperBody { .. }
+        | FeatureKind::LatticeBody { .. }
         | FeatureKind::SurfaceTrim { .. }
         | FeatureKind::SurfaceFillet { .. }
         | FeatureKind::SurfaceChamfer { .. }

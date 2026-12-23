@@ -562,6 +562,7 @@ pub(crate) fn icon_of(k: &FeatureKind) -> &'static str {
         FeatureKind::TwistBody { .. } => "body_twist",
         FeatureKind::TaperBody { .. } => "body_taper",
         FeatureKind::BendBody { .. } => "body_bend",
+        FeatureKind::LatticeBody { .. } => "body_lattice",
         FeatureKind::Box { .. } => "box",
         FeatureKind::Cylinder { .. } => "cylinder",
         FeatureKind::Form { .. } => "surface_patch",

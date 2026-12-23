@@ -619,6 +619,7 @@ dependencies = [
  "solidcore",
  "solidcore-convert",
  "solidcore-failure",
+ "solidcore-lattice",
  "solidcore-nurbs",
  "solidcore-record",
  "solidcore-weld-values",

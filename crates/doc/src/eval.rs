@@ -31696,7 +31696,7 @@ pub use shaft_spline::{shaft_radius_at, spline_start_at};
 #[path = "eval_surface.rs"]
 mod surface;
 pub use surface::{
-    BendRingAt, bend_direction, bend_radius, bend_ring, bend_ring_box, box_along, longest_side, place_across, placed_axis, refined_symmetric_uses_half_walls, ring_across,
+    BendRingAt, bend_direction, bend_radius, bend_ring, bend_ring_box, box_along, lattice_options, longest_side, place_across, placed_axis, refined_symmetric_uses_half_walls, ring_across,
 };
 #[path = "eval_tab_slot.rs"]
 pub(crate) mod tab_slot;
@@ -34397,6 +34397,7 @@ fn eval_feature_kind(
         | FeatureKind::BendBody { .. }
         | FeatureKind::TwistBody { .. }
         | FeatureKind::TaperBody { .. }
+        | FeatureKind::LatticeBody { .. }
         | FeatureKind::SurfaceOffset { .. }
         | FeatureKind::SurfaceMidsurface { .. }
         | FeatureKind::SurfaceRuled { .. }

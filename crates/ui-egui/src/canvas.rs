@@ -701,6 +701,7 @@ pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, p: Pos2) -> bool {
         || app.dialog.as_ref().is_some_and(|d| matches!(&d.kind, Kind::Measure { labels, .. } if labels.contains(p)))
         || app.dialog.as_ref().is_some_and(|d| crate::loft_handles::owns_pointer(d, p))
         || app.dialog.as_ref().is_some_and(|d| crate::deform_handles::owns_pointer(app, proj, d, p))
+        || app.dialog.as_ref().is_some_and(|d| crate::lattice_handles::owns_pointer(app, proj, d, p))
         || app.dialog.as_ref().and_then(|d| d.path_plane_grip).is_some_and(|grip| grip.contains(p))
         || app.quick_measure.details().is_some() && app.quick_measure.labels.contains(p)
 }
@@ -941,6 +942,10 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj
     // Twist, Taper and Bend Body (deform fork): the range, angle, scale and Bend ring handles.
     if crate::deform_handles::applies(&d) {
         crate::deform_handles::show(app, ui, painter, proj, &mut d);
+    }
+    // Lattice Body (deform fork): the lattice, its picks and their gizmo.
+    if matches!(d.kind, Kind::LatticeBody(_)) {
+        crate::lattice_handles::show(app, ui, painter, proj, &mut d);
     }
     // Section Analysis: orbit rings turn the plane (its X and Y Angle); the distance arrow and
     // box below then run along the turned normal. While a ring turns, its angle is beside the
