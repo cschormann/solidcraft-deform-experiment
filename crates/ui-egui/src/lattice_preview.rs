@@ -1,4 +1,4 @@
-//! The fast preview of Lattice Body (deform fork): the bodies' display mesh, cut finely enough once,
+//! The fast preview of Curve/Lattice Deform (deform fork): the bodies' display mesh, cut finely enough once,
 //! with each corner moved by the lattice in the frame a point is dragged. The map is the kernel's own
 //! cubic one; between the corners the preview is flat. Where the lattice turns the material inside
 //! out the preview is red: the kernel cannot build that.
@@ -168,7 +168,7 @@ fn moved(c: &Corner, counts: [usize; 3], moves: &[[f64; 3]]) -> (Vec3, Vec3, boo
     (c.p + v(sum[0]), if l > 1e-12 { n * (1.0 / l) } else { c.n }, sx.dot(yz) <= 0.0)
 }
 
-/// The open Lattice Body dialog's bodies as its points move them; `None` for another dialog or while
+/// The open Curve/Lattice Deform dialog's bodies as its points move them; `None` for another dialog or while
 /// there is nothing to show.
 pub(crate) fn compute(app: &SolveApp, colors: Colors) -> Option<Built> {
     let d = app.dialog.as_ref()?;

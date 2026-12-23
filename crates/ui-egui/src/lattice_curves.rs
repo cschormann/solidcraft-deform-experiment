@@ -1,4 +1,4 @@
-//! Lattice Body's guide curves (deform fork): sketch curves that bend the lattice at their pivots
+//! Curve/Lattice Deform's guide curves (deform fork): sketch curves that bend the lattice at their pivots
 //! before its points are moved. The list with its tree, the pivots' values, and in the view the
 //! curves as they are bent, their pivots to drag along them, and on the picked pivot a ring for the
 //! direction and a dial for the amount.
@@ -16,6 +16,7 @@ use crate::SolveApp;
 use crate::dialogs::tool_body::ToolBody;
 use crate::dialogs_lattice::{Grid, LatticeBody, options};
 use crate::gizmo;
+use crate::lattice_pose::Ask;
 use crate::context_menu::Target;
 use crate::selection::{CURVES, SelInput};
 use crate::tool_form::{Content, Control, Field};
@@ -38,6 +39,8 @@ const HALF: f32 = 7.0;
 pub struct Curve {
     pub sketch: u64,
     pub id: String,
+    /// Unlike the others'.
+    pub name: String,
     pub parent: Option<usize>,
     pub pivots: Vec<LatticePivot>,
 }
@@ -72,16 +75,28 @@ pub(crate) fn input() -> SelInput {
 }
 
 pub(crate) fn from_doc(curves: &[LatticeCurve]) -> Vec<Curve> {
-    curves
+    let mut out: Vec<Curve> = curves
         .iter()
-        .map(|c| Curve { sketch: c.sketch.0, id: c.curve.clone(), parent: c.parent.map(|p| p as usize), pivots: c.pivots.clone() })
-        .collect()
+        .map(|c| Curve { sketch: c.sketch.0, id: c.curve.clone(), name: c.name.clone(), parent: c.parent.map(|p| p as usize), pivots: c.pivots.clone() })
+        .collect();
+    for i in 0..out.len() {
+        if out[i].name.is_empty() {
+            out[i].name = free_name(&out);
+        }
+    }
+    out
+}
+
+/// "Curve 1", or the next number no curve has.
+fn free_name(curves: &[Curve]) -> String {
+    let taken = |n: &String| curves.iter().any(|c| crate::lattice_pose::same_name(&c.name, n));
+    (1..).map(|n| tr!("ui.lattice.curve", number = &n.to_string())).find(|n| !taken(n)).unwrap_or_default()
 }
 
 pub(crate) fn to_doc(curves: &[Curve]) -> Vec<LatticeCurve> {
     curves
         .iter()
-        .map(|c| LatticeCurve { sketch: SketchId(c.sketch), curve: c.id.clone(), parent: c.parent.map(|p| p as u32), pivots: c.pivots.clone() })
+        .map(|c| LatticeCurve { sketch: SketchId(c.sketch), curve: c.id.clone(), name: c.name.clone(), parent: c.parent.map(|p| p as u32), pivots: c.pivots.clone() })
         .collect()
 }
 
@@ -118,7 +133,8 @@ pub(crate) fn sync(k: &mut LatticeBody, inputs: &[SelInput]) {
         if let Sel::SketchCurve { id, sketch: Some(sketch) } = s
             && !k.curves.iter().any(|c| c.is(s))
         {
-            k.curves.push(Curve { sketch: *sketch, id: id.clone(), parent: None, pivots: vec![pivot(0.5)] });
+            let name = free_name(&k.curves);
+            k.curves.push(Curve { sketch: *sketch, id: id.clone(), name, parent: None, pivots: vec![pivot(0.5)] });
             k.show_curve(Some(k.curves.len() - 1));
         }
     }
@@ -250,7 +266,7 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody
     let list = order
         .iter()
         .map(|(i, depth)| ListRow {
-            label: tr!(app, "ui.lattice.curve", number = &(i + 1).to_string()),
+            label: k.curves[*i].name.clone(),
             detail: k.curves[*i].pivots.iter().filter(|p| !p.idle()).map(short).collect::<Vec<_>>().join(", "),
             depth: *depth,
             selected: k.curve == Some(*i),
@@ -294,6 +310,7 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody
     if order.len() > 1 {
         host.show([Field::hint("lattice_curve_hint", tr!(app, "ui.lattice.curve_hint"))]);
     }
+    pose_rows(app, host, k, shape.as_ref().is_some_and(|s| s.guides.is_some()));
     let Some(i) = k.curve.filter(|i| *i < k.curves.len()) else { return reset_rows(app, host, k, inputs, None) };
 
     let list = k.curves[i]
@@ -339,6 +356,25 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody
         pivot_rows(app, host, k, i, shape.as_ref().and_then(|s| s.guides.as_ref()).map(|g| g.length(i)), ignored(i, k.pivot));
     }
     reset_rows(app, host, k, inputs, Some(i));
+}
+
+/// Save and Load Curve Deform, and what came of the last one.
+fn pose_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, can: bool) {
+    let (mut save, mut load) = (false, false);
+    host.show([
+        Field::action("lattice_pose_save", tr!(app, "ui.lattice.pose_save"), can, &mut save),
+        Field::action("lattice_pose_load", tr!(app, "ui.lattice.pose_load"), can, &mut load),
+    ]);
+    match &k.said {
+        Some(Ok(text)) => _ = host.show([Field::content("lattice_pose_said", Content::Note(text))]),
+        Some(Err(text)) => _ = host.show([Field::content("lattice_pose_said", Content::Error(text))]),
+        None => {}
+    }
+    if save || load {
+        k.said = None;
+        k.ask = Some(if save { Ask::Save } else { Ask::Load });
+        host.request_repaint();
+    }
 }
 
 fn pivot_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, i: usize, length: Option<f64>, ignored: bool) {
@@ -667,7 +703,7 @@ mod tests {
     use super::*;
 
     fn curves(parents: &[Option<usize>]) -> Vec<Curve> {
-        parents.iter().enumerate().map(|(i, p)| Curve { sketch: 1, id: format!("c{i}"), parent: *p, pivots: vec![pivot(0.5)] }).collect()
+        parents.iter().enumerate().map(|(i, p)| Curve { sketch: 1, id: format!("c{i}"), name: format!("c{i}"), parent: *p, pivots: vec![pivot(0.5)] }).collect()
     }
 
     #[test]

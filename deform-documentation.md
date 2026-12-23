@@ -14,7 +14,7 @@ You find them on the **Model** tab, in the **Modify** menu, under **Deform**. Ea
 feature to the History, which you can edit later like any other.
 
 Contents: [The two modes](#the-two-modes) · [Working in the view](#working-in-the-view) ·
-[Step by step](#step-by-step) · [Parameters](#parameters) · [Lattice Body](#lattice-body) ·
+[Step by step](#step-by-step) · [Parameters](#parameters) · [Curve/Lattice Deform](#curvelattice-deform) ·
 [Limits and troubleshooting](#limits-and-troubleshooting)
 
 ## The two modes
@@ -259,13 +259,18 @@ The whole body is bent, from end to end. Bend has no insets and no Ease menus.
 If you leave Axis distance empty, the field shows *the bodies' length* and that length is used. Clicking
 OK stores it as a fixed number, so it does not change when the body gets longer later.
 
-## Lattice Body
+## Curve/Lattice Deform
 
-**Lattice Body** is a fourth tool in the same menu, and newer than the other three. It puts a box of
-points around the bodies. Move the points, and the bodies follow them smoothly. It has no modes and
-no axis.
+**Curve/Lattice Deform** is a fourth tool in the same menu, and newer than the other three. It has two
+parts, which you can use alone or together:
 
-1. Start **Lattice Body** and click a body. The lattice appears. To add another body, set
+- **Guide curves** bend the bodies along curves you have drawn. They are applied first.
+- The **lattice** is a box of points around the bodies. Move the points, and the bodies follow them
+  smoothly. It is applied on top of the curves.
+
+To use the lattice:
+
+1. Start **Curve/Lattice Deform** and click a body. The lattice appears. To add another body, set
    **Click selects** to **Bodies**, click it, and set it back to **Points**.
 2. Click a point. **Shift**-click adds a point, **Cmd**-click (Ctrl on Windows and Linux) adds or
    removes one. Drag over an empty place to select every point in the box or lasso. This takes the
@@ -294,7 +299,7 @@ no axis.
 Guide curves bend the body along lines you have drawn, such as a spine with limbs. Draw them first, as
 open curves in a sketch that runs through the body. Lines, arcs and splines all work.
 
-1. In **Lattice Body**, click the **Guide curves** field (or set **Click selects** to **Curves**) and
+1. In **Curve/Lattice Deform**, click the **Guide curves** field (or set **Click selects** to **Curves**) and
    click the sketch curves.
 2. Pick a curve in the list. Its pivots show in the view as diamonds, and the selected one has two
    handles: the orange dial sets how far it bends, the blue ring which way.
@@ -302,6 +307,7 @@ open curves in a sketch that runs through the body. Lines, arcs and splines all 
 4. To make a curve follow another one, drag it onto that curve in the list. Drop it below the list to
    detach it.
 5. To reuse a pivot or a whole curve, right-click it and choose **Copy** (see below).
+6. To name a curve, right-click it and choose **Rename**. Names are saved with the feature.
 
 | Setting | What it does |
 |---|---|
@@ -318,6 +324,7 @@ open curves in a sketch that runs through the body. Lines, arcs and splines all 
 | **Hinge width** | The length the hinge bends over. |
 | **Moves** | Whether the part towards the end or towards the start of the curve moves. Only for curves that are not attached. |
 | **Reset curve**, **Reset all curves** | Back to one flat pivot. |
+| **Save curve deform…**, **Load curve deform…** | Keep the bends of all curves in a file, and use them again (see below). |
 
 An attached curve is twisted and tapered along with the place it is attached to. Tapers of several
 pivots multiply. Twist and taper have no handles in the view, only the sliders.
@@ -348,6 +355,21 @@ There are three ways to paste. The difference matters when two parts face each o
 **Paste Mirrored** and **Paste Inverse** also work when the two curves are drawn in opposite
 directions, or when one curve runs through both wings. For that, copy a pivot and paste it on the
 same curve: it goes to the other end.
+
+#### Save and load curve deforms
+
+**Save curve deform…** writes the pivots of all curves to a file, so you can build a library of poses.
+**Load curve deform…** reads one back.
+
+- Curves are matched by **name**, so give them names such as "Left arm" before you save. Capitals do not
+  matter. The order of the curves and what they are attached to do not matter either.
+- A curve whose name is in the file gets the saved pivots in place of its own. Other curves keep
+  theirs. The dialog tells you which names in the file had no match.
+- **Undo** takes the whole load back.
+- Bends, twists and tapers are kept as they are, and positions and hinge widths as a share of the
+  curve. So a pose also fits a larger or smaller body.
+- The lattice, the sketches and the attachments are not in the file. A curve drawn from the other end
+  also bends from the other end.
 
 ## Limits and troubleshooting
 

@@ -1,4 +1,4 @@
-//! Lattice Body's dialog (deform fork): points picked and dragged in the view, Undo and Redo, another
+//! Curve/Lattice Deform's dialog (deform fork): points picked and dragged in the view, Undo and Redo, another
 //! number of points, the fast preview with its folds, and the feature it makes and opens again.
 use crate::context_menu::Target;
 use crate::dialogs::{self, Dialog, Kind};
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::LatticePivot;
 
-/// A 40 x 20 x 10 block, its Lattice Body dialog open on it, seen from the corner.
+/// A 40 x 20 x 10 block, its Curve/Lattice Deform dialog open on it, seen from the corner.
 fn open() -> Harness {
     let mut h = Harness::new();
     h.app.run("solid.box", json!({"corner": [0, 0, 0], "length": 40, "width": 20, "height": 10, "body_name": "Block"})).unwrap();
@@ -339,6 +339,56 @@ fn guide_curves_are_listed() {
     let k = lattice(&mut h);
     assert_eq!((k.curves.len(), k.curves[0].parent), (1, None));
     assert_eq!(h.app.dialog.as_ref().unwrap().inputs[1].items.len(), 1);
+}
+
+/// Curves have names of their own that stay with them and are saved; a rename is one change for
+/// Undo, and Esc leaves the box, not the dialog. A pose is saved to a file and loaded by the names.
+#[test]
+fn curves_are_named_and_poses_loaded() {
+    use crate::context_menu::{RenameWhat, start_rename};
+    let (mut h, _) = guided();
+    let names = |h: &mut Harness| lattice(h).curves.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&mut h), ["Curve 1", "Curve 2"]);
+    start_rename(&mut h.app, RenameWhat::LatticeCurve(1), egui::pos2(400.0, 300.0));
+    h.frames(3);
+    h.step(&json!({"key": "Escape"})).unwrap();
+    h.frames(3);
+    assert!(h.app.menu.rename.is_none() && h.app.dialog.is_some());
+    for (name, got) in [("curve 1", "curve 1 (2)"), ("Arm", "Arm")] {
+        start_rename(&mut h.app, RenameWhat::LatticeCurve(1), egui::pos2(400.0, 300.0));
+        h.frames(3);
+        h.app.menu.rename.as_mut().unwrap().text = name.into();
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.frames(3);
+        assert!(h.app.dialog.is_some(), "Enter keeps the name, not the dialog's values");
+        assert_eq!(names(&mut h)[1], got);
+    }
+    assert_eq!(params(&h)["curves"][1]["name"], json!("Arm"));
+
+    let path = std::env::temp_dir().join(format!("solidcraft-pose-{}.json", std::process::id()));
+    let file = path.to_string_lossy().into_owned();
+    let (to, from) = (file.clone(), file);
+    h.app.services.pick_save = Some(Box::new(move |_, _| Box::pin(std::future::ready(Some(to.clone())))));
+    h.app.services.pick_open = Some(Box::new(move |_| Box::pin(std::future::ready(Some(from.clone())))));
+    let pose = LatticePivot { amount: 40.0, twist: 30.0, hinge: Some(3.0), ..LatticePivot::new(0.4) };
+    lattice(&mut h).curves[1].pivots = vec![pose.clone()];
+    lattice(&mut h).ask = Some(crate::lattice_pose::Ask::Save);
+    h.frames(6);
+    assert!(matches!(lattice(&mut h).said, Some(Ok(_))), "{:?}", lattice(&mut h).said);
+    for c in &mut lattice(&mut h).curves {
+        c.pivots = vec![LatticePivot { amount: 5.0, ..LatticePivot::new(0.5) }];
+    }
+    lattice(&mut h).curves[0].name = "Spine".into();
+    lattice(&mut h).ask = Some(crate::lattice_pose::Ask::Load);
+    h.frames(6);
+    std::fs::remove_file(&path).unwrap();
+    let k = lattice(&mut h);
+    assert!(matches!(&k.said, Some(Ok(s)) if s.contains("Curve 1")), "names the one not found: {:?}", k.said);
+    assert_eq!((k.curves[0].pivots[0].amount, &k.curves[1].pivots), (5.0, &vec![pose]));
+    let d = h.app.dialog.as_mut().unwrap();
+    let Kind::LatticeBody(k) = &mut d.kind else { panic!() };
+    k.step(&mut d.inputs, true);
+    assert_eq!(k.curves[1].pivots[0].amount, 5.0, "Undo takes the whole load back");
 }
 
 /// The menu on a pivot and on a curve: a pivot is added or takes another's values, a curve's pivots

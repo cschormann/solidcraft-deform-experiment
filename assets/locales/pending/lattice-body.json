@@ -1,8 +1,8 @@
 {
   "en": {
-    "cmd.body.lattice": "Lattice Body",
+    "cmd.body.lattice": "Curve/Lattice Deform",
     "feature_name.Lattice": "Lattice",
-    "ui.lattice.title": "LATTICE BODY",
+    "ui.lattice.title": "CURVE/LATTICE DEFORM",
     "ui.lattice.section": "Lattice",
     "ui.lattice.points": "Points along {axis}",
     "ui.lattice.click": "Click selects",
@@ -75,8 +75,19 @@
     "ui.lattice.paste": "Paste",
     "ui.lattice.paste_mirrored": "Paste Mirrored",
     "ui.lattice.paste_inverse": "Paste Inverse",
-    "ui.lattice.replace_title": "Replace the pivots of Curve {number}?",
+    "ui.lattice.replace_title": "Replace the pivots of {name}?",
     "ui.lattice.replace_note": "The copied pivots take the place of all pivots on this curve.",
-    "ui.lattice.replace": "Replace"
+    "ui.lattice.replace": "Replace",
+    "ui.lattice.rename": "Rename",
+    "ui.lattice.pose_save": "Save curve deform…",
+    "ui.lattice.pose_load": "Load curve deform…",
+    "ui.lattice.pose_saved": "The curve deform is saved.",
+    "ui.lattice.pose_not_saved": "The curve deform could not be saved: {why}",
+    "ui.lattice.pose_bad": "This is not a curve deform file, or it is damaged.",
+    "ui.lattice.pose_newer": "This file is from a newer version.",
+    "ui.lattice.pose_no_body": "Pick a body first.",
+    "ui.lattice.pose_none": "Nothing was loaded: no curve here has a name that is in the file.",
+    "ui.lattice.pose_loaded": "Loaded for {count} of {all} curves.",
+    "ui.lattice.pose_missing": "In the file, but no curve here has the name: {names}."
   }
 }

@@ -1,4 +1,4 @@
-//! Copy and paste of Lattice Body's guide curves and pivots (deform fork): the menu a right-click on
+//! Copy and paste of Curve/Lattice Deform's guide curves and pivots (deform fork): the menu a right-click on
 //! one opens, in the dialog's lists or in the view, and the question before a curve's pivots are
 //! replaced. What was copied lasts as long as the dialog.
 //!
@@ -9,7 +9,7 @@ use egui::Pos2;
 use solidcraft_engine::doc::LatticePivot;
 
 use crate::SolveApp;
-use crate::context_menu::{Target, act};
+use crate::context_menu::{RenameWhat, Target, act};
 use crate::dialogs::Kind;
 use crate::dialogs_lattice::{LatticeBody, grid};
 use crate::lattice_curves::{Curve, shape};
@@ -96,18 +96,46 @@ pub(crate) fn menu_items(app: &SolveApp, target: &Target) -> Vec<Item> {
     let Some((i, j)) = place(k, target) else { return Vec::new() };
     let can = can_paste(k, i, j);
     let paste = |id: &str, label: &str, icon: &str| act(id, label, icon).on(can);
-    vec![
+    let mut items = Vec::new();
+    if j.is_none() {
+        items.extend([act("ui.latticeRename", tr!(app, "ui.lattice.rename"), "rename"), Item::sep()]);
+    }
+    items.extend([
         act("ui.latticeCopy", tr!(app, "ui.lattice.copy"), "copy"),
         Item::sep(),
         paste("ui.latticePaste", tr!(app, "ui.lattice.paste"), "paste"),
         paste("ui.latticePasteMirrored", tr!(app, "ui.lattice.paste_mirrored"), ""),
         paste("ui.latticePasteInverse", tr!(app, "ui.lattice.paste_inverse"), ""),
-    ]
+    ]);
+    items
+}
+
+pub(crate) fn curve_name(app: &SolveApp, i: usize) -> String {
+    lattice(app).and_then(|k| k.curves.get(i)).map(|c| c.name.clone()).unwrap_or_default()
+}
+
+/// Names a curve; a name another one has takes the next free number.
+pub(crate) fn rename(app: &mut SolveApp, i: usize, name: &str) {
+    let Some(d) = app.dialog.as_mut() else { return };
+    let Kind::LatticeBody(k) = &mut d.kind else { return };
+    let taken = |n: &str| k.curves.iter().enumerate().any(|(j, c)| j != i && crate::lattice_pose::same_name(&c.name, n));
+    let name = if taken(name) { solidcraft_engine::doc::copy_name(name, taken) } else { name.to_string() };
+    if i < k.curves.len() {
+        k.record(&d.inputs);
+        k.curves[i].name = name;
+        k.record(&d.inputs);
+    }
 }
 
 /// Runs an item of the menu.
-pub(crate) fn run(app: &mut SolveApp, id: &str) {
+pub(crate) fn run(app: &mut SolveApp, id: &str, at: Pos2) {
     let target = app.menu.target.clone();
+    if id == "ui.latticeRename" {
+        if let Some((i, _)) = lattice(app).and_then(|k| place(k, &target)) {
+            crate::context_menu::start_rename(app, RenameWhat::LatticeCurve(i), at);
+        }
+        return;
+    }
     let how = match id {
         "ui.latticePaste" => Some(How::Same),
         "ui.latticePasteMirrored" => Some(How::Mirrored),
@@ -202,6 +230,19 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         crate::context_menu::close(app);
         app.esc_handled = true;
     }
+    // And the box a curve is renamed in.
+    if app.menu.rename.as_ref().is_some_and(|r| matches!(r.what, RenameWhat::LatticeCurve(_))) {
+        let gone = lattice(app).is_none();
+        if gone || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            app.menu.rename = None;
+            app.esc_handled |= !gone;
+        }
+    }
+    if let Some(Kind::LatticeBody(k)) = app.dialog.as_mut().map(|d| &mut d.kind)
+        && let Some(ask) = k.ask.take()
+    {
+        crate::lattice_pose::ask(app, ask);
+    }
     let Some(Kind::LatticeBody(k)) = app.dialog.as_mut().map(|d| &mut d.kind) else { return };
     if let Some((at, target)) = k.menu.take()
         && let Some((i, j)) = place(k, &target)
@@ -214,7 +255,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     let Some((i, how)) = k.replacing else { return };
-    let title = tr!("ui.lattice.replace_title", number = &(i + 1).to_string());
+    let title = tr!("ui.lattice.replace_title", name = &curve_name(app, i));
     let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let (closed, action) = Confirm::new(egui::Id::unique("sc_lattice_replace"), "status_warning", &title)
         .tone(Tone::Warning)

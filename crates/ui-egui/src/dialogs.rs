@@ -733,7 +733,7 @@ crate::dialog_descriptor::dialog_descriptors! {
             Dogbone(crate::dialogs_dogbone::Dogbone),
             /// Twist, Taper or Bend Body (jamnut's `body.twist`, `body.taper`, `body.bend`; `dialogs_deform_body`).
             DeformBody(crate::dialogs_deform_body::DeformBody),
-            /// Lattice Body (`dialogs_lattice`; deform fork).
+            /// Curve/Lattice Deform (`dialogs_lattice`; deform fork).
             LatticeBody(Box<crate::dialogs_lattice::LatticeBody>),
             /// Tab and Slot (`dialogs_tab_slot`).
             TabSlot(crate::dialogs_tab_slot::TabSlot),
@@ -2530,7 +2530,7 @@ impl Dialog {
         let optional = |index: usize| {
             (index == 1 && matches!(self.kind, Kind::Primitive { cmd: "solid.coil", .. }))
                 || (index == 0 && matches!(self.kind, Kind::Align { .. }))
-                // Deform fork: Lattice Body needs no guide curves.
+                // Deform fork: Curve/Lattice Deform needs no guide curves.
                 || (index == 1 && matches!(self.kind, Kind::LatticeBody(_)))
                 || matches!(self.inputs[index].label, "joint.side_1_snap" | "joint.side_2_snap")
                 || crate::hole_refs::hidden_input(self, index)

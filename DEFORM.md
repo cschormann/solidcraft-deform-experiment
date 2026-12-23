@@ -25,7 +25,7 @@ cschormann/solidcore: its deform files are the same as `kernel/lattice-deform` a
 | SolidCraft | `upstream/main` (tangency-labs/solidcraft) at `aedad533f4`, 2026-12-20 |
 | jamnut's features and maps | `jamnut/taper` at `0580e89628` (contains `bend-twist`): Twist Body, Bend Body, Taper Body (`body.twist`, `body.bend`, `body.taper`), his twist, bend and taper maps, `Law`, and the SpaceMap hooks (pieces, exact images) in `solidcore-deform` |
 | Our kernel changes | `kernel/lattice-deform` (cschormann/solidcore) at `4075c544da`: `deform.rs`, `deform/brep.rs`, `deform/surface_map.rs` copied (upstream has not touched them apart from jamnut's code, which they already contain); `solidcore-kernel/.../brep/mirror.rs` merged three ways |
-| Our maps | `solidcore/crates/solidcore-lattice` (library name `lattice_deform`): the lattice (cage) map and the programmed map (`ProcMap`, `ExactThenLattice`) from brep-deform-prototype's `lattice-deform` crate at `8bec9bd`, with `basis`, `displacement` and `resampled` added for Lattice Body |
+| Our maps | `solidcore/crates/solidcore-lattice` (library name `lattice_deform`): the lattice (cage) map and the programmed map (`ProcMap`, `ExactThenLattice`) from brep-deform-prototype's `lattice-deform` crate at `8bec9bd`, with `basis`, `displacement` and `resampled` added for Curve/Lattice Deform |
 
 Remotes: `upstream` (tangency-labs/solidcraft), `jamnut` (jamnut/solidcraft), `kernel`
 (cschormann/solidcore, our kernel fork). To take newer work: `git fetch upstream jamnut`, then
@@ -172,7 +172,7 @@ Twist and Taper work the same way:
   `length` still works, and opens in the dialog as the same range in insets.
 - The fast preview cuts the mesh at slices square to the axis, and at both ends of the range.
 
-## Lattice Body
+## Curve/Lattice Deform
 
 `body.lattice` (`FeatureKind::LatticeBody`): one cubic lattice round the picked bodies, whose points
 are moved in the view. Sketch curves can bend the lattice first.
@@ -185,7 +185,8 @@ are moved in the view. Sketch curves can bend the lattice first.
   lattice follows them; the moves stay in mm.
 - **Limits**: a body turned against the component's axes is refused. In a component that is placed
   away from the origin the dialog shows no lattice.
-- **Dialog** (`dialogs_lattice.rs`): the longest side starts with 11 points, the others fewer in
+- **Dialog** (`dialogs_lattice.rs`): the sections follow the order things are applied in, first the guide
+  curves, then the lattice. The longest side starts with 11 points, the others fewer in
   proportion, at least 4; 16 at most. Undo and Redo are buttons and cover every change, typed ones
   included.
 - **View** (`lattice_handles.rs`): the clicks and SolidCraft's own box and lasso pick points; one
@@ -207,6 +208,10 @@ are moved in the view. Sketch curves can bend the lattice first.
     Inverse negates the mirror image's turns (bend and twist). Where the other curve is drawn the
     other way round (its far ends are the near ones), or on the same curve, the position is counted
     from the other end and the part moves the other way.
+  - Names (`LatticeCurve::name`) are ours: SolidCraft's sketch curves only have ids that start over in
+    each sketch. A new curve is called by the next free number and keeps it.
+  - Save and Load Curve Deform (`lattice_pose.rs`): a JSON file (`.solidcraft-curves.json`) with the
+    pivots per name, hinge widths as shares of the curve. Loaded by name, not by place or parent.
   - A point follows the nearest place on each curve, seen along the sketch's normal. Where several
     are about as near, the lead passes over gradually, within 3 % of the box's diagonal.
   - An attached curve starts at the end nearer to its parent and rides rigidly on the parent's

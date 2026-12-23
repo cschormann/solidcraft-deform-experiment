@@ -43,6 +43,9 @@ pub struct LatticeCurveParams {
     pub sketch: SketchRef,
     /// The curve's id in it.
     pub curve: String,
+    /// A name of its own, unlike the others'.
+    #[serde(default)]
+    pub name: Option<String>,
     /// The place in the list, from 0, of the curve it is attached to and rides on.
     #[serde(default)]
     pub parent: Option<u32>,

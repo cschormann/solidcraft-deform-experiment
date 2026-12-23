@@ -943,7 +943,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj
     if crate::deform_handles::applies(&d) {
         crate::deform_handles::show(app, ui, painter, proj, &mut d);
     }
-    // Lattice Body (deform fork): the lattice, its picks and their gizmo.
+    // Curve/Lattice Deform (deform fork): the lattice, its picks and their gizmo.
     if matches!(d.kind, Kind::LatticeBody(_)) {
         crate::lattice_handles::show(app, ui, painter, proj, &mut d);
     }

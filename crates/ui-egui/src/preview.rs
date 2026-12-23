@@ -1397,7 +1397,7 @@ pub fn update(app: &mut SolveApp, ctx: &egui::Context) {
     // Bend: the bent display mesh at once, the kernel's solid once the inputs stand still.
     let fast_up = pv.fast_key == Some(key) && pv.shown_key != Some(key);
     let fast = if pv.shown_key != Some(key) && !fast_up { crate::deform_preview::compute(app, colors) } else { None };
-    // Lattice Body: the kernel only works when asked, the fast preview serves until then.
+    // Curve/Lattice Deform: the kernel only works when asked, the fast preview serves until then.
     let on_demand = crate::dialogs_lattice::holds_kernel(app);
     let pv = &mut app.preview;
     if let Some(built) = fast {

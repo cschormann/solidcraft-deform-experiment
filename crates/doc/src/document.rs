@@ -1076,6 +1076,9 @@ pub struct LatticeMove {
 pub struct LatticeCurve {
     pub sketch: SketchId,
     pub curve: String,
+    /// What it is called in the dialog, unlike the others. Without one it goes by its place.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// The curve of the same list it is attached to and rides on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<u32>,

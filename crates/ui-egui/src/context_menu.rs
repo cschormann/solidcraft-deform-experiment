@@ -186,7 +186,7 @@ pub enum Target {
     LoftOutline,
     /// The cage of the T-spline Surface being edited: Split in Four, Finish, Cancel (#446).
     TsplineCage,
-    /// A guide curve of the Lattice Body dialog: Copy and Paste (deform fork).
+    /// A guide curve of the Curve/Lattice Deform dialog: Copy and Paste (deform fork).
     LatticeCurve {
         curve: usize,
     },
@@ -413,6 +413,8 @@ pub enum RenameWhat {
     Selection(String),
     Joint(u64),
     SavedSection(String),
+    /// A guide curve of the open Curve/Lattice Deform dialog, by its place (deform fork).
+    LatticeCurve(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -3558,6 +3560,7 @@ pub fn start_rename(app: &mut SolveApp, what: RenameWhat, at: Pos2) {
         RenameWhat::View(v) => v.clone(),
         RenameWhat::Selection(v) => v.clone(),
         RenameWhat::SavedSection(s) => s.clone(),
+        RenameWhat::LatticeCurve(i) => crate::lattice_clip::curve_name(app, *i),
         RenameWhat::Joint(j) => doc.assembly.joints.iter().find(|x| x.id == *j).map(|x| x.name.clone()).unwrap_or_default(),
     };
     app.menu.rename = Some(Rename { what, text, at, focused: false, inline: false, inline_id: None, session: app.session.uid });
@@ -3577,6 +3580,10 @@ pub(crate) fn commit_rename(app: &mut SolveApp, r: &Rename) -> Result<(), String
         return Ok(());
     }
     let result = match &r.what {
+        RenameWhat::LatticeCurve(i) => {
+            crate::lattice_clip::rename(app, *i, &name);
+            Ok(())
+        }
         RenameWhat::Body(old) => {
             // One body goes the way several do: a name another body has becomes the next free
             // `name (2)`, `name (3)`… (#25147, #12341). The command renames the body where it is

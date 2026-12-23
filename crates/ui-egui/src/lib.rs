@@ -127,6 +127,7 @@ pub mod dialogs_lattice;
 pub(crate) mod lattice_clip;
 pub(crate) mod lattice_curves;
 pub(crate) mod lattice_handles;
+pub(crate) mod lattice_pose;
 mod lattice_preview;
 pub(crate) mod lattice_soft;
 mod deform_preview;

@@ -1,4 +1,4 @@
-//! Soft selection for Lattice Body (deform fork): the points round the picked ones follow a drag in
+//! Soft selection for Curve/Lattice Deform (deform fork): the points round the picked ones follow a drag in
 //! part, less the farther they lie. A follower takes its share of the move, of the angle and of the
 //! scale itself, so a turn stays a turn.
 use std::collections::BTreeSet;

@@ -228,7 +228,7 @@ pub struct ViewportState {
     /// egui's ordinary `clicked` for the same release so a second on-click cannot finish the
     /// shape (or wipe its Diameter box) when the centre is an existing sketch point (#8899).
     pub(crate) draw_drag_handled: bool,
-    /// Shift, Ctrl or Cmd is held over an open Lattice Body: a click picks a point the gizmo covers
+    /// Shift, Ctrl or Cmd is held over an open Curve/Lattice Deform: a click picks a point the gizmo covers
     /// (deform fork).
     pub(crate) lattice_adds: bool,
     /// A tool's click moved on the way (#2448): egui takes a press that moves past its
@@ -6675,7 +6675,7 @@ fn pick_cached_with(app: &mut SolveApp, proj: &Proj, pos: Pos2, feedback: Option
     if crate::tspline_edit::active(app) {
         return crate::tspline_edit::hit(app, proj, pos).map(|handle| Hit::TsplineMarker { handle }).into_iter().collect();
     }
-    // Lattice Body picks its own points (deform fork).
+    // Curve/Lattice Deform picks its own points (deform fork).
     if crate::lattice_handles::active(app) {
         return crate::lattice_handles::hit(app, proj, pos).map(|handle| Hit::TsplineMarker { handle }).into_iter().collect();
     }
@@ -12081,7 +12081,7 @@ pub(crate) fn preview_should_roll_back(
     platform: crate::tool_modifiers::Platform,
     manipulator_dragging: bool,
 ) -> bool {
-    // Lattice Body has nothing to pick on the body behind its preview, and Ctrl or Cmd toggles
+    // Curve/Lattice Deform has nothing to pick on the body behind its preview, and Ctrl or Cmd toggles
     // its points (deform fork).
     app.dialog.as_ref().is_some_and(|d| d.previews() && !matches!(d.kind, crate::dialogs::Kind::LatticeBody(_)))
         && app.preview.active
@@ -13440,7 +13440,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             } else if crate::tspline_edit::open_menu(app, p) {
                 // The T-spline cage editor: its menu, on the hovered point, line or square.
             } else if crate::lattice_clip::open_menu(app, &proj, p) {
-                // A guide curve of the Lattice Body dialog: Copy and Paste (deform fork).
+                // A guide curve of the Curve/Lattice Deform dialog: Copy and Paste (deform fork).
             } else if app.preferences.right_click_confirms {
                 crate::dialogs::right_click(app);
             }

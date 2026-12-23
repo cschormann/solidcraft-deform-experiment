@@ -1,4 +1,4 @@
-//! Lattice Body in the view (deform fork): the lattice's points and lines, picked by a click
+//! Curve/Lattice Deform in the view (deform fork): the lattice's points and lines, picked by a click
 //! (Shift adds, Ctrl or Cmd toggles) or by the view's own box or lasso, and one gizmo on the picked
 //! points that does all three: arrows, squares and the ball move, rings turn, and the small squares
 //! past the arrows scale, one direction each, with a larger one that scales all three. One point

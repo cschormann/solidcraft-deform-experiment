@@ -1,4 +1,4 @@
-//! Lattice Body (`body.lattice`; deform fork): a lattice of points round the picked bodies, whose
+//! Curve/Lattice Deform (`body.lattice`; deform fork): a lattice of points round the picked bodies, whose
 //! points are picked and moved, turned and scaled in the view ([`crate::lattice_handles`]). The
 //! bodies' display mesh follows at once ([`crate::lattice_preview`]). The kernel's solid can take many
 //! seconds, so it is made only on OK or when asked for with Update Exact Shape.
@@ -80,6 +80,10 @@ pub struct LatticeBody {
     pub(crate) menu: Option<(egui::Pos2, crate::context_menu::Target)>,
     /// The curve whose pivots are to be replaced by the copied ones, once that is confirmed.
     pub(crate) replacing: Option<(usize, crate::lattice_clip::How)>,
+    /// Save or Load Curve Deform was pressed ([`crate::lattice_pose`]).
+    pub(crate) ask: Option<crate::lattice_pose::Ask>,
+    /// What came of the last one, an error if it failed.
+    pub(crate) said: Option<Result<String, String>>,
     /// The input that was active when the rows were last shown.
     active: usize,
     /// How far each point is moved from where it rests or the curves take it, in the lattice's order ([`Grid::place`]).
@@ -123,6 +127,8 @@ impl Default for LatticeBody {
             copied: None,
             menu: None,
             replacing: None,
+            ask: None,
+            said: None,
             active: 0,
             moves: vec![[0.0; 3]; 125],
             before_counts: None,
@@ -439,6 +445,12 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, input
     if k.shapes() && crate::lattice_preview::folds() {
         host.show([Field::content("lattice_folds", Content::Error(tr!(app, "ui.lattice.folds")))]);
     }
+    if host.expanded("lattice_curves_section", tr!(app, "ui.lattice.curves"), true) {
+        lattice_curves::rows(app, host, k, inputs);
+    } else if k.click != 2 {
+        // While the clicks pick curves the field stays in reach.
+        host.hide_picks(&[lattice_curves::INPUT]);
+    }
     if host.expanded("lattice_section", tr!(app, "ui.lattice.section"), true) {
         let whole = |text: &str| text.trim().parse::<usize>().ok().map(|n| n as f64);
         let range = *COUNTS.start() as i64..=*COUNTS.end() as i64;
@@ -462,12 +474,6 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, input
             },
         )]);
         soft_rows(app, host, k, inputs);
-    }
-    if host.expanded("lattice_curves_section", tr!(app, "ui.lattice.curves"), true) {
-        lattice_curves::rows(app, host, k, inputs);
-    } else if k.click != 2 {
-        // While the clicks pick curves the field stays in reach.
-        host.hide_picks(&[lattice_curves::INPUT]);
     }
     if host.expanded("lattice_saved_section", tr!(app, "ui.lattice.saved"), !k.saved.is_empty()) {
         enter |= saved_rows(app, host, k, inputs);
@@ -577,9 +583,12 @@ fn key(app: &SolveApp, k: &LatticeBody, inputs: &[SelInput]) -> Option<u64> {
     let cmds = commands(app, k, inputs).ok()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     app.session.revision.hash(&mut h);
-    // A saved selection does not change the shape.
+    // A saved selection does not change the shape, nor what a curve is called.
     let mut p = cmds.into_iter().next()?.1;
     p.as_object_mut()?.remove("selections");
+    for c in p.get_mut("curves").and_then(Value::as_array_mut).into_iter().flatten() {
+        c.as_object_mut()?.remove("name");
+    }
     p.to_string().hash(&mut h);
     Some(h.finish())
 }
