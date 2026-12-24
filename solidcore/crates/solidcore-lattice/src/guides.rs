@@ -56,6 +56,7 @@ pub struct Guide {
     pub up: V3,
     /// The guide it is attached to. It then starts at the end nearer to that one.
     pub parent: Option<usize>,
+    /// The points that bend, twist and scale what follows them along the curve.
     pub pivots: Vec<Pivot>,
 }
 

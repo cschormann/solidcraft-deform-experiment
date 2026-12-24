@@ -421,13 +421,21 @@ struct DerivNet {
 pub enum FoldCheck {
     /// `det J > 0` proved over the whole region: the map does not fold there.
     Proved {
+        /// The least `det J` can be over the region.
         min_det_lower_bound: f64,
+        /// How many boxes were looked at.
         boxes: usize,
     },
     /// `det J <= 0` proved somewhere in the box: the map folds or collapses there.
-    Folds { at: Box3 },
+    Folds {
+        /// The box with the fold.
+        at: Box3,
+    },
     /// Neither proved within the subdivision budget.
-    Undecided { at: Box3 },
+    Undecided {
+        /// The box looked at last.
+        at: Box3,
+    },
 }
 
 impl LatticeMap {
@@ -1094,7 +1102,7 @@ impl LatticeMap {
     }
 
     #[allow(clippy::indexing_slicing)] // the indices run over the 3 axes
-    fn jacobian3(&self, jd: [[Ivl; 3]; 3], widen: f64) -> Jacobian3 {
+    fn jacobian3(jd: [[Ivl; 3]; 3], widen: f64) -> Jacobian3 {
         std::array::from_fn(|r| {
             std::array::from_fn(|c| {
                 let id = if r == c { 1.0 } else { 0.0 };
@@ -1354,7 +1362,7 @@ impl SpaceMap for LatticeMap {
         };
         let s = self.slack();
         let slack: Box3 = [(-s, s); 3];
-        Ok(Some((self.jacobian3(jd, 0.0), slack)))
+        Ok(Some((Self::jacobian3(jd, 0.0), slack)))
     }
 
     fn as_sync(&self) -> Option<&(dyn SpaceMap + Sync)> {
@@ -1392,7 +1400,7 @@ impl SpaceMap for LatticeMap {
         let hess: solidcore::deform::Hessian3 = std::array::from_fn(|r| {
             std::array::from_fn(|a| std::array::from_fn(|b| (hd[r][a][b].lo, hd[r][a][b].hi)))
         });
-        Ok(Some((self.jacobian3(jd, 0.0), hess)))
+        Ok(Some((Self::jacobian3(jd, 0.0), hess)))
     }
 }
 

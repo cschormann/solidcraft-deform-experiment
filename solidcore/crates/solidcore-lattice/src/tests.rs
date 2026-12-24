@@ -276,7 +276,11 @@ fn fold_check_proves_twist_and_catches_a_fold() {
     for i in 0..=20 {
         for j in 0..=20 {
             for kk in 0..=20 {
-                min_det = min_det.min(f.det_at([i as f64 / 2.0, j as f64 / 2.0, kk as f64 / 2.0]));
+                min_det = min_det.min(f.det_at([
+                    f64::from(i) / 2.0,
+                    f64::from(j) / 2.0,
+                    f64::from(kk) / 2.0,
+                ]));
             }
         }
     }
@@ -298,7 +302,7 @@ fn invalid_lattices_are_refused() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "prints how tight the fold bounds are"]
 fn diag_det_widths() {
     let l = twisted(3, 5);
     let b = l.bounds();
@@ -309,9 +313,9 @@ fn diag_det_widths() {
         for j in 0..=n {
             for kk in 0..=n {
                 let p = [
-                    b[0].0 + (b[0].1 - b[0].0) * i as f64 / n as f64,
-                    b[1].0 + (b[1].1 - b[1].0) * j as f64 / n as f64,
-                    b[2].0 + (b[2].1 - b[2].0) * kk as f64 / n as f64,
+                    b[0].0 + (b[0].1 - b[0].0) * f64::from(i) / f64::from(n),
+                    b[1].0 + (b[1].1 - b[1].0) * f64::from(j) / f64::from(n),
+                    b[2].0 + (b[2].1 - b[2].0) * f64::from(kk) / f64::from(n),
                 ];
                 let d = l.det_at(p);
                 if d < min_det {
@@ -337,7 +341,7 @@ fn diag_det_widths() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "prints the bounds of one folded lattice"]
 fn diag_fold_case() {
     let mut f = LatticeMap::new([0.0; 3], [10.0; 3], [3; 3], [6; 3]).unwrap();
     let p = f.control_point(2, 2, 2);
@@ -346,7 +350,7 @@ fn diag_fold_case() {
     for i in 0..=50 {
         for j in 0..=50 {
             for k in 0..=50 {
-                let q = [i as f64 / 5.0, j as f64 / 5.0, k as f64 / 5.0];
+                let q = [f64::from(i) / 5.0, f64::from(j) / 5.0, f64::from(k) / 5.0];
                 min_det = min_det.min(f.det_at(q));
             }
         }
@@ -496,7 +500,7 @@ fn uniform_knots_equidistant_identity_and_sound() {
     }
     assert!(matches!(
         l.certify_no_fold(l.bounds(), 10_000),
-        crate::FoldCheck::Proved { .. }
+        FoldCheck::Proved { .. }
     ));
 }
 

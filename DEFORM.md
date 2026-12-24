@@ -372,6 +372,21 @@ Recorded, not started: feedback on what is there comes first.
 - **Arrows in place of the dots**, showing which way each handle is dragged, as Extrude and Fillet
   have.
 
+- **Open a new Bend, Twist or Taper as it was last used** (jamnut's request). Not decided: which
+  variant is being clarified with the collaborators. What SolidCraft does today: *Preferences > Tools >
+  Command dialogs > Remember command dialog values* (off by default) brings back the last applied values
+  and options of most features until the app closes, picks left out; our deforms are not in its list
+  (`rememberable` in `dialogs.rs`; Inflate is). Without it, Fillet keeps its last radius until the app
+  closes, and Extrude and Hole have settings of their own that last across restarts. The variants:
+  1. Suggested: the modes always come back until the app closes (Interactive or Explicit, Angle or
+     Radius); the numbers (angle, radius, scale, continuity, formula, tolerance) only with that
+     preference on.
+  2. The numbers always come back too, as Fillet's radius does. A large angle or a tight radius from
+     the last part then opens on the next one.
+  3. Only what that preference does: nothing comes back while it is off.
+
+  In all of them, what belongs to one body stays out: picks, offsets, tilts and the insets.
+
 ## The two features (first cut)
 
 1. **Programmed deformations** (Deform Body): a list of twist, taper, bend and shear steps
