@@ -51,12 +51,14 @@ name appears for about two seconds.
 | Twist, Taper | At the end of the axis | End inset |
 | Twist | On the ring around the end | Angle |
 | Taper | On the ring around the end | End scale |
-| Bend | At the end of the bent line | Bend angle, or Bend radius if you bend by radius |
+| Bend | On a stick at one side of the body, where the bend starts | Start inset |
+| Bend | On a stick at the other side of the body, where the bend ends | End inset |
+| Bend | Just past the end of the bent line | Bend angle, or Bend radius if you bend by radius |
 | Bend, by radius | In the centre of the circle | Bend radius |
 
-Twist and Taper show their points in both modes. Bend shows its points only in Interactive mode. In
-Explicit mode it draws the neutral plane, and the circle it is bent around with the bend axis in the
-centre, without points.
+Twist and Taper show their points in both modes. In Explicit mode, Bend shows only the points for the
+start and end insets. It also draws the neutral plane, and the circle it is bent around with the bend
+axis in the centre.
 
 ### The gizmo (Interactive)
 
@@ -91,8 +93,9 @@ the axis line or the plane in the view, or open the **Axis** or **Neutral plane*
 
 ### The neutral plane and the bend angle (Bend, Interactive)
 
-The neutral plane is drawn as a faint sheet through the body, as it lies before the bend. The line
-along its middle bends with the body, and the point on its end sets the **Bend angle**:
+The neutral plane is drawn as a faint sheet through the body, as it lies before the bend. Its centre is
+the origin, marked with a small cross: the place that stays put. When you move the origin, the sheet
+moves with it. The line along the body bends with it, and the point on its end sets the **Bend angle**:
 
 - Drag the point away from the plane to bend the body that way, and to the other side to bend it the
   other way. A new bend starts at 10 degrees. At 0 the body is flat.
@@ -100,6 +103,11 @@ along its middle bends with the body, and the point on its end sets the **Bend a
   over the middle of the body.
 - It stops before the body closes on itself or folds over on the inside of the bend.
 - If you look straight down on the plane, the point has nowhere to go. Turn the view first.
+
+The two points at the sides of the body set where the bend starts and ends. A thin outline around the
+body shows each place on its surface. To bend only a part of the body,
+drag them along the bent line. The rest of the body stays straight. The bend
+angle does not change, so a shorter part is bent more tightly.
 
 ### Keys
 
@@ -158,7 +166,8 @@ although the picture looks right. See [Limits and troubleshooting](#limits-and-t
 3. The body is bent by 10 degrees to begin with. Drag the point on the end of the line to change that.
 4. To bend it another way, or to choose which part stays in place, click the neutral plane and use the
    gizmo.
-5. Click **OK**.
+5. To bend only a part of the body, drag the start and end points along the bent line.
+6. Click **OK**.
 
 ### Use an axis you already have
 
@@ -255,11 +264,13 @@ You can use `sin`, `cos`, `tan`, `exp`, `ln`, `log`, `sqrt`, `sinh`, `cosh`, `ta
 | Parameter | Mode | Default | What it does |
 |---|---|---|---|
 | **Set bend by** | Interactive | Angle | **Angle** or **Radius**. With Radius, the view also shows the circle that the plane is bent around, with the bend axis in its centre. |
-| **Bend angle** | Interactive | 10 deg | How far one end of the body is turned from the other. 0 is flat. A negative angle bends the other way. A full turn (360) is not possible, 355 is. |
+| **Bend angle** | Interactive | 10 deg | How far the bend turns from its start to its end. 0 is flat. A negative angle bends the other way. A full turn (360) is not possible, 355 is. |
 | **Bend radius** | Interactive | – | Instead of the angle, if **Set bend by** is Radius. A negative radius bends the other way. |
+| **Start inset** | Both | 0 mm | How far inside the body the bend starts, measured along the neutral plane. |
+| **End inset** | Both | 0 mm | How far inside the body the bend ends. |
 | **Neutral plane** (pick) | Explicit | None | The plane that keeps its length. |
 
-Below it, the dialog shows the other measure for information: the radius for an angle, and the angle for
+Below the angle or radius, the dialog shows the other measure for information: the radius for an angle, and the angle for
 a radius. Switching between them keeps the shape.
 
 The choice matters when the body gets longer later. With an angle, it bends more gently and its ends
@@ -279,7 +290,9 @@ plane (moved)** when the plane has been moved or tilted.
 To begin with, the plane faces the direction in which the body is thinnest, so a strip bends the easy
 way.
 
-The whole body is bent, from end to end. Bend has no insets and no Ease menus.
+Outside the insets the body runs on straight, in line with the bend. In Interactive mode the part that
+holds the plane's origin stays where it is, also when that part is straight. In Explicit mode the bend
+axis must lie over the part that bends. Bend has no Ease menus.
 
 ## Curve/Lattice Deform
 
@@ -441,6 +454,10 @@ and enter 0.
 
 **"the start and end insets leave nothing of the bodies' … mm"**
 Together, the insets are as long as the body or longer. Reduce **Start inset** or **End inset**.
+
+**"both limits are on the same side of the bend axis"**
+In Bend's Explicit mode, the picked axis does not lie over the part that bends. Reduce **Start inset** or
+**End inset**, or pick another axis.
 
 **"the direction to scale along runs along the axis"**
 In Taper, **Scale only along** must point across the axis. Pick another direction.

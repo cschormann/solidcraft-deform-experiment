@@ -1272,11 +1272,23 @@ pub struct BendPlane {
     pub tilt_3: Expr,
 }
 
+/// The part of the bodies a bend bends, measured inwards from where they start and end along the
+/// neutral plane, so it follows them. Past either end they run on straight, tangent to the bend.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+pub struct BendRange {
+    /// From where the bodies start to where the bend starts.
+    #[walk(length = "Start inset")]
+    pub start: Expr,
+    /// From where the bend ends to where the bodies end.
+    #[walk(length = "End inset")]
+    pub end: Expr,
+}
+
 /// How far a [`BendPlane`] bends; below zero, the other way.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BendAmount {
-    /// The turn from one end of the bodies to the other, 0 for none: a longer body bends more gently.
+    /// The turn from where the bend starts to where it ends, 0 for none: a longer body bends more gently.
     Angle {
         #[walk(angle = "Bend angle")]
         angle: Expr,
@@ -4653,6 +4665,9 @@ pub enum FeatureKind {
         /// The bend's plane on the bodies; `axis` is then the way it runs, and `neutral` is not used.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placed: Option<BendPlane>,
+        /// Where the bend starts and ends along the bodies; without it, at their ends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<BendRange>,
     },
     /// Twist bodies about an axis (`body.twist`): from the point `start` along `axis` from the
     /// axis's own origin, each slice square to the axis turns about it by an angle growing to

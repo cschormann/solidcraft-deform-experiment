@@ -20,7 +20,7 @@ pub struct BendPlaneParams {
     /// along Z they are X and Y. Left out: the one the bodies are thinnest along.
     #[serde(default)]
     pub facing: Option<PlaneFacing>,
-    /// The turn from one end of the bodies to the other: 0 bends nothing, below zero bends the other
+    /// The turn from where the bend starts to where it ends: 0 bends nothing, below zero bends the other
     /// way, and a full turn is refused. Give this or `radius`.
     #[serde(default)]
     pub angle: Option<AngleExpr>,
@@ -46,6 +46,18 @@ pub struct BendPlaneParams {
     /// Its turn about `direction`, made first (default 0).
     #[serde(default)]
     pub tilt_3: Option<AngleExpr>,
+}
+
+/// The part of the bodies a bend bends; past its ends they run on straight, tangent to the bend.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct BendRangeParams {
+    /// How far inside the bodies' first end along the neutral plane it starts (default `0 mm`).
+    #[serde(default)]
+    pub start: Option<LengthExpr>,
+    /// How far inside the bodies' last end it ends (default `0 mm`).
+    #[serde(default)]
+    pub end: Option<LengthExpr>,
 }
 
 /// One of the two directions across a bend's own.
@@ -80,6 +92,10 @@ pub struct BendBodyParams {
     /// The bend set by a plane on the bodies instead of by an axis and a neutral plane.
     #[serde(default)]
     pub plane: Option<BendPlaneParams>,
+    /// Bends only a part of the bodies' length. With `axis` and `neutral`, the axis must lie over that
+    /// part; with `plane`, the straight part its point is in stays put.
+    #[serde(default)]
+    pub range: Option<BendRangeParams>,
     /// Refitting tolerance (length, default `0.005 mm`).
     #[serde(default)]
     pub tolerance: Option<LengthExpr>,

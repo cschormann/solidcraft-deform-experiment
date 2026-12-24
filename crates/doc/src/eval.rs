@@ -31751,7 +31751,7 @@ pub use shaft_spline::{shaft_radius_at, spline_start_at};
 #[path = "eval_surface.rs"]
 mod surface;
 pub use surface::{
-    BendPlaneAt, BendRingAt, bend_direction, bend_plane, bend_radius, bend_ring, bend_ring_box, box_along, lattice_guides, lattice_options,
+    BendPlaneAt, BendRingAt, bend_direction, bend_plane, bend_radius, bend_ring, bend_ring_box, bend_run, box_along, lattice_guides, lattice_options,
     longest_side, place_across, placed_axis, plane_turned, refined_symmetric_uses_half_walls, ring_across, thinnest_is_second,
 };
 #[path = "eval_tab_slot.rs"]

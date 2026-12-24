@@ -182,7 +182,8 @@ pub fn bend_ring((min, max): (Vec3, Vec3), dir: Vec3, position: f64, distance: f
 /// A [`crate::BendPlane`] worked out on the bodies' box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BendPlaneAt {
-    /// The point of the plane that stays put.
+    /// The point of the plane that stays put: the one the plane was moved to, or where that is
+    /// outside `run`, the end of `run` next to it (the straight part it is in then stays put whole).
     pub origin: Vec3,
     /// The plane's unit directions: along the part, square to the plane (the way a bend above zero
     /// goes) and the bend axis's (`along` x `normal`).
@@ -191,15 +192,17 @@ pub struct BendPlaneAt {
     pub axis: Vec3,
     /// Where the bodies' box starts and ends along the plane, from `origin`.
     pub ends: (f64, f64),
+    /// Where the bend starts and ends along the plane, from `origin`: `run.0 <= 0 <= run.1`.
+    pub run: (f64, f64),
     /// The turn (radians) per mm along the plane; 0 bends nothing.
     pub curvature: f64,
 }
 
 impl BendPlaneAt {
-    /// The turn (radians) from one end of the bodies to the other.
+    /// The turn (radians) from where the bend starts to where it ends.
     #[must_use]
     pub fn angle(&self) -> f64 {
-        self.curvature * (self.ends.1 - self.ends.0)
+        self.curvature * (self.run.1 - self.run.0)
     }
 
     /// The bend axis's side of the plane (unit) and its distance; `None` for a bend too slight to have one.
@@ -207,6 +210,35 @@ impl BendPlaneAt {
     pub fn axis_at(&self) -> Option<(Vec3, f64)> {
         (self.angle().abs() > 1e-7).then(|| (self.normal * self.curvature.signum(), 1.0 / self.curvature.abs()))
     }
+}
+
+/// The part of `ends` a bend bends: `inset` (mm) in from each ([`crate::BendRange`]).
+///
+/// # Errors
+///
+/// Insets that are not finite or leave nothing.
+pub fn bend_run(ends: (f64, f64), inset: [f64; 2]) -> Result<(f64, f64)> {
+    let run = (ends.0 + inset[0], ends.1 - inset[1]);
+    if (run.1 - run.0).is_finite() && run.1 - run.0 > 1e-9 {
+        Ok(run)
+    } else {
+        Err(DocError::Invalid(format!("Bend: the start and end insets leave nothing of the bodies' {:.3} mm", ends.1 - ends.0)))
+    }
+}
+
+/// Points on the planes where a bend bending `run` of bodies that lie from `ends.0` to `ends.1` along
+/// `along` from `origin` starts and ends, for the kernel: none where it bends them whole. An end
+/// that is not cut off is put well past the bodies, where it splits no face.
+fn bend_limits(origin: Vec3, along: Vec3, ends: (f64, f64), run: (f64, f64)) -> Vec<Vec3> {
+    let length = ends.1 - ends.0;
+    let near = 1e-9 * (1.0 + length);
+    let cut = (run.0 > ends.0 + near, run.1 < ends.1 - near);
+    if !(cut.0 || cut.1) {
+        return Vec::new();
+    }
+    let first = if cut.0 { run.0 } else { ends.0.min(0.0) - length };
+    let last = if cut.1 { run.1 } else { ends.1.max(0.0) + length };
+    vec![origin + along * first, origin + along * last]
 }
 
 /// The two directions across `u` and `u` itself ([`place_across`]) turned by `tilt` (radians) as a
@@ -225,11 +257,12 @@ pub fn plane_turned(u: Vec3, tilt: [f64; 3]) -> [Vec3; 3] {
 }
 
 /// The bend of a plane running along `dir` on the box `(min, max)`: `offset` (mm), `tilt` and the
-/// angle or radius of `amount` (radians or mm) as [`crate::BendPlane`] keeps them.
+/// angle or radius of `amount` (radians or mm) as [`crate::BendPlane`] keeps them, between the
+/// insets `inset` (mm) of [`crate::BendRange`].
 ///
 /// # Errors
 ///
-/// No direction, a value that is not finite, or a radius of zero.
+/// No direction, a value that is not finite, a radius of zero, or insets that leave nothing.
 pub fn bend_plane(
     (min, max): (Vec3, Vec3),
     dir: Vec3,
@@ -237,6 +270,7 @@ pub fn bend_plane(
     offset: [f64; 3],
     tilt: [f64; 3],
     amount: (crate::expr::Kind, f64),
+    inset: [f64; 2],
 ) -> Result<BendPlaneAt> {
     let l = dir.length();
     if !(l.is_finite() && l > 1e-12) {
@@ -251,14 +285,20 @@ pub fn bend_plane(
     let normal = if faces_second { second } else { first };
     let origin = (min + max) * 0.5 + a * offset[0] + b * offset[1] + u * offset[2];
     let ends = box_along((min, max), origin, along);
-    let length = ends.1 - ends.0;
+    if ends.1 - ends.0 <= 1e-9 {
+        return Err(DocError::Invalid("Bend: the bodies have no length along the neutral plane".into()));
+    }
+    let run = bend_run(ends, inset)?;
     let curvature = match amount {
         (Kind::Length, r) if r.abs() > 1e-6 => 1.0 / r,
         (Kind::Length, _) => return Err(DocError::Invalid("Bend: the radius must not be zero".into())),
-        (_, angle) if length > 1e-9 => angle / length,
-        _ => return Err(DocError::Invalid("Bend: the bodies have no length along the neutral plane".into())),
+        (_, angle) => angle / (run.1 - run.0),
     };
-    Ok(BendPlaneAt { origin, along, normal, axis: along.cross(normal), ends, curvature })
+    // Outside the bend the plane's point is on a straight part: that part stays put, and the bend
+    // leaves it at its nearer end.
+    let foot = 0.0_f64.max(run.0).min(run.1);
+    let from_foot = |(a, b): (f64, f64)| (a - foot, b - foot);
+    Ok(BendPlaneAt { origin: origin + along * foot, along, normal, axis: along.cross(normal), ends: from_foot(ends), run: from_foot(run), curvature })
 }
 
 /// Whether a box of `size` is thinnest along the second of the two directions across `u`
@@ -458,14 +498,26 @@ fn bend_axis(doc: &Document, vals: &BTreeMap<String, Value>, st: &ModelState, co
 pub fn bend_radius(doc: &Document, st: &ModelState, component: u64, axis: &crate::AxisRef, neutral: &crate::BendNeutral) -> Result<f64> {
     let (vals, _) = doc.param_values();
     let (o, d, n) = bend_axis_and_neutral(doc, &vals, st, component, axis, neutral)?;
+    Ok(bend_round(o, d, n)?.radius)
+}
+
+/// The bend round an axis line keeping lengths on a plane (`n.2`) or on the plane through a line, as
+/// [`bend_axis_and_neutral`] gives them.
+fn bend_round(o: Vec3, d: Vec3, n: (Vec3, Vec3, bool)) -> Result<kernel::services::bend::BendOptions> {
     let surface = if n.2 {
         kernel::services::bend::Neutral::Plane { origin: [n.0.x, n.0.y, n.0.z], normal: [n.1.x, n.1.y, n.1.z] }
     } else {
         kernel::services::bend::Neutral::Line { origin: [n.0.x, n.0.y, n.0.z], dir: [n.1.x, n.1.y, n.1.z] }
     };
     kernel::services::bend::BendOptions::round_axis([o.x, o.y, o.z], [d.x, d.y, d.z], surface, 1.0)
-        .map(|opts| opts.radius)
         .map_err(|e| DocError::Invalid(format!("Bend: {e}")))
+}
+
+/// Where the neutral plane of such a bend lies nearest its axis, and the way it runs along the part.
+fn bend_foot(o: Vec3, d: Vec3, n: (Vec3, Vec3, bool)) -> Result<(Vec3, Vec3)> {
+    let opts = bend_round(o, d, n)?;
+    let [p, normal, axis] = [opts.origin, opts.normal, opts.axis].map(|[x, y, z]| Vec3::new(x, y, z));
+    Ok((p, normal.cross(axis)))
 }
 
 pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut ModelState, warning: &mut Option<String>) -> Result<()> {
@@ -1661,7 +1713,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             stays_a_surface(st, *stays_surface);
             Ok(())
         }
-        FeatureKind::BendBody { bodies, axis, neutral, tolerance, ring, placed } => {
+        FeatureKind::BendBody { bodies, axis, neutral, tolerance, ring, placed, range } => {
             let tol = val(vals, tolerance, Kind::Length)?;
             if !(tol.is_finite() && tol > 0.0) {
                 return Err(DocError::Invalid("Bend: the tolerance must be above zero".into()));
@@ -1669,8 +1721,13 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             if bodies.is_empty() {
                 return Err(DocError::Invalid("Bend: no bodies to bend".into()));
             }
+            let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
+            let inset = match range {
+                Some(r) => [val(vals, &r.start, Kind::Length)?, val(vals, &r.end, Kind::Length)?],
+                None => [0.0; 2],
+            };
+            let mut limits = Vec::new();
             let (axis_origin, axis_dir, neutral) = if let Some(plane) = placed {
-                let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
                 let (length, angle) = (|e| val(vals, e, Kind::Length), |e| val(vals, e, Kind::Angle));
                 let at = bend_plane(
                     bend_ring_box(doc, st, f.component, &names)?,
@@ -1682,12 +1739,13 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                         crate::BendAmount::Angle { angle: e } => (Kind::Angle, angle(e)?),
                         crate::BendAmount::Radius { radius } => (Kind::Length, length(radius)?),
                     },
+                    inset,
                 )?;
+                limits = bend_limits(at.origin, at.along, at.ends, at.run);
                 // Flat: the bodies stay as they are.
                 let Some((towards, radius)) = at.axis_at() else { return Ok(()) };
                 (at.origin + towards * radius, at.axis, (at.origin, towards, true))
             } else if let Some(ring) = ring {
-                let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
                 let at = bend_ring(
                     bend_ring_box(doc, st, f.component, &names)?,
                     bend_axis(doc, vals, st, f.component, axis)?.1,
@@ -1698,7 +1756,14 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 )?;
                 (at.axis, at.axis_dir, (at.neutral, at.towards, true))
             } else if let Some(neutral) = neutral {
-                bend_axis_and_neutral(doc, vals, st, f.component, axis, neutral)?
+                let (o, d, n) = bend_axis_and_neutral(doc, vals, st, f.component, axis, neutral)?;
+                if range.is_some() {
+                    // Here the axis is the one picked, so the bend stays under it.
+                    let (p, along) = bend_foot(o, d, n)?;
+                    let ends = box_along(bend_ring_box(doc, st, f.component, &names)?, p, along);
+                    limits = bend_limits(p, along, ends, bend_run(ends, inset)?);
+                }
+                (o, d, n)
             } else {
                 return Err(DocError::Invalid(
                     "Bend: this bend was saved before the axis set the radius: pick its axis line and neutral plane again".into(),
@@ -1723,8 +1788,15 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 } else {
                     kernel::services::bend::Neutral::Line { origin: [no.x, no.y, no.z], dir: [nv.x, nv.y, nv.z] }
                 };
-                let opts = kernel::services::bend::BendOptions::round_axis([ao.x, ao.y, ao.z], [ad.x, ad.y, ad.z], surface, tol)
+                let mut opts = kernel::services::bend::BendOptions::round_axis([ao.x, ao.y, ao.z], [ad.x, ad.y, ad.z], surface, tol)
                     .map_err(|e| DocError::Invalid(format!("Bend: {e}")))?;
+                opts.limits = limits
+                    .iter()
+                    .map(|p| {
+                        let p = to_body_point(*p);
+                        kernel::services::bend::Limit::Point { at: [p.x, p.y, p.z] }
+                    })
+                    .collect();
                 let bent = kernel::bend_body(&mb.body, &opts)?;
                 if let Some(slot) = st.bodies.get_mut(i) {
                     *slot = mb.remade(crate::lineage::Traced::step(bent, &[&mb.traced()]));

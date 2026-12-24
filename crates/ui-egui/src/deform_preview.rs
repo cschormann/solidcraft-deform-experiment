@@ -103,22 +103,27 @@ impl SliceMap for BendFrame {
     fn cuts(&self, lo: f64, hi: f64) -> Vec<f64> {
         let step = (self.radius * STEP).max((hi - lo) / MOST_SLICES).max(1e-9);
         let (first, last) = ((lo / step).floor() as i64 + 1, (hi / step).ceil() as i64);
-        (first..last).map(|i| i as f64 * step).collect()
+        let turning = (first..last).map(|i| i as f64 * step).filter(|s| *s > self.run.0 && *s < self.run.1);
+        let limit = |s: f64| (s > lo && s < hi).then_some(s);
+        limit(self.run.0).into_iter().chain(turning).chain(limit(self.run.1)).collect()
     }
 
     /// Where the bend puts a point. Material on or past the axis, which the kernel refuses, stops
     /// at the axis.
     fn point(&self, [s, d, w]: [f64; 3]) -> Vec3 {
-        let (rho, phi) = ((self.radius - d).max(0.0), s / self.radius);
-        self.origin + self.dir([rho * phi.det_sin(), self.radius - rho * phi.det_cos(), w])
+        let turning = s.max(self.run.0).min(self.run.1);
+        // Past the bend the slice there goes straight on.
+        let (rho, (sin, cos), on) = ((self.radius - d).max(0.0), (turning / self.radius).det_sin_cos(), s - turning);
+        self.origin + self.dir([rho * sin + on * cos, self.radius - rho * cos + on * sin, w])
     }
 
     /// The normal of the bent surface: the slice is squeezed by `rho / radius` along the bend, so
     /// the normal's share along it grows by the inverse; then it turns with the slice.
-    fn normal(&self, c: &Corner, _: f64) -> Vec3 {
-        let k = (self.radius / (self.radius - c.p[1]).max(1e-3 * self.radius)).min(1e3);
+    fn normal(&self, c: &Corner, mid: f64) -> Vec3 {
+        let turns = mid > self.run.0 && mid < self.run.1;
+        let k = if turns { (self.radius / (self.radius - c.p[1]).max(1e-3 * self.radius)).min(1e3) } else { 1.0 };
         let (t, n) = (c.n[0] * k, c.n[1]);
-        let (sin, cos) = (c.p[0] / self.radius).det_sin_cos();
+        let (sin, cos) = (c.p[0].max(self.run.0).min(self.run.1) / self.radius).det_sin_cos();
         normalized(self.dir([t * cos - n * sin, t * sin + n * cos, c.n[2]]))
     }
 }

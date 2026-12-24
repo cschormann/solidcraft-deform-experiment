@@ -411,15 +411,21 @@ fn fast_matches_kernel(h: &mut Harness, d: &Dialog, map: &impl crate::deform_pre
 /// Bent by angle and by radius, either way, moved and turned about all three directions.
 #[test]
 fn the_fast_bend_preview_matches_the_kernel() {
-    for (by_radius, amount, place) in [
-        (true, "60 mm", ["0 mm", "4 mm", "-10 mm", "0 deg", "0 deg", "30 deg"]),
-        (false, "-50 deg", ["2 mm", "0 mm", "0 mm", "0 deg", "0 deg", "0 deg"]),
-        (false, "35 deg", ["0 mm", "3 mm", "6 mm", "20 deg", "-15 deg", "40 deg"]),
+    let whole = ["0 mm", "0 mm"];
+    for (by_radius, amount, place, insets) in [
+        (true, "60 mm", ["0 mm", "4 mm", "-10 mm", "0 deg", "0 deg", "30 deg"], whole),
+        (false, "-50 deg", ["2 mm", "0 mm", "0 mm", "0 deg", "0 deg", "0 deg"], whole),
+        (false, "35 deg", ["0 mm", "3 mm", "6 mm", "20 deg", "-15 deg", "40 deg"], whole),
+        // A part of it, with the plane's point in it, before it and past it.
+        (false, "35 deg", ["2 mm", "0 mm", "0 mm", "0 deg", "0 deg", "0 deg"], ["5 mm", "12 mm"]),
+        (false, "-30 deg", ["0 mm", "0 mm", "-15 mm", "0 deg", "0 deg", "0 deg"], ["12 mm", "8 mm"]),
+        (true, "50 mm", ["0 mm", "0 mm", "15 mm", "0 deg", "0 deg", "20 deg"], ["0 mm", "15 mm"]),
     ] {
         let mut h = bar();
         let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
         let k = bend(&mut d);
         (k.by_radius, k.radius, k.bend, k.place) = (by_radius, amount.into(), amount.into(), place.map(Into::into));
+        [k.start, k.end] = insets.map(Into::into);
         let frame = frame_of(&h, &d);
         // The flats between the slices lie outside the hollow side: up to 0.25 % here.
         fast_matches_kernel(&mut h, &d, &frame, 4e-3);
@@ -611,7 +617,7 @@ fn the_handles_keep_clear_of_each_other_in_the_standard_views() {
         _ => false,
     };
     for (command, names) in [
-        ("body.bend", vec!["deform:bend", "deform:radius"]),
+        ("body.bend", vec!["deform:start", "deform:end", "deform:bend", "deform:radius"]),
         ("body.twist", vec!["deform:start", "deform:end", "deform:angle"]),
         ("body.taper", vec!["deform:start", "deform:end", "deform:scale"]),
     ] {
@@ -741,14 +747,15 @@ fn a_bend_is_dragged_round_and_its_plane_is_clicked() {
         h.frames(3);
     };
     assert_eq!(angle(&mut h), 10.0);
-    // A quarter turn at each end puts it at (r, r), with r = 100 / pi: on the 45 degree line.
-    drag(&mut h, [40.0, 0.0, 40.0]);
+    // A quarter turn at each end puts the end at (r, r), with r = 100 / pi, and the dot 5 mm straight
+    // on from there.
+    drag(&mut h, [31.8, 0.0, 36.8]);
     assert_eq!(angle(&mut h), 180.0);
-    drag(&mut h, [40.0, 0.0, -40.0]);
+    drag(&mut h, [31.8, 0.0, -36.8]);
     assert_eq!(angle(&mut h), -180.0);
     drag(&mut h, [30.0, 0.0, 0.0]);
     assert_eq!(angle(&mut h), 0.0);
-    drag(&mut h, [-3.0, 0.0, 40.0]);
+    drag(&mut h, [-8.0, 0.0, 40.0]);
     assert_eq!(angle(&mut h), 355.0);
     drag(&mut h, [50.0, 0.0, 0.0]);
     assert_eq!(angle(&mut h), 0.0);
@@ -761,6 +768,105 @@ fn a_bend_is_dragged_round_and_its_plane_is_clicked() {
         assert_eq!(placing(&mut h), on);
         assert_eq!(h.app.dialog.as_ref().unwrap().inputs[0].items, vec![body("Strip")], "the body stays picked");
     }
+}
+
+/// Bend's start and end are dragged along the bent line by their dots, on sticks to either side of it,
+/// and come back to the bodies' ends; the bend keeps its angle, and its dot, out on the straight part, still gives the
+/// angle it is dragged to. Edit Feature opens on them. In Explicit they stop at the axis.
+#[test]
+fn a_bends_start_and_end_are_dragged() {
+    use crate::dialogs_deform_body::BendMode;
+    use cad_geom::det::DetMath as _;
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"corner": [-50, -10, -1], "length": 100, "width": 20, "height": 2, "body_name": "Strip"})).unwrap();
+    h.app.dialog = Some(dialog(&h, "body.bend", vec![vec![body("Strip")]]));
+    let view = |h: &mut Harness, v| {
+        h.app.cam.set_view(v);
+        h.app.cam.fit(&solidcraft_engine::render::view_bounds(&solidcraft_engine::product_scene::extract(&h.app.session).unwrap().bounds));
+        h.app.cam.distance *= 2.5;
+        h.frames(4);
+    };
+    let drag = |h: &mut Harness, name: &str, to: [f64; 3]| {
+        let from = h.at(&json!({"handle": name})).unwrap();
+        let to = h.at(&json!({"world": to})).unwrap();
+        h.step(&json!({"drag": [from, to]})).unwrap();
+        h.frames(3);
+    };
+    let mm = |text: &str| text.trim_end_matches(" mm").parse::<f64>().unwrap();
+    let insets = |h: &mut Harness| {
+        let k = bend(h.app.dialog.as_mut().unwrap());
+        [mm(&k.start), mm(&k.end)]
+    };
+    let near = |a: [f64; 2], b: [f64; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1.5);
+    view(&mut h, solidcraft_viewport::StandardView::Top);
+    drag(&mut h, "deform:start", [-30.0, 15.0, 0.0]);
+    drag(&mut h, "deform:end", [20.0, 15.0, 0.0]);
+    assert!(near(insets(&mut h), [20.0, 30.0]), "{:?}", insets(&mut h));
+    assert_eq!(bend(h.app.dialog.as_mut().unwrap()).bend, "10 deg");
+    // The start stops short of the end, past the plane's point too.
+    drag(&mut h, "deform:start", [45.0, 15.0, 0.0]);
+    assert!(near(insets(&mut h), [69.0, 30.0]), "{:?}", insets(&mut h));
+    drag(&mut h, "deform:start", [-70.0, 15.0, 0.0]);
+    assert_eq!(insets(&mut h)[0], 0.0);
+    // The dot stays under the pointer, also as the line gives way: the angle is then over less of it,
+    // and the plane's point, moved to 5 mm from the start, on a straight part.
+    view(&mut h, solidcraft_viewport::StandardView::Front);
+    let k = bend(h.app.dialog.as_mut().unwrap());
+    (k.bend, k.place[2]) = ("80 deg".into(), "-45 mm".into());
+    h.frames(3);
+    for (name, by) in [("deform:start", [60.0, -5.0]), ("deform:end", [-50.0, 10.0]), ("deform:start", [-40.0, 0.0])] {
+        let from = h.at(&json!({"handle": name})).unwrap();
+        // Along the line the dot is on: to the nearest place on it, so a second drag there is still.
+        h.step(&json!({"drag": [from, [from[0] + by[0], from[1] + by[1]]]})).unwrap();
+        h.frames(3);
+        let (there, was) = (h.at(&json!({"handle": name})).unwrap(), insets(&mut h));
+        assert!(cad_geom::det::hypot(there[0] - from[0], there[1] - from[1]) > 20.0, "{name} moved: {from:?} {there:?}");
+        h.step(&json!({"drag": [from, there]})).ok();
+        h.frames(3);
+        assert!(near(insets(&mut h), was), "{name}: {was:?} {:?}", insets(&mut h));
+    }
+    let k = bend(h.app.dialog.as_mut().unwrap());
+    (k.bend, k.place[2]) = ("10 deg".into(), "0 mm".into());
+    [k.start, k.end] = ["0 mm", "30 mm"].map(Into::into);
+    h.frames(3);
+    // Bent from -50 to 20 with the middle still: 20 mm of the 50 on the right turn, then 30 go straight.
+    // The left end turns further, 5/7 of the whole; the dot is 5 mm past it.
+    let share = 5.0 / 7.0;
+    for (turn, name) in [(70.0_f64, "70 deg"), (-105.0, "-105 deg")] {
+        let phi = (turn * share).to_radians();
+        let r = 50.0 / phi;
+        drag(&mut h, "deform:bend", [-r * phi.det_sin() - 5.0 * phi.det_cos(), 0.0, r * (1.0 - phi.det_cos()) + 5.0 * phi.det_sin()]);
+        assert_eq!(bend(h.app.dialog.as_mut().unwrap()).bend, name);
+    }
+    // Only the last 10 mm before 20 mm from the end turn; from there the end goes straight.
+    let k = bend(h.app.dialog.as_mut().unwrap());
+    [k.start, k.end, k.bend] = ["70 mm", "20 mm", "10 deg"].map(Into::into);
+    h.frames(3);
+    let (phi, r) = (std::f64::consts::FRAC_PI_3, 10.0 / std::f64::consts::FRAC_PI_3);
+    drag(&mut h, "deform:bend", [20.0 + r * phi.det_sin() + 25.0 * phi.det_cos(), 0.0, r * (1.0 - phi.det_cos()) + 25.0 * phi.det_sin()]);
+    assert_eq!(bend(h.app.dialog.as_mut().unwrap()).bend, "60 deg");
+    let d = h.app.dialog.take().unwrap();
+    assert_eq!(params(&h, &d)["range"], json!({"start": "70 mm", "end": "20 mm"}));
+    dialogs::run_dialog(&mut h.app, &d).expect("bend runs");
+    let id = h.app.session.doc.features.last().unwrap().id;
+    h.app.run("timeline.step_back", json!({})).unwrap();
+    let mut again = dialogs::for_feature(&h.app, id, None).expect("bend reopens");
+    let k = bend(&mut again);
+    assert_eq!((k.start.as_str(), k.end.as_str(), k.bend.as_str()), ("70 mm", "20 mm", "60 deg"));
+
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"corner": [-50, -10, -1], "length": 100, "width": 20, "height": 2, "body_name": "Strip"})).unwrap();
+    h.app.run("construct.axis.two_points", json!({"a": {"point": [10, 0, 40]}, "b": {"point": [10, -10, 40]}, "name": "Pin"})).unwrap();
+    let mut d = dialog(&h, "body.bend", vec![vec![body("Strip")]]);
+    crate::dialogs_deform_body::switch_mode(&mut d, BendMode::Explicit);
+    d.inputs[1].items = vec![axis("Pin")];
+    d.inputs[2].items = vec![Sel::Plane { name: "XY".into(), feature: None }];
+    h.app.dialog = Some(d);
+    view(&mut h, solidcraft_viewport::StandardView::Top);
+    drag(&mut h, "deform:end", [-30.0, 15.0, 0.0]);
+    // 30 mm along the plane from the axis, round a circle of 40 mm: at 10 - 40 sin(0.75).
+    drag(&mut h, "deform:start", [-17.3, 15.0, 0.0]);
+    assert!(near(insets(&mut h), [30.0, 40.0]), "the end stops at the axis: {:?}", insets(&mut h));
 }
 
 /// A ring turned with the plane sets the tilts that give the plane turned about its own direction,

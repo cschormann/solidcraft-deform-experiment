@@ -8,10 +8,14 @@
 //!
 //! Bend, Interactive: the neutral plane, faint, with its middle line bent as the bodies are. The dot
 //! on the line's end sets the bend: it runs along the arc that end takes, straight out of the plane
-//! to begin with, and the other way below it. A click on the plane shows the gizmo, which moves and
-//! turns the plane about its point, the one that stays put. Set by radius, the circle the plane is
+//! to begin with, and the other way below it. The dots for where the bend starts and ends stand on
+//! sticks off that line, square across the bodies and one to each side, and are dragged along it;
+//! an outline round the bodies shows where that is on their surface. The plane is drawn round
+//! its point, the one that stays put, with a small cross there. A click on the plane shows the
+//! gizmo, which moves and turns it about that point. Set by radius, the circle the plane is
 //! bent round shows too, with a dot on its centre. Explicit: the picked axis and plane with that
-//! circle, drawn alone. Each drag writes the dialog's field, as typing there does.
+//! circle, with only the dots of the start and the end. Each drag writes the dialog's field, as
+//! typing there does.
 //!
 //! The dots off the axis lie at a slant to it and to each other ([`DOT_TURN`]), so
 //! that looking straight along X, Y or Z does not put one on top of another. Resting on a handle
@@ -60,12 +64,12 @@ fn shown(app: &SolveApp, d: &Dialog) -> Option<Shown> {
     let Kind::DeformBody(k) = &d.kind else { return None };
     if k.op == Op::Bend {
         let v = bend_view(app, k, &d.inputs, &d.extra)?;
-        let mut grips = Vec::new();
+        let mut grips = vec![("deform:start", limit_stick(&v, true)[1]), ("deform:end", limit_stick(&v, false)[1])];
         if k.mode == BendMode::Interactive {
             if let Some((towards, radius)) = v.at.axis_at().filter(|_| k.by_radius) {
                 grips.push(("deform:radius", v.at.origin + towards * radius));
             }
-            grips.push(("deform:bend", v.bent(v.far_end())));
+            grips.push(("deform:bend", v.bent(v.grip())));
         }
         return Some(Shown::Bend(v, grips));
     }
@@ -109,11 +113,54 @@ fn plane_pad(v: &BendView) -> f64 {
     0.12 * v.length().min(3.0 * (v.across.1 - v.across.0).max(1e-3))
 }
 
-/// The neutral plane's corners as drawn: over the bodies' box and a little past it.
+/// The neutral plane as drawn: as large as the bodies' box and a little more, round its own point.
 fn plane_corners(v: &BendView) -> [Vec3; 4] {
-    let (pad, ((l0, l1), (w0, w1))) = (plane_pad(v), (v.at.ends, v.across));
-    [(l0 - pad, w0 - pad), (l1 + pad, w0 - pad), (l1 + pad, w1 + pad), (l0 - pad, w1 + pad)]
-        .map(|(s, w)| v.at.origin + v.at.along * s + v.at.axis * w)
+    let pad = plane_pad(v);
+    let (l, w) = (0.5 * v.length() + pad, 0.5 * (v.across.1 - v.across.0) + pad);
+    let middle = v.at.origin + v.at.along * v.still();
+    [(-l, -w), (l, -w), (l, w), (-l, w)].map(|(s, w)| middle + v.at.along * s + v.at.axis * w)
+}
+
+/// The stick for where the bend starts (`first`) or ends: from the bent line there square across the
+/// bodies to its dot, just outside them, the two to opposite sides.
+fn limit_stick(v: &BendView, first: bool) -> [Vec3; 2] {
+    let past = 0.06 * v.length();
+    let (s, w) = if first { (v.at.run.0, v.across.0 - past) } else { (v.at.run.1, v.across.1 + past) };
+    let from = v.bent(s);
+    [from, from + v.at.axis * w]
+}
+
+/// The outline of the bodies' box `s` along the bent line, square to it: where the bend starts or ends
+/// on their surface.
+fn slice_outline(v: &BendView, s: f64) -> [Vec3; 5] {
+    let (sin, cos) = (v.at.curvature * v.turning(s).0).det_sin_cos();
+    let (from, up) = (v.bent(s), v.at.normal * cos - v.at.along * sin);
+    let ((w0, w1), (d0, d1)) = (v.across, v.deep);
+    [(w0, d0), (w1, d0), (w1, d1), (w0, d1), (w0, d0)].map(|(w, d)| from + v.at.axis * w + up * d)
+}
+
+/// Where a drag to `p` puts the start (`first`) or the end of the bend, between `from` and `to` along
+/// the plane: where its dot then comes nearest the pointer. `None` where every place looks the same.
+fn limit_at(proj: &Proj, v: &BendView, (first, by_radius): (bool, bool), (from, to): (f64, f64), p: Pos2) -> Option<f64> {
+    let off = |s: f64| {
+        let run = if first { (s, v.at.run.1) } else { (v.at.run.0, s) };
+        let [_, dot] = limit_stick(&v.with_run(run, by_radius), first);
+        proj.to_screen(dot).map(|d| f64::from(d.distance(p)))
+    };
+    let step = (to - from) / 80.0;
+    let tries: Vec<(f64, f64)> = (0..=80).map(|i| from + step * f64::from(i)).filter_map(|s| off(s).map(|d| (s, d))).collect();
+    let best = tries.iter().min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let worst = tries.iter().map(|t| t.1).fold(0.0, f64::max);
+    if worst - best.1 < 3.0 {
+        return None;
+    }
+    // Closer in, between its neighbours.
+    let (mut low, mut high) = ((best.0 - step).max(from), (best.0 + step).min(to));
+    for _ in 0..30 {
+        let third = (high - low) / 3.0;
+        if off(low + third)? < off(high - third)? { high -= third } else { low += third }
+    }
+    Some(0.5 * (low + high))
 }
 
 /// Whether `p` is on the neutral plane as drawn.
@@ -623,16 +670,34 @@ fn reach_to(app: &SolveApp, bodies: &[String], o: Vec3, way: Vec3) -> f64 {
 /// axis meeting the material on its side of the plane.
 fn most_turn(app: &SolveApp, bodies: &[String], v: &BendView, sign: f64) -> f64 {
     let inside = reach_to(app, bodies, v.at.origin, v.at.normal * sign);
-    if inside > 1e-9 { FULL_TURN.min(0.98 * v.length() / inside) } else { FULL_TURN }
+    if inside > 1e-9 { FULL_TURN.min(0.98 * v.bent_length() / inside) } else { FULL_TURN }
 }
 
-/// The turn a drag to `q` asks for. The line from the plane's point to its bent end lies at half that
-/// end's turn, wherever the end is.
+/// The way from the plane's point to where the bend puts the end of a part that turns by `turn`
+/// (radians) over `run` mm and goes straight on for `on` mm, as an angle from the plane. It grows
+/// with the turn: half of it for the part that turns, all of it for the straight one.
+fn way_to_end(turn: f64, run: f64, on: f64) -> f64 {
+    let half = 0.5 * turn;
+    let (sin, cos) = half.det_sin_cos();
+    let chord = if half.abs() < 1e-6 { run } else { run * sin / half };
+    half + det::atan2(on * sin, chord + on * cos)
+}
+
+/// The turn a drag to `q` asks for: the one that puts the bent line's end on the line from the plane's
+/// point to `q`.
 fn turn_at(v: &BendView, q: Vec3) -> f64 {
-    let end = v.far_end();
-    let share = end.abs() / v.length();
-    let now = 0.5 * v.at.angle() * share;
-    2.0 * angle_near(q, v.at.origin, v.at.along * end.signum(), v.at.normal, now) / share.max(1e-6)
+    let end = v.grip();
+    let (run, on) = v.turning(end);
+    let (run, on, share) = (run.abs().max(1e-9), on.abs(), (run.abs() / v.bent_length()).max(1e-6));
+    let now = way_to_end(v.at.angle() * share, run, on);
+    let way = angle_near(q, v.at.origin, v.at.along * end.signum(), v.at.normal, now);
+    // The turn grows with the way, so halving finds it.
+    let (mut low, mut high) = (0.0, std::f64::consts::TAU);
+    for _ in 0..50 {
+        let mid = 0.5 * (low + high);
+        if way_to_end(mid, run, on) < way.abs() { low = mid } else { high = mid }
+    }
+    low * way.signum() / share
 }
 
 /// The bend circle: the plane lies along it, `radius` from the axis.
@@ -694,11 +759,27 @@ fn bend_handles(
         let axis = [centre + v.at.axis * (v.across.0 - pad), centre + v.at.axis * (v.across.1 + pad)];
         painter.add(Shape::line(polyline(proj, axis.into_iter()), Stroke::new(2.5, t.accent)));
     }
-    // The plane's middle line where the bend puts it.
-    let (lo, hi) = v.at.ends;
-    let line = polyline(proj, (0..=96).map(|i| v.bent(lo + (hi - lo) * f64::from(i) / 96.0)));
-    painter.add(Shape::line(line.clone(), Stroke::new(4.5, HALO)));
-    painter.add(Shape::line(line, Stroke::new(2.5, t.manipulator)));
+    // The plane's middle line where the bend puts it: heavy where it turns, light where it runs straight.
+    let ((lo, hi), run) = (v.at.ends, v.at.run);
+    let bent = |from: f64, to: f64| polyline(proj, (0..=96).map(|i| v.bent(from + (to - from) * f64::from(i) / 96.0)));
+    for (line, width) in [(bent(lo.min(run.0), run.0), 1.2), (bent(run.1, hi.max(run.1)), 1.2), (bent(run.0, run.1), 2.5)] {
+        painter.add(Shape::line(line.clone(), Stroke::new(width + 2.0, HALO)));
+        painter.add(Shape::line(line, Stroke::new(width, t.manipulator)));
+    }
+    if k.mode == BendMode::Interactive {
+        painter.add(Shape::line(bent(v.far_end(), v.grip()), Stroke::new(1.2, t.manipulator)));
+    }
+    for first in [true, false] {
+        let outline = slice_outline(v, if first { run.0 } else { run.1 });
+        painter.add(Shape::line(polyline(proj, outline.into_iter()), Stroke::new(1.5, t.manipulator)));
+        let stick = polyline(proj, limit_stick(v, first).into_iter());
+        painter.add(Shape::line(stick.clone(), Stroke::new(3.5, HALO)));
+        painter.add(Shape::line(stick, Stroke::new(1.5, t.manipulator)));
+    }
+    // The gizmo has its own mark there.
+    if v.placed.is_some() && !k.placing {
+        plane_cross(painter, proj, v);
+    }
     if let Some(from) = v.placed.as_ref().filter(|_| k.placing) {
         place_handles(app, ui, painter, proj, k, from, grips, step, len);
     }
@@ -711,6 +792,22 @@ fn bend_handles(
         k.placing = false;
         let Some(p) = p else { continue };
         match *name {
+            "deform:start" | "deform:end" => {
+                let (first, (lo, hi), least) = (*name == "deform:start", v.at.ends, 0.01 * v.length());
+                // The two stay apart, and Explicit's axis between them.
+                let explicit = k.mode == BendMode::Explicit;
+                let most = if explicit { 0.0 } else { f64::INFINITY };
+                let (from, to) = if first { (lo, most.min(v.at.run.1 - least)) } else { ((-most).max(v.at.run.0 + least), hi) };
+                if from >= to {
+                    continue;
+                }
+                let Some(s) = limit_at(proj, v, (first, k.by_radius || explicit), (from, to), p) else { continue };
+                if first {
+                    k.start = len(settled(s - lo, least));
+                } else {
+                    k.end = len(settled(hi - s, least));
+                }
+            }
             "deform:bend" => {
                 // Seen edge-on the arc is a line, on which no turn can be read.
                 if proj.ray(p).1.dot(v.at.axis).abs() < 0.03 {
@@ -723,12 +820,12 @@ fn bend_handles(
                 if !k.by_radius {
                     k.bend = degrees(turn);
                 } else if turn.abs() > 1e-9 {
-                    k.radius = len(v.length() / turn);
+                    k.radius = len(v.bent_length() / turn);
                 }
             }
             "deform:radius" => {
                 if let Some(s) = crate::canvas::along(proj, p, v.at.origin, v.at.normal) {
-                    let least = v.length() / most_turn(app, bodies, v, s.signum());
+                    let least = v.bent_length() / most_turn(app, bodies, v, s.signum());
                     k.radius = len(s.signum() * s.abs().max(least));
                 }
             }
@@ -745,10 +842,21 @@ fn stepped_turn(turn: f64, most: f64) -> f64 {
     n * step * turn.signum()
 }
 
+/// A small cross on the neutral plane at its own point, the one that stays put.
+fn plane_cross(painter: &egui::Painter, proj: &Proj, v: &BendView) {
+    let t = Tokens::get();
+    let (at, arm) = (v.at.origin + v.at.along * v.still(), 0.025 * v.length());
+    for way in [v.at.along, v.at.axis] {
+        let line = polyline(proj, [at - way * arm, at + way * arm].into_iter());
+        painter.add(Shape::line(line.clone(), Stroke::new(4.0, HALO)));
+        painter.add(Shape::line(line, Stroke::new(2.0, t.accent)));
+    }
+}
+
 /// Two small arrows on the bend's dot, the two ways it can go: square to the bent line's end.
 fn bend_arrows(painter: &egui::Painter, proj: &Proj, v: &BendView, at: Vec3) {
     let t = Tokens::get();
-    let (sin, cos) = (v.at.curvature * v.far_end()).det_sin_cos();
+    let (sin, cos) = (v.at.curvature * v.turning(v.far_end()).0).det_sin_cos();
     let way = v.at.normal * cos - v.at.along * sin;
     let tip = 0.1 * v.length();
     let (Some(p), Some(q)) = (proj.to_screen(at), proj.to_screen(at + way * tip)) else { return };

@@ -79,6 +79,7 @@ fn bend(r: &Record, radius: f64) -> Record {
         normal: [0.0, 0.0, 1.0],
         axis: [0.0, 1.0, 0.0],
         radius,
+        limits: Vec::new(),
         tolerance: TOL,
     };
     bend_body(r, &o, Contract::Closed).unwrap()

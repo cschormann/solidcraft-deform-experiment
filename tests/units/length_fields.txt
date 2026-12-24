@@ -32,6 +32,8 @@ body.bend .plane<BendPlaneParams>.offset_1 LengthExpr
 body.bend .plane<BendPlaneParams>.offset_2 LengthExpr
 body.bend .plane<BendPlaneParams>.offset_3 LengthExpr
 body.bend .plane<BendPlaneParams>.radius LengthExpr
+body.bend .range<BendRangeParams>.end LengthExpr
+body.bend .range<BendRangeParams>.start LengthExpr
 body.bend .tolerance LengthExpr
 body.lattice .tolerance LengthExpr
 body.print_face .point Point3

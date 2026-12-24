@@ -25,6 +25,7 @@ cschormann/solidcore: its deform files are the same as `kernel/lattice-deform` a
 | SolidCraft | `upstream/main` (tangency-labs/solidcraft) at `aedad533f4`, 2026-12-20 |
 | jamnut's features and maps | `jamnut/taper` at `0580e89628` (contains `bend-twist`): Twist Body, Bend Body, Taper Body (`body.twist`, `body.bend`, `body.taper`), his twist, bend and taper maps, `Law`, and the SpaceMap hooks (pieces, exact images) in `solidcore-deform` |
 | Our kernel changes | `kernel/lattice-deform` (cschormann/solidcore) at `4075c544da`: `deform.rs`, `deform/brep.rs`, `deform/surface_map.rs` copied (upstream has not touched them apart from jamnut's code, which they already contain); `solidcore-kernel/.../brep/mirror.rs` merged three ways |
+| jamnut's bend limits | The kernel files of `b9929847a3`, `11e24f4a83` and `1fe42e93b2` from `jamnut/deform` (`deform/bend_map.rs`, `solidcore-ops/src/bend.rs` and its tests), without the naming of failed faces that branch has |
 | Our maps | `solidcore/crates/solidcore-lattice` (library name `lattice_deform`): the lattice (cage) map from brep-deform-prototype's `lattice-deform` crate at `8bec9bd` (its programmed map, `ProcMap` and `ExactThenLattice` in `exact.rs`, was never used here and stays in that repository), with `basis`, `displacement` and `resampled` added for Curve/Lattice Deform |
 
 Remotes: `upstream` (tangency-labs/solidcraft), `jamnut` (jamnut/solidcraft), `kernel`
@@ -131,6 +132,21 @@ Patterns in `crates/ui-egui/src` to follow for the handles:
   plane's point to that end always lies at half the end's turn, so the pointer's direction from there
   gives the turn, past 180° too (`turn_at`). It stops at 355° (the kernel refuses a full turn) and
   2 % short of where the axis would meet the material (`most_turn`).
+- *Start inset* and *End inset* (`BendBody::range`) bend only a part of the bodies, by jamnut's kernel
+  limits (`BendMap::limited`): past them the bodies run on straight. Both are measured from the ends of
+  the bodies' box along the plane, as Twist's and Taper's are, in both modes; jamnut's `body.bend`
+  takes picked references instead (`first_limit`, `second_limit`), which this fork does not have. The
+  kernel wants the axis between the limits. In Interactive, where the plane's point may lie outside
+  them, `bend_plane` puts the bend's foot on the nearer limit, so the straight part with the point
+  stays put; in Explicit the axis is the one picked, and the kernel's refusal shows.
+- Their dots stand on sticks off the bent line, square across the bodies and one to each side, where
+  the bend really starts and ends (`limit_stick`), and an outline of the bodies' box there shows the
+  place on the surface (`slice_outline`). A drag tries the places along the line and takes the one
+  whose dot comes nearest the pointer (`limit_at`), since the line itself moves with the insets. The
+  angle's dot stands a little past the end of the line, so that the end's dot does not cover it when
+  seen along the bend axis.
+- The plane is drawn round its own point, with a small cross there, not over the bodies' box, so a
+  moved origin shows without the gizmo.
 - By radius, and in Explicit, the view shows the circle the plane is bent round: the axis in its
   centre, touching the plane at its point. That is jamnut's picture of a bend.
 - A click on the plane shows the move gizmo, now with three rings: the arrows stay along the bodies, the
@@ -349,8 +365,6 @@ Recorded, not started: feedback on what is there comes first.
 - **Easing sliders**: per end a slider from -100 % to +100 % in place of the G1 choice, with
   "Continuity G2" for the curvature one.
 - **Non-circular bend**.
-- **Start and end limits for Bend**, as handles on the plane's two ends: jamnut's `body.bend` has them
-  (`first_limit`, `second_limit`, with the kernel's pieces before, within and after).
 - **Snapping the axis's location to the body**: its edges, corners, planes and so on.
 - **Set insets to body size**.
 - **Arrows in place of the dots**, showing which way each handle is dragged, as Extrude and Fillet

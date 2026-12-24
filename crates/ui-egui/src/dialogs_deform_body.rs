@@ -272,6 +272,13 @@ pub(crate) struct Placed {
     pub tilt: [f64; 3],
 }
 
+impl Placed {
+    /// The point the axis or plane goes through and turns about.
+    pub fn origin(&self) -> Vec3 {
+        self.across.iter().zip(self.offset).fold(self.middle, |at, (way, by)| at + *way * by)
+    }
+}
+
 /// The offsets (mm) and tilts (radians) of the axis or plane, an empty one 0.
 fn placement(app: &SolveApp, k: &DeformBody) -> Option<([f64; 3], [f64; 3])> {
     let at = |i: usize, kind: ValueKind| {
@@ -408,6 +415,8 @@ pub(crate) struct BendView {
     pub at: BendPlaneAt,
     /// Where the bodies' box starts and ends along the bend axis, from the plane's point.
     pub across: (f64, f64),
+    /// And along the way the plane faces.
+    pub deep: (f64, f64),
     /// Interactive: what the plane's placement is measured from.
     pub placed: Option<Placed>,
 }
@@ -416,21 +425,60 @@ impl BendView {
     /// Where the bend puts the plane's point `s` mm along it: the plane's middle line, bent.
     pub fn bent(&self, s: f64) -> Vec3 {
         let (a, k) = (&self.at, self.at.curvature);
+        // Past the end of the bend, straight on.
+        let (s, on) = self.turning(s);
         let phi = k * s;
         // The rise and run of an arc from the slopes of sine and cosine, sound down to a flat one.
         let (run, rise) = if phi.abs() < 1e-6 { (s, 0.5 * k * s * s) } else { (phi.det_sin() / k, (1.0 - phi.det_cos()) / k) };
-        a.origin + a.along * run + a.normal * rise
+        a.origin + a.along * (run + on * phi.det_cos()) + a.normal * (rise + on * phi.det_sin())
     }
 
-    /// The end of the bodies further from the plane's point along it, whose turn shows the bend best.
+    /// The part of the way to `s` along the plane that turns, and the part that runs on straight.
+    pub fn turning(&self, s: f64) -> (f64, f64) {
+        let turning = s.max(self.at.run.0).min(self.at.run.1);
+        (turning, s - turning)
+    }
+
+    /// The end of the bodies that turns further, whose place shows the bend best: the last one unless the
+    /// first turns clearly further, so that dragging the insets to about the same does not swap them.
     pub fn far_end(&self) -> f64 {
         let (lo, hi) = self.at.ends;
-        if lo.abs() > hi.abs() + 1e-9 { lo } else { hi }
+        if self.turning(lo).0.abs() > 1.1 * self.turning(hi).0.abs() { lo } else { hi }
+    }
+
+    /// Where the dot for the bend's angle stands: straight on a little past that end, clear of the end's own.
+    pub fn grip(&self) -> f64 {
+        let end = self.far_end();
+        end + 0.05 * self.length() * end.signum()
     }
 
     /// The bodies' length along the plane.
     pub fn length(&self) -> f64 {
         (self.at.ends.1 - self.at.ends.0).max(1e-3)
+    }
+
+    /// Where the plane's own point lies along it, the one that stays put: off the bend's foot
+    /// ([`BendPlaneAt::origin`]) where it is on a straight part.
+    pub fn still(&self) -> f64 {
+        self.placed.as_ref().map_or(0.0, |p| (p.origin() - self.at.origin).dot(self.at.along))
+    }
+
+    /// The same bend between other ends, `run` measured as the one now is; the angle stays, or by
+    /// radius (`by_radius`) that.
+    pub fn with_run(&self, run: (f64, f64), by_radius: bool) -> Self {
+        let mut at = self.at;
+        let foot = self.still().max(run.0).min(run.1);
+        let from_foot = |(a, b): (f64, f64)| (a - foot, b - foot);
+        if !by_radius {
+            at.curvature = self.at.angle() / (run.1 - run.0).max(1e-6);
+        }
+        (at.origin, at.ends, at.run) = (at.origin + at.along * foot, from_foot(at.ends), from_foot(run));
+        Self { at, across: self.across, deep: self.deep, placed: self.placed }
+    }
+
+    /// The length that bends.
+    pub fn bent_length(&self) -> f64 {
+        (self.at.run.1 - self.at.run.0).max(1e-6)
     }
 }
 
@@ -443,20 +491,36 @@ pub(crate) fn bend_view(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], ext
         let (lo, hi) = solidcraft_engine::doc::box_along(b, f.origin, f.axis);
         let origin = f.origin + f.axis * (0.5 * (lo + hi));
         let ends = solidcraft_engine::doc::box_along(b, origin, f.along);
-        let at = BendPlaneAt { origin, along: f.along, normal: f.towards, axis: f.axis, ends, curvature: 1.0 / f.radius };
-        return Some(BendView { at, across: (0.5 * (lo - hi), 0.5 * (hi - lo)), placed: None });
+        // The axis has to lie over the part that bends: up to it, where the insets leave it out.
+        let run = solidcraft_engine::doc::bend_run(ends, bend_insets(app, k)?).ok()?;
+        let run = (run.0.min(0.0), run.1.max(0.0));
+        let at = BendPlaneAt { origin, along: f.along, normal: f.towards, axis: f.axis, ends, run, curvature: 1.0 / f.radius };
+        let deep = solidcraft_engine::doc::box_along(b, origin, f.towards);
+        return Some(BendView { at, across: (0.5 * (lo - hi), 0.5 * (hi - lo)), deep, placed: None });
     }
     let u = ring_dir(app, inputs, extra, b)?;
     let placed = placed(app, k, b, u)?;
-    let amount = if k.by_radius {
-        (ValueKind::Length, value(app, &k.radius, ValueKind::Length)?)
+    let at = solidcraft_engine::doc::bend_plane(b, u, faces_second(k, b, u), placed.offset, placed.tilt, bend_amount(app, k)?, bend_insets(app, k)?)
+        .ok()?;
+    let reach = |way: Vec3| solidcraft_engine::doc::box_along(b, at.origin, way);
+    Some(BendView { at, across: reach(at.axis), deep: reach(at.normal), placed: Some(placed) })
+}
+
+/// How far the Interactive bend goes: an angle (radians) or a radius (mm).
+fn bend_amount(app: &SolveApp, k: &DeformBody) -> Option<(ValueKind, f64)> {
+    if k.by_radius {
+        value(app, &k.radius, ValueKind::Length).filter(|r| r.abs() > 1e-6).map(|r| (ValueKind::Length, r))
     } else if k.bend.trim().is_empty() {
-        (ValueKind::Angle, 0.0)
+        Some((ValueKind::Angle, 0.0))
     } else {
-        (ValueKind::Angle, value(app, &k.bend, ValueKind::Angle)?)
-    };
-    let at = solidcraft_engine::doc::bend_plane(b, u, faces_second(k, b, u), placed.offset, placed.tilt, amount).ok()?;
-    Some(BendView { at, across: solidcraft_engine::doc::box_along(b, at.origin, at.axis), placed: Some(placed) })
+        value(app, &k.bend, ValueKind::Angle).map(|a| (ValueKind::Angle, a))
+    }
+}
+
+/// How far inside the bodies' ends the bend starts and ends (mm).
+fn bend_insets(app: &SolveApp, k: &DeformBody) -> Option<[f64; 2]> {
+    let inset = |text: &str| if text.trim().is_empty() { Some(0.0) } else { value(app, text, ValueKind::Length) };
+    Some([inset(&k.start)?, inset(&k.end)?])
 }
 
 fn faces_second(k: &DeformBody, b: (Vec3, Vec3), u: Vec3) -> bool {
@@ -473,6 +537,8 @@ pub(crate) struct BendFrame {
     pub towards: Vec3,
     pub axis: Vec3,
     pub radius: f64,
+    /// Where along the part the bend starts and ends, from `origin`; it runs on straight past them.
+    pub run: (f64, f64),
 }
 
 /// The box round the bodies, as the feature works it out: from the bodies' exact shapes.
@@ -487,12 +553,13 @@ pub(crate) fn bend_box(app: &SolveApp, bodies: &[String]) -> Option<(Vec3, Vec3)
 
 /// The bend the dialog's values or picks make, if they make one.
 pub(crate) fn bend_frame(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<BendFrame> {
-    if k.mode == BendMode::Explicit {
-        return explicit_frame(app, inputs, extra);
-    }
     let at = bend_view(app, k, inputs, extra)?.at;
     let (towards, radius) = at.axis_at()?;
-    Some(BendFrame { origin: at.origin, along: at.along, towards, axis: at.along.cross(towards), radius })
+    // As far as the bodies go the whole bend has no ends.
+    let near = 1e-9 * (1.0 + at.ends.1 - at.ends.0);
+    let first = if at.run.0 > at.ends.0 + near { at.run.0 } else { f64::NEG_INFINITY };
+    let last = if at.run.1 < at.ends.1 - near { at.run.1 } else { f64::INFINITY };
+    Some(BendFrame { origin: at.origin, along: at.along, towards, axis: at.along.cross(towards), radius, run: (first, last) })
 }
 
 /// An Explicit bend's axis and neutral plane, picked or kept, as the kernel reads them; `None`
@@ -522,7 +589,8 @@ fn explicit_frame(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value
         return None;
     }
     let towards = if far < 0.0 { n * -1.0 } else { n };
-    Some(BendFrame { origin: o - towards * far.abs(), along: towards.cross(d), towards, axis: d, radius: far.abs() })
+    let run = (f64::NEG_INFINITY, f64::INFINITY);
+    Some(BendFrame { origin: o - towards * far.abs(), along: towards.cross(d), towards, axis: d, radius: far.abs(), run })
 }
 
 /// The Interactive direction: the picked one, else the one carried over, else
@@ -645,7 +713,7 @@ fn bend_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, input
                 if k.by_radius {
                     k.bend = degrees(at.angle());
                 } else {
-                    let r = at.axis_at().map_or(at.ends.1 - at.ends.0, |(_, r)| r * at.curvature.signum());
+                    let r = at.axis_at().map_or(at.run.1 - at.run.0, |(_, r)| r * at.curvature.signum());
                     k.radius = crate::canvas::format_len_drag(&app.session.doc, r, 1e-3, 3);
                 }
             } else if k.radius.is_empty() {
@@ -669,6 +737,10 @@ fn bend_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, input
         let radius = crate::canvas::format_len_drag(&app.session.doc, r, 0.01, 2);
         enter |= host.show([Field::hint("deform_radius_note", &tr!(app, "ui.deform_body.radius_note", radius = &radius))]);
     }
+    enter |= host.show([
+        Field::expr("deform_start", tr!(app, "ui.deform_body.start"), &mut k.start, ""),
+        Field::expr("deform_end", tr!(app, "ui.deform_body.end"), &mut k.end, ""),
+    ]);
     enter |= place_rows(app, host, k, inputs, extra);
     if explicit {
         return enter | host.show([Field::expr("deform_tolerance", tr!(app, "ui.deform_body.tolerance"), &mut k.tolerance, "")]);
@@ -809,11 +881,13 @@ pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map
                 None => extra.get(KEPT_NEUTRAL).cloned(),
             }
             .ok_or_else(|| tr!(app, "ui.deform_body.pick_neutral").to_string())?;
-            let p = json!({ "bodies": bodies, "axis": axis, "neutral": neutral, "tolerance": k.tolerance });
+            let mut p = json!({ "bodies": bodies, "axis": axis, "neutral": neutral, "tolerance": k.tolerance });
+            if let Some(range) = bend_range(app, k) {
+                p["range"] = range;
+            }
             return Ok(vec![(k.op.command().into(), p)]);
         }
-        let bent = || bend_view(app, k, inputs, extra);
-        let b = bend_box(app, &bodies).filter(|_| bent().is_some()).ok_or_else(|| tr!(app, "ui.deform_body.bend_needed").to_string())?;
+        let b = bend_box(app, &bodies).filter(|_| bend_amount(app, k).is_some()).ok_or_else(|| tr!(app, "ui.deform_body.bend_needed").to_string())?;
         let u = ring_dir(app, inputs, extra, b).ok_or_else(|| tr!(app, "ui.deform_body.bend_needed").to_string())?;
         let mut plane = json!({
             "direction": direction_arg(app, &bodies, picks(1), extra)?,
@@ -827,7 +901,11 @@ pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map
         } else {
             plane["angle"] = json!(if k.bend.trim().is_empty() { "0 deg" } else { &k.bend });
         }
-        return Ok(vec![(k.op.command().into(), json!({ "bodies": bodies, "plane": plane, "tolerance": k.tolerance }))]);
+        let mut p = json!({ "bodies": bodies, "plane": plane, "tolerance": k.tolerance });
+        if let Some(range) = bend_range(app, k) {
+            p["range"] = range;
+        }
+        return Ok(vec![(k.op.command().into(), p)]);
     }
     let or = |text: &str| if text.trim().is_empty() { "0 mm".to_string() } else { text.to_string() };
     let mut p = json!({ "bodies": bodies, "tolerance": k.tolerance, "range": {"start": or(&k.start), "end": or(&k.end)} });
@@ -863,6 +941,16 @@ pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map
         p["formula"] = json!(k.formula.trim());
     }
     Ok(vec![(k.op.command().into(), p)])
+}
+
+/// Bend's insets as the command takes them; `None` where it bends the bodies from end to end.
+fn bend_range(app: &SolveApp, k: &DeformBody) -> Option<Value> {
+    let whole = |text: &str| {
+        let text = text.trim();
+        text.is_empty() || (value(app, text, ValueKind::Length) == Some(0.0) && solidcraft_engine::doc::expr::references(text).is_empty())
+    };
+    let or = |text: &str| if text.trim().is_empty() { "0 mm".to_string() } else { text.to_string() };
+    (!(whole(&k.start) && whole(&k.end))).then(|| json!({"start": or(&k.start), "end": or(&k.end)}))
 }
 
 /// A stored axis as a pick, or the reference kept in `extra` under `key` when it cannot be shown.
@@ -960,8 +1048,11 @@ pub fn for_feature(app: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, 
                 refill_axis(app, f, direction, inputs.get_mut(2), &mut extra, KEPT_DIRECTION);
             }
         }
-        FeatureKind::BendBody { neutral, tolerance, ring, placed, .. } => {
+        FeatureKind::BendBody { neutral, tolerance, ring, placed, range, .. } => {
             k.tolerance = shown_expr(tolerance, ValueKind::Length);
+            if let Some(range) = range {
+                [k.start, k.end] = [&range.start, &range.end].map(|e| shown_expr(e, ValueKind::Length));
+            }
             if let Some(p) = placed {
                 let (length, angle) = (|e| shown_expr(e, ValueKind::Length), |e| shown_expr(e, ValueKind::Angle));
                 k.place = [length(&p.offset_1), length(&p.offset_2), length(&p.offset_3), angle(&p.tilt_1), angle(&p.tilt_2), angle(&p.tilt_3)];
