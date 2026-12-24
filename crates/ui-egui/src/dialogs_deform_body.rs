@@ -415,13 +415,24 @@ pub(crate) struct BendView {
     pub at: BendPlaneAt,
     /// Where the bodies' box starts and ends along the bend axis, from the plane's point.
     pub across: (f64, f64),
-    /// And along the way the plane faces.
-    pub deep: (f64, f64),
+    /// Whether the dot for the bend's end stands against the bend axis's direction, not along it, and
+    /// the start's the other way ([`BendView::dots_for`]).
+    pub swapped: bool,
     /// Interactive: what the plane's placement is measured from.
     pub placed: Option<Placed>,
 }
 
 impl BendView {
+    /// The dots of the start and the end on the sides away from the angle's: in the view as it stands
+    /// the bent line, on past its end to that dot, and the bend axis may run much the same way.
+    fn dots_for(mut self, app: &SolveApp) -> Self {
+        let (sin, cos) = (self.at.curvature * self.turning(self.far_end()).0).det_sin_cos();
+        let (line, look) = (self.at.along * cos + self.at.normal * sin, app.cam.basis().2);
+        // The two are square to each other, so on the screen they run the same way where this is below 0.
+        self.swapped = self.at.axis.dot(look) * line.dot(look) < 0.0;
+        self
+    }
+
     /// Where the bend puts the plane's point `s` mm along it: the plane's middle line, bent.
     pub fn bent(&self, s: f64) -> Vec3 {
         let (a, k) = (&self.at, self.at.curvature);
@@ -473,7 +484,7 @@ impl BendView {
             at.curvature = self.at.angle() / (run.1 - run.0).max(1e-6);
         }
         (at.origin, at.ends, at.run) = (at.origin + at.along * foot, from_foot(at.ends), from_foot(run));
-        Self { at, across: self.across, deep: self.deep, placed: self.placed }
+        Self { at, across: self.across, swapped: self.swapped, placed: self.placed }
     }
 
     /// The length that bends.
@@ -495,15 +506,13 @@ pub(crate) fn bend_view(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], ext
         let run = solidcraft_engine::doc::bend_run(ends, bend_insets(app, k)?).ok()?;
         let run = (run.0.min(0.0), run.1.max(0.0));
         let at = BendPlaneAt { origin, along: f.along, normal: f.towards, axis: f.axis, ends, run, curvature: 1.0 / f.radius };
-        let deep = solidcraft_engine::doc::box_along(b, origin, f.towards);
-        return Some(BendView { at, across: (0.5 * (lo - hi), 0.5 * (hi - lo)), deep, placed: None });
+        return Some(BendView { at, across: (0.5 * (lo - hi), 0.5 * (hi - lo)), swapped: false, placed: None }.dots_for(app));
     }
     let u = ring_dir(app, inputs, extra, b)?;
     let placed = placed(app, k, b, u)?;
     let at = solidcraft_engine::doc::bend_plane(b, u, faces_second(k, b, u), placed.offset, placed.tilt, bend_amount(app, k)?, bend_insets(app, k)?)
         .ok()?;
-    let reach = |way: Vec3| solidcraft_engine::doc::box_along(b, at.origin, way);
-    Some(BendView { at, across: reach(at.axis), deep: reach(at.normal), placed: Some(placed) })
+    Some(BendView { at, across: solidcraft_engine::doc::box_along(b, at.origin, at.axis), swapped: false, placed: Some(placed) }.dots_for(app))
 }
 
 /// How far the Interactive bend goes: an angle (radians) or a radius (mm).

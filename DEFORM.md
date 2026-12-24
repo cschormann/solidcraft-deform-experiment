@@ -139,12 +139,14 @@ Patterns in `crates/ui-egui/src` to follow for the handles:
   kernel wants the axis between the limits. In Interactive, where the plane's point may lie outside
   them, `bend_plane` puts the bend's foot on the nearer limit, so the straight part with the point
   stays put; in Explicit the axis is the one picked, and the kernel's refusal shows.
-- Their dots stand on sticks off the bent line, square across the bodies and one to each side, where
-  the bend really starts and ends (`limit_stick`), and an outline of the bodies' box there shows the
-  place on the surface (`slice_outline`). A drag tries the places along the line and takes the one
-  whose dot comes nearest the pointer (`limit_at`), since the line itself moves with the insets. The
-  angle's dot stands a little past the end of the line, so that the end's dot does not cover it when
-  seen along the bend axis.
+- A small cross on the bent line, square to it, shows where the bend really starts and one where it
+  ends; the dot is on the arm across the bodies, the two to opposite sides, the end's away from the
+  angle's dot in the view as it stands (`limit_cross`, `BendView::dots_for`). An outline
+  of the bodies' box there was tried: on any shape but a bar it does not follow the body, and only
+  makes the view busy. A drag tries the places along the line and takes the one whose dot comes
+  nearest the pointer (`limit_at`), since the line itself moves with the insets. The angle's dot
+  stands a little past the end of the line, so that the end's dot does not cover it when seen along
+  the bend axis.
 - The plane is drawn round its own point, with a small cross there, not over the bodies' box, so a
   moved origin shows without the gizmo.
 - By radius, and in Explicit, the view shows the circle the plane is bent round: the axis in its

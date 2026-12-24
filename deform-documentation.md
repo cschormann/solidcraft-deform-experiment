@@ -51,8 +51,8 @@ name appears for about two seconds.
 | Twist, Taper | At the end of the axis | End inset |
 | Twist | On the ring around the end | Angle |
 | Taper | On the ring around the end | End scale |
-| Bend | On a stick at one side of the body, where the bend starts | Start inset |
-| Bend | On a stick at the other side of the body, where the bend ends | End inset |
+| Bend | On the small cross where the bend starts | Start inset |
+| Bend | On the small cross where the bend ends | End inset |
 | Bend | Just past the end of the bent line | Bend angle, or Bend radius if you bend by radius |
 | Bend, by radius | In the centre of the circle | Bend radius |
 
@@ -104,10 +104,10 @@ moves with it. The line along the body bends with it, and the point on its end s
 - It stops before the body closes on itself or folds over on the inside of the bend.
 - If you look straight down on the plane, the point has nowhere to go. Turn the view first.
 
-The two points at the sides of the body set where the bend starts and ends. A thin outline around the
-body shows each place on its surface. To bend only a part of the body,
-drag them along the bent line. The rest of the body stays straight. The bend
-angle does not change, so a shorter part is bent more tightly.
+A small cross on the bent line shows where the bend starts, and another one where it ends. Each has a
+point on one of its arms. To bend only a part of the body, drag these points along the bent line. The
+rest of the body stays straight. The bend angle does not change, so a shorter part is bent more
+tightly.
 
 ### Keys
 

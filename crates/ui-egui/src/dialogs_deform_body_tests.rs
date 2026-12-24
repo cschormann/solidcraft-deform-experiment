@@ -770,7 +770,7 @@ fn a_bend_is_dragged_round_and_its_plane_is_clicked() {
     }
 }
 
-/// Bend's start and end are dragged along the bent line by their dots, on sticks to either side of it,
+/// Bend's start and end are dragged along the bent line by the dots on their crosses,
 /// and come back to the bodies' ends; the bend keeps its angle, and its dot, out on the straight part, still gives the
 /// angle it is dragged to. Edit Feature opens on them. In Explicit they stop at the axis.
 #[test]
