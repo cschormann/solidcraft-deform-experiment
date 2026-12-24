@@ -188,7 +188,15 @@ mod tests {
     fn a_pose_goes_by_the_names() {
         let mut from = body(&["Left arm", "Tail", "Spine"]);
         from.curves[0].pivots = vec![
-            LatticePivot { amount: 60.0, direction: 30.0, twist: -20.0, scale: 0.5, scaled: [true, false, true], to_start: true, ..LatticePivot::new(0.25) },
+            LatticePivot {
+                amount: 60.0,
+                direction: 30.0,
+                twist: -20.0,
+                scale: 0.5,
+                scaled: [true, false, true],
+                to_start: true,
+                ..LatticePivot::new(0.25)
+            },
             LatticePivot { amount: 10.0, hinge: Some(5.0), ..LatticePivot::new(0.7) },
         ];
         from.curves[2].pivots[0].amount = 15.0;
@@ -206,7 +214,14 @@ mod tests {
     fn other_files_are_refused() {
         let good = write(&body(&["A"]), |_| 1.0).unwrap();
         assert!(read(&good).is_ok());
-        for bad in ["", "{}", "[1]", &good.replace(FORMAT, "x"), &good.replace("\"at\": 0.5", "\"at\": 2"), &good.replace("\"version\": 1", "\"version\": 2")] {
+        for bad in [
+            "",
+            "{}",
+            "[1]",
+            &good.replace(FORMAT, "x"),
+            &good.replace("\"at\": 0.5", "\"at\": 2"),
+            &good.replace("\"version\": 1", "\"version\": 2"),
+        ] {
             assert!(read(bad).is_err(), "{bad}");
         }
     }

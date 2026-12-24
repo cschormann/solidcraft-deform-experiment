@@ -267,7 +267,6 @@ pub use eval::THREAD_OFFSET_NEGATIVE;
 pub use eval::THREAD_OFFSET_WITH_TIP;
 pub use eval::ThreadInfo;
 pub use eval::align_motion;
-pub use eval::{BendRingAt, bend_direction, bend_radius, bend_ring, bend_ring_box, box_along, lattice_guides, lattice_options, longest_side, place_across, placed_axis, ring_across};
 pub use eval::blend_edge_by_name;
 pub use eval::blend_target;
 pub use eval::cell_grid::MAX_CUT_CELLS;
@@ -344,6 +343,10 @@ pub use eval::world_state_as_designed;
 pub use eval::world_state_moved_reusing;
 pub use eval::world_state_moved_reusing_keeping_forms;
 pub use eval::world_state_reusing;
+pub use eval::{
+    BendRingAt, bend_direction, bend_radius, bend_ring, bend_ring_box, box_along, lattice_guides, lattice_options, longest_side, place_across,
+    placed_axis, ring_across,
+};
 pub use eval::{BlendPick, blend_picks};
 pub use eval::{KeptEvaluation, STEP_EVALUATION_BYTES, StepEvaluationLedger, step_evaluation_bytes};
 #[doc(hidden)]

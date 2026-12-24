@@ -42,9 +42,8 @@ fn body(s: &mut Session, p: &Value) -> Result<Value> {
         None => profiles_or_default(s, p, sketch, cmd)?,
     };
     let value = |s: &Session, key: &str, default: Option<&str>, kind: Kind| -> Result<Expr> {
-        let e = super::features::optional_expr(p, key, cmd)?
-            .or_else(|| default.map(Expr::from))
-            .ok_or_else(|| bad(cmd, format!("`{key}` is needed")))?;
+        let e =
+            super::features::optional_expr(p, key, cmd)?.or_else(|| default.map(Expr::from)).ok_or_else(|| bad(cmd, format!("`{key}` is needed")))?;
         super::features::check_expr(s, &e, kind, cmd, key)?;
         Ok(e)
     };

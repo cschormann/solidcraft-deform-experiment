@@ -2088,7 +2088,12 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
             crate::op_auto::component_op_row(host, "inflate_op", operation, &mut d.op_auto);
             enter |= render(
                 host,
-                [Field::section("inflate_options", "Options", false, vec![Field::positive("tolerance", "Tolerance", tolerance, "").with_help(tr!("ui.inflate.tolerance_tip"))])],
+                [Field::section(
+                    "inflate_options",
+                    "Options",
+                    false,
+                    vec![Field::positive("tolerance", "Tolerance", tolerance, "").with_help(tr!("ui.inflate.tolerance_tip"))],
+                )],
             );
             enter |= crate::dialogs_new_component::name_row(d, host);
         }

@@ -37,8 +37,7 @@ fn lattice(d: &Dialog) -> Option<&LatticeBody> {
 
 /// The clicks and boxes in the view go to the lattice's points.
 pub(crate) fn active(app: &SolveApp) -> bool {
-    app.applying.is_none()
-        && app.dialog.as_ref().is_some_and(|d| lattice(d).is_some_and(|k| k.click == 0 && grid(app, k, &d.inputs).is_some()))
+    app.applying.is_none() && app.dialog.as_ref().is_some_and(|d| lattice(d).is_some_and(|k| k.click == 0 && grid(app, k, &d.inputs).is_some()))
 }
 
 fn positions(k: &LatticeBody, base: &[Vec3]) -> Vec<Vec3> {
@@ -216,11 +215,23 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painte
 
 fn begin(k: &LatticeBody, g: &Grid, base: &[Vec3], t: &Triad) -> Drag {
     let all = positions(k, base);
-    Drag { centre: t.center, from: all.into_iter().zip(k.weights(g)).enumerate().filter(|(_, (_, w))| *w > 0.0).map(|(i, (p, w))| (i, p, w)).collect() }
+    Drag {
+        centre: t.center,
+        from: all.into_iter().zip(k.weights(g)).enumerate().filter(|(_, (_, w))| *w > 0.0).map(|(i, (p, w))| (i, p, w)).collect(),
+    }
 }
 
 /// The scale squares and their drag. True while one is dragged.
-fn scale(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, k: &mut LatticeBody, inputs: &[SelInput], g: &Grid, base: &[Vec3], t: &Triad) -> bool {
+fn scale(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    proj: &Proj,
+    k: &mut LatticeBody,
+    inputs: &[SelInput],
+    g: &Grid,
+    base: &[Vec3],
+    t: &Triad,
+) -> bool {
     let tk = Tokens::get();
     let mut dragged = false;
     for (a, at, out, far) in squares(proj, t) {
@@ -297,7 +308,12 @@ fn draw(painter: &egui::Painter, proj: &Proj, k: &LatticeBody, g: &Grid, base: &
             let colour = egui::Color32::WHITE.lerp_to_gamma(t.warning, 0.25 + 0.75 * share);
             painter.circle(p, if lit { 5.0 } else { 2.5 + 2.0 * share }, colour, Stroke::new(1.0, t.viewport_top));
         } else if picked || lit || front[i] {
-            painter.circle(p, if picked || lit { 5.0 } else { 3.0 }, if picked { t.warning } else { t.manipulator }, Stroke::new(1.0, t.viewport_top));
+            painter.circle(
+                p,
+                if picked || lit { 5.0 } else { 3.0 },
+                if picked { t.warning } else { t.manipulator },
+                Stroke::new(1.0, t.viewport_top),
+            );
         } else {
             painter.circle_filled(p, 1.5, t.manipulator.gamma_multiply(0.35));
         }

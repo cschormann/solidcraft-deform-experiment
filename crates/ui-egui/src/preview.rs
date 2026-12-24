@@ -1230,7 +1230,15 @@ pub(crate) fn colors(app: &SolveApp) -> Colors {
     // Align too: the part itself is shown where it lands, with nothing left where it was. And
     // Twist, Taper and Bend Body (deform fork): every face is reshaped, a fit's hair of lost
     // volume is not cut material, and a ghost of the old shape shows through a gentle bend.
-    if app.dialog.as_ref().is_some_and(|d| matches!(d.kind, crate::dialogs::Kind::Scale { .. } | crate::dialogs::Kind::Align { .. } | crate::dialogs::Kind::DeformBody(_) | crate::dialogs::Kind::LatticeBody(_))) {
+    if app.dialog.as_ref().is_some_and(|d| {
+        matches!(
+            d.kind,
+            crate::dialogs::Kind::Scale { .. }
+                | crate::dialogs::Kind::Align { .. }
+                | crate::dialogs::Kind::DeformBody(_)
+                | crate::dialogs::Kind::LatticeBody(_)
+        )
+    }) {
         colors.replaced_ghost = false;
         colors.tint_new = false;
     }
@@ -1404,7 +1412,8 @@ pub fn update(app: &mut SolveApp, ctx: &egui::Context) {
     if let Some(built) = fast {
         pv.show_fast(key, built);
     }
-    let waiting_settle = pv.fast_key == Some(key) && pv.shown_key != Some(key) && (on_demand || !pv.stood(key, now, crate::deform_preview::SETTLE_MS));
+    let waiting_settle =
+        pv.fast_key == Some(key) && pv.shown_key != Some(key) && (on_demand || !pv.stood(key, now, crate::deform_preview::SETTLE_MS));
     let waiting = waiting_plugin || waiting_certify || waiting_settle;
     if pv.running.is_none() && pv.shown_key != Some(key) && !waiting {
         let certify = pv.certify_retry.take() == Some(key);

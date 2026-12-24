@@ -92,7 +92,7 @@ impl Soft {
                             let d = rest[i] - *at;
                             d.dot(d)
                         } else {
-                            (0..3).map(|a| (p[a] as f64 - q[a] as f64).powi(2)).sum()
+                            (0..3).map(|a| p[a] as f64 - q[a] as f64).map(|d| d * d).sum()
                         }
                     })
                     .fold(f64::INFINITY, f64::min)

@@ -1,8 +1,9 @@
 //! A region's outline as its sides between convex corners, and how near a point is to them.
 
+use cad_geom::det;
 use cad_geom::profile::Seg2Geom;
-use cad_values::profile::{Region2, Seg2};
 use cad_geom::vec_geom::Vec2Geom;
+use cad_values::profile::{Region2, Seg2};
 use cad_values::vec::Vec2;
 
 use crate::Refusal;
@@ -17,6 +18,98 @@ struct Bit {
     seg: Seg2,
     lo: Vec2,
     hi: Vec2,
+    /// Points at even steps along a curve that is neither a line nor an arc, to look for the
+    /// nearest from.
+    points: Vec<Vec2>,
+    /// The longest way between two of them.
+    step: f64,
+}
+
+impl Bit {
+    fn of(seg: &Seg2) -> Bit {
+        const STEPS: u32 = 64;
+        let b = seg.bounds();
+        let points = match seg {
+            Seg2::Line { .. } | Seg2::Arc { .. } => Vec::new(),
+            s => (0..=STEPS)
+                .map(|i| s.point_at(f64::from(i) / f64::from(STEPS)))
+                .collect(),
+        };
+        let step = points
+            .iter()
+            .zip(points.iter().skip(1))
+            .map(|(a, b)| (*b - *a).length())
+            .fold(0.0, f64::max);
+        Bit {
+            seg: *seg,
+            lo: b.min,
+            hi: b.max,
+            points,
+            step,
+        }
+    }
+
+    /// The parameter nearest to `p`, as [`Seg2Geom::closest_param`], which works the points out
+    /// afresh each time.
+    fn closest(&self, p: Vec2) -> f64 {
+        if self.points.is_empty() {
+            return match self.seg {
+                Seg2::Line { a, b } => ((p - a).dot(b - a) / (b - a).dot(b - a)).clamp(0.0, 1.0),
+                s => s.closest_param(p),
+            };
+        }
+        let last = self.points.len() - 1;
+        let far: Vec<f64> = self
+            .points
+            .iter()
+            .map(|q| (q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y))
+            .collect();
+        let least = far.iter().copied().fold(f64::MAX, f64::min).sqrt();
+        let mut best = (f64::MAX, 0.0);
+        let mut before = f64::MAX;
+        for (i, &d) in far.iter().enumerate() {
+            let after = far.get(i + 1).copied().unwrap_or(f64::MAX);
+            // Every place nearer than those beside it that may turn out the nearest between points.
+            if d < before && d <= after && d.sqrt() <= least + self.step {
+                let at = |i: usize| i as f64 / last as f64;
+                let t = self.refined(p, at(i), at(i.saturating_sub(1)), at((i + 1).min(last)));
+                let off = (self.seg.point_at(t) - p).length();
+                if off < best.0 {
+                    best = (off, t);
+                }
+            }
+            before = d;
+        }
+        best.1
+    }
+
+    /// Newton's steps from `t` between `lo` and `hi` to where the curve is square to the way to `p`.
+    fn refined(&self, p: Vec2, mut t: f64, mut lo: f64, mut hi: f64) -> f64 {
+        const E: f64 = 1e-5;
+        for _ in 0..30 {
+            let (d, off) = (self.seg.derivative(t), self.seg.point_at(t) - p);
+            let (a, b) = ((t - E).max(0.0), (t + E).min(1.0));
+            let bend = (self.seg.derivative(b) - self.seg.derivative(a)) * (1.0 / (b - a));
+            let f = off.dot(d);
+            if f < 0.0 {
+                lo = t;
+            } else if f > 0.0 {
+                hi = t;
+            } else {
+                break;
+            }
+            let next = t - f / (d.dot(d) + off.dot(bend));
+            if (next - t).abs() < 1e-13 {
+                break;
+            }
+            t = if next > lo && next < hi {
+                next
+            } else {
+                0.5 * (lo + hi)
+            };
+        }
+        t
+    }
 }
 
 /// Curves meeting end to end with no convex corner between them.
@@ -64,11 +157,17 @@ fn left(t: Vec2) -> Vec2 {
 }
 
 impl Outline {
+    #[allow(clippy::indexing_slicing)] // places in rings, taken round; between two corners is at least one segment
     pub(crate) fn new(region: &Region2) -> Result<Outline, Refusal> {
         let mut sides: Vec<Side> = Vec::new();
         let mut polygon = Vec::new();
         for (k, l) in region.loops().enumerate() {
-            let mut segs: Vec<Seg2> = l.segs.iter().filter(|s| s.length() > 1e-9).copied().collect();
+            let mut segs: Vec<Seg2> = l
+                .segs
+                .iter()
+                .filter(|s| s.length() > 1e-9)
+                .copied()
+                .collect();
             if segs.is_empty() {
                 return Err(Refusal::Outline);
             }
@@ -79,22 +178,24 @@ impl Outline {
             let n = segs.len();
             let turn = |i: usize| {
                 let (a, b) = (segs[(i + n - 1) % n].end_tangent(), segs[i].start_tangent());
-                a.cross(b).atan2(a.dot(b))
+                det::atan2(a.cross(b), a.dot(b))
             };
             let corners: Vec<usize> = (0..n).filter(|i| turn(*i) > CORNER).collect();
-            let bit = |s: &Seg2| {
-                let b = s.bounds();
-                Bit { seg: *s, lo: b.min, hi: b.max }
-            };
             let first = sides.len();
             if corners.is_empty() {
-                sides.push(Side { bits: segs.iter().map(bit).collect(), before: None, after: None, marks: vec![], neighbours: [first; 2] });
+                sides.push(Side {
+                    bits: segs.iter().map(Bit::of).collect(),
+                    before: None,
+                    after: None,
+                    marks: vec![],
+                    neighbours: [first; 2],
+                });
             }
             let c = corners.len();
             for (j, &from) in corners.iter().enumerate() {
                 let to = corners[(j + 1) % c];
                 let count = if to > from { to - from } else { to + n - from };
-                let bits: Vec<Bit> = (0..count).map(|i| bit(&segs[(from + i) % n])).collect();
+                let bits: Vec<Bit> = (0..count).map(|i| Bit::of(&segs[(from + i) % n])).collect();
                 let (s, e) = (bits[0].seg, bits[count - 1].seg);
                 let unit = |t: Vec2| t * (1.0 / t.length().max(1e-300));
                 sides.push(Side {
@@ -109,22 +210,42 @@ impl Outline {
                 .iter()
                 .flat_map(|s| {
                     let s = *s;
-                    let turned: f64 = (0..16).map(|i| {
-                        let t = |i: i32| s.derivative(f64::from(i) / 16.0);
-                        t(i).angle_between(t(i + 1))
-                    }).sum();
-                    let k = if matches!(s, Seg2::Line { .. }) { 1 } else { ((turned / 0.01) as u32).clamp(16, 640) };
+                    let turned: f64 = (0..16)
+                        .map(|i| {
+                            let t = |i: i32| s.derivative(f64::from(i) / 16.0);
+                            t(i).angle_between(t(i + 1))
+                        })
+                        .sum();
+                    let k = if matches!(s, Seg2::Line { .. }) {
+                        1
+                    } else {
+                        ((turned / 0.01) as u32).clamp(16, 640)
+                    };
                     (0..k).map(move |i| s.point_at(f64::from(i) / f64::from(k)))
                 })
                 .collect();
             polygon.push(ring);
         }
         let all = polygon.iter().flatten();
-        let lo = all.clone().fold(Vec2::new(f64::MAX, f64::MAX), |a, p| Vec2::new(a.x.min(p.x), a.y.min(p.y)));
-        let hi = all.fold(Vec2::new(f64::MIN, f64::MIN), |a, p| Vec2::new(a.x.max(p.x), a.y.max(p.y)));
-        let mut o = Outline { sides, polygon, lo, hi, widest: 0.0 };
+        let lo = all.clone().fold(Vec2::new(f64::MAX, f64::MAX), |a, p| {
+            Vec2::new(a.x.min(p.x), a.y.min(p.y))
+        });
+        let hi = all.fold(Vec2::new(f64::MIN, f64::MIN), |a, p| {
+            Vec2::new(a.x.max(p.x), a.y.max(p.y))
+        });
+        let mut o = Outline {
+            sides,
+            polygon,
+            lo,
+            hi,
+            widest: 0.0,
+        };
         o.measure();
-        if o.widest > 1e-6 && o.widest.is_finite() { Ok(o) } else { Err(Refusal::Outline) }
+        if o.widest > 1e-6 && o.widest.is_finite() {
+            Ok(o)
+        } else {
+            Err(Refusal::Outline)
+        }
     }
 
     /// The band's width along each side: a share of the largest circle inside the region that
@@ -137,7 +258,11 @@ impl Outline {
                 let k = ((b.seg.length() / gap).ceil() as u32).clamp(4, 400);
                 for i in 0..k {
                     let t = (f64::from(i) + 0.5) / f64::from(k);
-                    s.marks.push(Mark { p: b.seg.point_at(t), n: left(b.seg.derivative(t)), band: size });
+                    s.marks.push(Mark {
+                        p: b.seg.point_at(t),
+                        n: left(b.seg.derivative(t)),
+                        band: size,
+                    });
                 }
             }
         }
@@ -178,7 +303,11 @@ impl Outline {
         for (s, list) in self.sides.iter_mut().zip(own) {
             let at: Vec<Vec2> = s.marks.iter().map(|m| m.p).collect();
             for m in &mut s.marks {
-                let r = at.iter().zip(&list).map(|(q, r)| r + (*q - m.p).length()).fold(f64::MAX, f64::min);
+                let r = at
+                    .iter()
+                    .zip(&list)
+                    .map(|(q, r)| r + (*q - m.p).length())
+                    .fold(f64::MAX, f64::min);
                 m.band = BAND * r.min(widest);
             }
         }
@@ -209,9 +338,9 @@ impl Outline {
         // Near a curve the polygon's chords are not the curve: its nearest side decides.
         let mut odd = false;
         for ring in &self.polygon {
-            for (i, a) in ring.iter().enumerate() {
-                let b = ring[(i + 1) % ring.len()];
-                if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+            for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+                {
                     odd = !odd;
                 }
             }
@@ -223,8 +352,8 @@ impl Outline {
     pub(crate) fn distance(&self, p: Vec2) -> f64 {
         self.polygon
             .iter()
-            .flat_map(|r| r.iter().enumerate().map(move |(i, a)| (*a, r[(i + 1) % r.len()])))
-            .map(|(a, b)| {
+            .flat_map(|r| r.iter().zip(r.iter().cycle().skip(1)))
+            .map(|(&a, &b)| {
                 let d = b - a;
                 let t = ((p - a).dot(d) / d.dot(d).max(1e-300)).clamp(0.0, 1.0);
                 (a + d * t - p).length()
@@ -234,18 +363,18 @@ impl Outline {
 
     /// How near `p` is to side `i`, whatever the band.
     pub(crate) fn side(&self, i: usize, p: Vec2) -> Option<Near> {
-        let s = &self.sides[i];
+        let s = self.sides.get(i)?;
         // (distance, foot, normal there)
         let mut best: Option<(f64, Vec2, Vec2)> = None;
         for b in &s.bits {
-            let out = Vec2::new((b.lo.x - p.x).max(p.x - b.hi.x).max(0.0), (b.lo.y - p.y).max(p.y - b.hi.y).max(0.0));
+            let out = Vec2::new(
+                (b.lo.x - p.x).max(p.x - b.hi.x).max(0.0),
+                (b.lo.y - p.y).max(p.y - b.hi.y).max(0.0),
+            );
             if best.is_some_and(|(d, ..)| out.length() > d) {
                 continue;
             }
-            let t = match b.seg {
-                Seg2::Line { a, b } => ((p - a).dot(b - a) / (b - a).dot(b - a)).clamp(0.0, 1.0),
-                s => s.closest_param(p),
-            };
+            let t = b.closest(p);
             let foot = b.seg.point_at(t);
             let d = (p - foot).length();
             if best.is_none_or(|(x, ..)| d < x) {
@@ -259,7 +388,11 @@ impl Outline {
                 let d = (p - foot).length();
                 if best.is_none_or(|(x, ..)| d < x) {
                     // `before` runs against the side.
-                    let n = if s.before.is_some_and(|(q, w)| q == at && w == way) { left(way * -1.0) } else { left(way) };
+                    let n = if s.before.is_some_and(|(q, w)| q == at && w == way) {
+                        left(way * -1.0)
+                    } else {
+                        left(way)
+                    };
                     best = Some((d, foot, n));
                 }
             }
@@ -278,19 +411,36 @@ impl Outline {
                 next = (l, m.band);
             }
         }
-        let band = if next.0 < f64::MAX { (near.1 * next.0 + next.1 * near.0) / (near.0 + next.0).max(1e-300) } else { near.1 };
-        Some(Near { side: i, d, n, band })
+        let band = if next.0 < f64::MAX {
+            (near.1 * next.0 + next.1 * near.0) / (near.0 + next.0).max(1e-300)
+        } else {
+            near.1
+        };
+        Some(Near {
+            side: i,
+            d,
+            n,
+            band,
+        })
     }
 
     /// The sides whose band `p` is in, the nearest first.
     pub(crate) fn near(&self, p: Vec2) -> Vec<Near> {
-        let mut out: Vec<Near> = (0..self.sides.len())
-            .filter(|i| {
-                let s = &self.sides[*i];
+        let mut out: Vec<Near> = self
+            .sides
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
                 let most = BAND * self.widest;
-                s.before.is_some() || s.bits.iter().any(|b| p.x > b.lo.x - most && p.x < b.hi.x + most && p.y > b.lo.y - most && p.y < b.hi.y + most)
+                s.before.is_some()
+                    || s.bits.iter().any(|b| {
+                        p.x > b.lo.x - most
+                            && p.x < b.hi.x + most
+                            && p.y > b.lo.y - most
+                            && p.y < b.hi.y + most
+                    })
             })
-            .filter_map(|i| self.side(i, p))
+            .filter_map(|(i, _)| self.side(i, p))
             .filter(|n| n.d < n.band)
             .collect();
         out.sort_by(|a, b| (a.d / a.band).total_cmp(&(b.d / b.band)));
@@ -307,5 +457,49 @@ impl Outline {
             })
             .product::<f64>()
             * self.widest
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The nearest place found from the kept points is the one the segment itself finds.
+    #[test]
+    fn the_nearest_place_is_the_segments_own() {
+        let v = Vec2::new;
+        let curves = [
+            Seg2::Cubic {
+                p0: v(0.0, 0.0),
+                p1: v(100.0, 10.0),
+                p2: v(-90.0, 10.0),
+                p3: v(10.0, 0.0),
+            },
+            Seg2::Cubic {
+                p0: v(0.0, 0.0),
+                p1: v(12.0, 27.0),
+                p2: v(26.0, -13.0),
+                p3: v(38.0, 4.0),
+            },
+            Seg2::Conic {
+                a: v(0.0, 0.0),
+                apex: v(20.0, 30.0),
+                b: v(40.0, 0.0),
+                w: 1.0,
+            },
+        ];
+        for s in curves {
+            let bit = Bit::of(&s);
+            for i in 0..60 {
+                for j in 0..60 {
+                    let p = v(f64::from(i) - 9.7, f64::from(j) - 29.3);
+                    let d = |t: f64| (s.point_at(t) - p).length();
+                    assert!(
+                        d(bit.closest(p)) <= d(s.closest_param(p)) + 1e-9,
+                        "{s:?} {p:?}"
+                    );
+                }
+            }
+        }
     }
 }

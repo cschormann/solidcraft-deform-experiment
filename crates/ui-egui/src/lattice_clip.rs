@@ -179,7 +179,7 @@ fn onto(app: &SolveApp, k: &LatticeBody, from: &Curve, i: usize) -> Onto {
     let (Some(s), Some(j)) = (guides, k.curves.iter().position(|c| c.same(from))) else { return out };
     if let Some(g) = &s.guides {
         // Two mirrored curves are nearest to each other at the same end of both.
-        let far = |a: f64, b: f64| g.at(j, a).iter().zip(g.at(i, b)).map(|(p, q)| (p - q).powi(2)).sum::<f64>();
+        let far = |a: f64, b: f64| g.at(j, a).iter().zip(g.at(i, b)).map(|(p, q)| (p - q) * (p - q)).sum::<f64>();
         out.reversed = far(0.0, 1.0).min(far(1.0, 0.0)) < far(0.0, 0.0).min(far(1.0, 1.0)) * (1.0 - 1e-6);
     }
     out
@@ -331,7 +331,15 @@ mod tests {
         };
         let guides = |points: [[f64; 3]; 2], p: &LatticePivot| {
             let g = Guide { points: points.to_vec(), up: [0.0, 0.0, 1.0], parent: None, pivots: vec![made(p)] };
-            lattice_guides(&LatticeOptions { min: [-50.0, -10.0, -5.0], max: [50.0, 10.0, 5.0], counts: [5; 3], moves: Vec::new(), guides: vec![g], tolerance: 0.01 }).unwrap()
+            lattice_guides(&LatticeOptions {
+                min: [-50.0, -10.0, -5.0],
+                max: [50.0, 10.0, 5.0],
+                counts: [5; 3],
+                moves: Vec::new(),
+                guides: vec![g],
+                tolerance: 0.01,
+            })
+            .unwrap()
         };
         let p = LatticePivot { scale: 0.7, ..bent(0.25, 70.0, 35.0, 40.0) };
         let right = guides([[10.0, 0.0, 0.0], [50.0, 0.0, 0.0]], &p);

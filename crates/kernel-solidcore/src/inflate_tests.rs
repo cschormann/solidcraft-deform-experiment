@@ -1,3 +1,4 @@
+use cad_geom::det;
 use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
@@ -149,7 +150,9 @@ fn a_pillow_takes_cuts_joins_and_fillets() {
         crate::build::extrude_whole_sides(&Plane::XY, &[p], z[0], z[1], &|_, _| false).unwrap().remove(0)
     };
     let mut bad = Vec::new();
-    for (what, how) in [("lens", LENS), ("wall", InflateOptions { middle: 4.0, both_sides: false, ..LENS }), ("flat", InflateOptions { both_sides: false, ..LENS })] {
+    for (what, how) in
+        [("lens", LENS), ("wall", InflateOptions { middle: 4.0, both_sides: false, ..LENS }), ("flat", InflateOptions { both_sides: false, ..LENS })]
+    {
         let b = made(&Plane::XY, &r, &how);
         let v0 = volume(&b);
         let mut check = |name: &str, got: crate::Result<Option<Body>>, sign: f64| match got {
@@ -183,7 +186,12 @@ fn a_panel_of_cells() {
             let (x, y) = (f64::from(i % 10) * 20.0, f64::from(i / 10) * 20.0);
             let r = 6.0 + f64::from(i * 7 % 4);
             let n = 5 + i % 3;
-            plain(poly(&(0..n).map(|k| f64::from(k) / f64::from(n) * std::f64::consts::TAU).map(|a| [x + r * a.cos(), y + r * a.sin()]).collect::<Vec<_>>()))
+            plain(poly(
+                &(0..n)
+                    .map(|k| f64::from(k) / f64::from(n) * std::f64::consts::TAU)
+                    .map(|a| [x + r * det::cos(a), y + r * det::sin(a)])
+                    .collect::<Vec<_>>(),
+            ))
         })
         .collect();
     // The last as the height is dragged: the outlines are solved.

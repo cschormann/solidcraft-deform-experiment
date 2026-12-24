@@ -1439,7 +1439,10 @@ pub(crate) fn fits(a: Accept, s: &Sel) -> bool {
 
 /// Feature forms that keep a saved whole-sketch selection until it is edited.
 fn tracks_profile_selection(kind: &Kind) -> bool {
-    matches!(kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Inflate { .. } | Kind::Emboss { .. } | Kind::Primitive { cmd: "solid.coil", .. })
+    matches!(
+        kind,
+        Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Inflate { .. } | Kind::Emboss { .. } | Kind::Primitive { cmd: "solid.coil", .. }
+    )
 }
 
 impl Dialog {
@@ -7698,11 +7701,9 @@ pub(crate) fn sync_feature_edit(app: &mut SolveApp) {
         _ => None,
     });
     // A new Extrude or Revolve remembers the sketch of the first profile picked in it (#27727).
-    if let Some(d) = app
-        .dialog
-        .as_mut()
-        .filter(|d| d.editing.is_none() && d.picked_from_sketch.is_none() && matches!(d.kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Inflate { .. }))
-    {
+    if let Some(d) = app.dialog.as_mut().filter(|d| {
+        d.editing.is_none() && d.picked_from_sketch.is_none() && matches!(d.kind, Kind::Extrude { .. } | Kind::Revolve { .. } | Kind::Inflate { .. })
+    }) {
         d.picked_from_sketch =
             d.inputs.first().and_then(|i| i.items.iter().find_map(|x| if let Sel::Profile { sketch, .. } = x { Some(*sketch) } else { None }));
     }

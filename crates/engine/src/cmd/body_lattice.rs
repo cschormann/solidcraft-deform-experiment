@@ -96,7 +96,13 @@ fn curves(s: &Session, p: &Value, cmd: &str) -> Result<Vec<LatticeCurve>> {
             if pivots.iter().any(|v| !(0.05..=20.0).contains(&v.scale)) {
                 return Err(bad(cmd, "`curves`: a pivot's `scale` is from 0.05 to 20"));
             }
-            Ok(LatticeCurve { sketch: SketchId(sketch_id(s, c.get("sketch"), cmd, "curves.sketch")?), curve: curve.into(), name: name(c), parent, pivots })
+            Ok(LatticeCurve {
+                sketch: SketchId(sketch_id(s, c.get("sketch"), cmd, "curves.sketch")?),
+                curve: curve.into(),
+                name: name(c),
+                parent,
+                pivots,
+            })
         })
         .collect()
 }
@@ -168,9 +174,8 @@ mod tests {
         run(&mut s, "solid.box", json!({"corner": [0, -5, -2], "length": 60, "width": 10, "height": 4, "body_name": "Bar"}));
         run(&mut s, "parameters.add", json!({"name": "L", "expression": "60 mm", "unit": "mm"}));
         run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Guides"}));
-        let mut line = |a: [f64; 2], b: [f64; 2]| {
-            run(&mut s, "sketch.line", json!({"points": [a, b]}))["created"]["curves"][0].as_str().unwrap().to_string()
-        };
+        let mut line =
+            |a: [f64; 2], b: [f64; 2]| run(&mut s, "sketch.line", json!({"points": [a, b]}))["created"]["curves"][0].as_str().unwrap().to_string();
         let (trunk, branch) = (line([0.0, 0.0], [60.0, 0.0]), line([50.0, 5.0], [50.0, 0.5]));
         run(&mut s, "sketch.finish", json!({}));
         let p = |amount: f64, direction: f64| {
@@ -199,7 +204,14 @@ mod tests {
         run(&mut s, "body.lattice", thin);
         let (v, lo, hi) = measure(&s, "Bar");
         assert!(v < 2100.0 && v > 1900.0 && (hi[1] - lo[1] - 10.0).abs() < 0.1, "{v} {lo:?} {hi:?}");
-        for (key, value) in [("pivots", json!([{"at": 0.5, "amount": 5, "scale": 0}])), ("parent", json!(1)), ("name", json!("Trunk")), ("parent", json!(5)), ("curve", json!("nope")), ("pivots", json!([{"at": 2, "amount": 5}]))] {
+        for (key, value) in [
+            ("pivots", json!([{"at": 0.5, "amount": 5, "scale": 0}])),
+            ("parent", json!(1)),
+            ("name", json!("Trunk")),
+            ("parent", json!(5)),
+            ("curve", json!("nope")),
+            ("pivots", json!([{"at": 2, "amount": 5}])),
+        ] {
             let mut p = p(10.0, 0.0);
             p["curves"][1][key] = value;
             assert!(s.execute("body.lattice", &p).is_err(), "accepted {p}");

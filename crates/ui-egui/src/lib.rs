@@ -68,6 +68,8 @@ mod control_params;
 pub mod control_switch;
 pub mod crash_ui;
 pub mod deferred;
+pub(crate) mod deform_handles;
+mod deform_preview;
 pub mod delete;
 pub mod design_properties;
 pub mod design_report;
@@ -84,6 +86,8 @@ pub mod dialogs_cell_grid;
 pub mod dialogs_combine;
 pub mod dialogs_constrain;
 pub mod dialogs_coupling;
+/// Twist, Taper and Bend Body dialogs (deform fork prototype).
+pub mod dialogs_deform_body;
 pub mod dialogs_dogbone;
 pub mod dialogs_end_cap;
 pub mod dialogs_end_plate;
@@ -97,6 +101,7 @@ mod dialogs_hole;
 pub mod dialogs_insert_airfoil;
 pub mod dialogs_insert_design;
 pub mod dialogs_insert_drawing;
+pub mod dialogs_lattice;
 pub mod dialogs_library;
 pub mod dialogs_living_hinge;
 pub mod dialogs_midsurface;
@@ -120,17 +125,6 @@ pub mod dialogs_sweep;
 pub mod dialogs_tab_slot;
 mod dialogs_thread;
 pub mod dialogs_tspline;
-/// Twist, Taper and Bend Body dialogs (deform fork prototype).
-pub mod dialogs_deform_body;
-pub(crate) mod deform_handles;
-pub mod dialogs_lattice;
-pub(crate) mod lattice_clip;
-pub(crate) mod lattice_curves;
-pub(crate) mod lattice_handles;
-pub(crate) mod lattice_pose;
-mod lattice_preview;
-pub(crate) mod lattice_soft;
-mod deform_preview;
 pub mod dialogs_urdf;
 pub mod dialogs_view_dxf;
 pub mod dialogs_weld;
@@ -160,6 +154,12 @@ mod finish_field;
 mod font_literals_tests;
 pub mod fonts;
 pub mod forms_prototype;
+pub(crate) mod lattice_clip;
+pub(crate) mod lattice_curves;
+pub(crate) mod lattice_handles;
+pub(crate) mod lattice_pose;
+mod lattice_preview;
+pub(crate) mod lattice_soft;
 pub use solidcraft_ui_kit::frame;
 pub mod frame_rate;
 pub mod gizmo;
@@ -327,15 +327,15 @@ pub use file_picker::{FilePickerFuture, FilesPickerFuture, OpenFilter};
 #[cfg(test)]
 mod blend_arrow_tests;
 #[cfg(test)]
+mod blend_dialog_tests;
+#[cfg(test)]
+mod boundary_dialog_tests;
+#[cfg(test)]
 mod dialogs_deform_body_tests;
 #[cfg(test)]
 mod dialogs_inflate_tests;
 #[cfg(test)]
 mod dialogs_lattice_tests;
-#[cfg(test)]
-mod blend_dialog_tests;
-#[cfg(test)]
-mod boundary_dialog_tests;
 pub(crate) mod display_lod;
 mod drawing_balloon_tool_panel;
 mod drawing_center_line_tool_panel;

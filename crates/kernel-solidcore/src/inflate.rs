@@ -248,20 +248,18 @@ impl Plan<'_> {
         let r = prism.record();
         // The faces with the sides of the two caps in place, on the prism's own edges.
         let end = |front: bool| FaceProv { origins: vec![FaceOrigin::Cap { end: front }], change: Change::Generated };
-        let mut parts;
-        let provenance: Vec<Option<FaceProv>>;
-        if wall {
+        let (mut parts, provenance): (Parts, Vec<Option<FaceProv>>) = if wall {
             let all: Vec<(usize, bool)> = (0..r.faces.len()).map(|f| (f, false)).collect();
-            parts = Parts::of(r, &all)?;
+            let mut parts = Parts::of(r, &all)?;
             parts.faces[front_face].0 = a;
             parts.faces[back_face].0 = z;
-            provenance = (0..r.faces.len()).map(|f| prism.history().and_then(|h| h.faces.get(f).cloned())).collect();
+            (parts, (0..r.faces.len()).map(|f| prism.history().and_then(|h| h.faces.get(f).cloned())).collect())
         } else {
-            parts = Parts::of(r, &[(front_face, false), (front_face, true)])?;
+            let mut parts = Parts::of(r, &[(front_face, false), (front_face, true)])?;
             parts.faces[0].0 = a;
             parts.faces[1].0 = z;
-            provenance = vec![Some(end(true)), Some(end(false))];
-        }
+            (parts, vec![Some(end(true)), Some(end(false))])
+        };
         // An edge is as wide as the surfaces are off it.
         let mut widen = |face: usize, off: f64| {
             let edges: Vec<u32> = Parts::uses_of(&parts.faces[face].0).collect();

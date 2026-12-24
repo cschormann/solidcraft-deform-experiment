@@ -22,7 +22,7 @@ use crate::dialogs::{Dialog, Kind};
 use crate::dialogs_deform_body::{BendMode, DeformBody, Op, Placed, Range, Ring, explicit_ring, range, ring};
 use crate::ui_kit::BackingTooltipExt as _;
 use crate::viewport::Proj;
-use cad_geom::det::DetMath;
+use cad_geom::det::{self, DetMath};
 use cad_values::Vec3;
 use egui::{Pos2, Shape, Stroke, vec2};
 use solidcraft_engine::geom::prelude::*;
@@ -83,7 +83,7 @@ fn shown(app: &SolveApp, d: &Dialog) -> Option<Shown> {
     match k.op {
         Op::Twist => {
             let a = value(app, &k.angle, ValueKind::Angle).unwrap_or(0.0);
-            grips.push(("deform:angle", e + (e1 * a.cos() + e2 * a.sin()) * (g.reach * TWIST_RING)));
+            grips.push(("deform:angle", e + (e1 * det::cos(a) + e2 * det::sin(a)) * (g.reach * TWIST_RING)));
         }
         _ => {
             let sc = value(app, &k.scale, ValueKind::Unitless).unwrap_or(1.0);
@@ -143,7 +143,11 @@ fn under(app: &SolveApp, proj: &Proj, d: &Dialog, p: Pos2) -> (bool, bool) {
             if let Some(at) = g.placed.as_ref().filter(|_| placing) {
                 clear_of_gizmo(proj, at, &mut grips);
             }
-            let on = g.placed.as_ref().filter(|_| placing).is_some_and(|at| place_triads(at, at.tilt[0]).iter().any(|t| crate::gizmo::contains_pointer(proj, t, p)));
+            let on = g
+                .placed
+                .as_ref()
+                .filter(|_| placing)
+                .is_some_and(|at| place_triads(at, at.tilt[0]).iter().any(|t| crate::gizmo::contains_pointer(proj, t, p)));
             (grips, on)
         }
         Some(Shown::Ring(_, grips)) => (grips, false),
@@ -236,7 +240,9 @@ fn place_handles(
     // The arrows' and the centre's names go before a ring's under them, as their presses do.
     for (id, triad, key) in [(move_id, &arrows, "move"), (tilt_id, &rings, "tilt")] {
         let r = ui.ctx().read_response(id.with("hit"));
-        let on = ui.input(|i| i.pointer.hover_pos().filter(|_| !i.pointer.any_down())).filter(|_| r.as_ref().is_some_and(|r| r.hovered()) && !on_grip && (key == "move" || !on_arrows));
+        let on = ui
+            .input(|i| i.pointer.hover_pos().filter(|_| !i.pointer.any_down()))
+            .filter(|_| r.as_ref().is_some_and(|r| r.hovered()) && !on_grip && (key == "move" || !on_arrows));
         let text = on.and_then(|p| crate::gizmo::handle_at(proj, triad, p)).and_then(|h| gizmo_label(app, at, h));
         brief_tip(ui, r.as_ref(), key, text);
     }
@@ -256,7 +262,8 @@ fn place_handles(
     match drag.change {
         crate::gizmo::Change::Translate(by) => {
             // Within a few pixels of the middle or a side of the bodies, exactly there.
-            let near = if crate::tool_modifiers::manipulator_free() { 0.0 } else { crate::gizmo::mm_per_px(proj, arrows.center).unwrap_or(0.0) * 7.0 };
+            let near =
+                if crate::tool_modifiers::manipulator_free() { 0.0 } else { crate::gizmo::mm_per_px(proj, arrows.center).unwrap_or(0.0) * 7.0 };
             for (i, text) in [o1, o2, o3].into_iter().enumerate() {
                 let along = by.dot(at.across[i]);
                 if along.abs() < 1e-9 && from.offset[i] == at.offset[i] {
@@ -282,10 +289,13 @@ fn polyline(proj: &Proj, pts: impl Iterator<Item = Vec3>) -> Vec<Pos2> {
 }
 
 fn circle(proj: &Proj, c: Vec3, e1: Vec3, e2: Vec3, r: f64) -> Vec<Pos2> {
-    polyline(proj, (0..=72).map(|i| {
-        let a = i as f64 * std::f64::consts::TAU / 72.0;
-        c + (e1 * a.cos() + e2 * a.sin()) * r
-    }))
+    polyline(
+        proj,
+        (0..=72).map(|i| {
+            let a = i as f64 * std::f64::consts::TAU / 72.0;
+            c + (e1 * det::cos(a) + e2 * det::sin(a)) * r
+        }),
+    )
 }
 
 fn dashed(painter: &egui::Painter, pts: &[Pos2], stroke: Stroke) {
@@ -352,7 +362,13 @@ fn grip(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
     let col = if hot { t.accent } else { t.manipulator };
     let size = if hot { 6.5 } else { 5.0 };
     if square {
-        painter.rect(egui::Rect::from_center_size(s, vec2(size * 2.0, size * 2.0)), 2.0, col, Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Middle);
+        painter.rect(
+            egui::Rect::from_center_size(s, vec2(size * 2.0, size * 2.0)),
+            2.0,
+            col,
+            Stroke::new(1.5, egui::Color32::WHITE),
+            egui::StrokeKind::Middle,
+        );
     } else {
         painter.circle(s, size, col, Stroke::new(1.5, egui::Color32::WHITE));
     }
@@ -381,7 +397,7 @@ fn on_plane(proj: &Proj, p: Pos2, c: Vec3, n: Vec3) -> Option<Vec3> {
 
 /// The angle (radians) of `q` round `c` from `e1` towards `e2`, the turn nearest `near`.
 fn angle_near(q: Vec3, c: Vec3, e1: Vec3, e2: Vec3, near: f64) -> f64 {
-    let raw = (q - c).dot(e2).atan2((q - c).dot(e1));
+    let raw = det::atan2((q - c).dot(e2), (q - c).dot(e1));
     let turns = ((near - raw) / std::f64::consts::TAU).round();
     raw + turns * std::f64::consts::TAU
 }
@@ -452,17 +468,23 @@ fn range_handles(
             painter.add(Shape::line(circle(proj, end, e1, e2, r), Stroke::new(1.0, t.manipulator.gamma_multiply(0.5))));
             // The start's direction and the arc the end turns through.
             painter.add(Shape::line(polyline(proj, [end, end + e1 * r].into_iter()), thin));
-            let arc = polyline(proj, (0..=48).map(|i| {
-                let s = a * f64::from(i) / 48.0;
-                end + (e1 * s.cos() + e2 * s.sin()) * r
-            }));
+            let arc = polyline(
+                proj,
+                (0..=48).map(|i| {
+                    let s = a * f64::from(i) / 48.0;
+                    end + (e1 * det::cos(s) + e2 * det::sin(s)) * r
+                }),
+            );
             painter.add(Shape::line(arc, Stroke::new(2.0, t.manipulator)));
         }
         _ => {
             let sc = value(app, &k.scale, ValueKind::Unitless).unwrap_or(1.0);
             let start = at(g.start);
             painter.add(Shape::line(circle(proj, start, e1, e2, g.reach), Stroke::new(1.0, t.manipulator.gamma_multiply(0.5))));
-            painter.add(Shape::line(circle(proj, end, e1 * sc.abs(), if g.across.is_some() { e2 } else { e2 * sc.abs() }, g.reach), Stroke::new(1.5, t.manipulator)));
+            painter.add(Shape::line(
+                circle(proj, end, e1 * sc.abs(), if g.across.is_some() { e2 } else { e2 * sc.abs() }, g.reach),
+                Stroke::new(1.5, t.manipulator),
+            ));
         }
     }
     for (name, w) in grips {

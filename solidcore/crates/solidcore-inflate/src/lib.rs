@@ -31,8 +31,9 @@ mod spline;
 pub use outline::Outline;
 pub use spline::Patch;
 
-use cad_values::profile::Region2;
+use cad_geom::det;
 use cad_geom::vec_geom::Vec2Geom;
+use cad_values::profile::Region2;
 use cad_values::vec::Vec2;
 use outline::Near;
 use spline::{Grid, Normal};
@@ -74,13 +75,25 @@ pub struct Shape {
 
 impl Shape {
     fn check(&self) -> Result<(), Refusal> {
-        let ok = self.height >= 0.0 && self.height.is_finite() && self.round >= 0.0 && self.round.is_finite() && (0.05..=4.0).contains(&self.roundness);
-        if ok { Ok(()) } else { Err(Refusal::Argument) }
+        let ok = self.height >= 0.0
+            && self.height.is_finite()
+            && self.round >= 0.0
+            && self.round.is_finite()
+            && (0.05..=4.0).contains(&self.roundness);
+        if ok {
+            Ok(())
+        } else {
+            Err(Refusal::Argument)
+        }
     }
 
     /// The power the distance slides by, so the side is a smooth function of it.
     fn slide(&self) -> f64 {
-        let pillow = if self.height > 0.0 { 1.0 / self.roundness } else { 1.0 };
+        let pillow = if self.height > 0.0 {
+            1.0 / self.roundness
+        } else {
+            1.0
+        };
         let round = if self.round > 0.0 { 2.0 } else { 1.0 };
         pillow.max(round).clamp(1.0, 4.0)
     }
@@ -92,7 +105,7 @@ fn slid(t: f64, m: f64) -> f64 {
         return t;
     }
     let s = 1.0 - t;
-    t.max(0.0).powf(m) * (1.0 + (m - 1.0) * s * (1.0 + m * s / 2.0))
+    det::powf(t.max(0.0), m) * (1.0 + (m - 1.0) * s * (1.0 + m * s / 2.0))
 }
 
 /// 0 at 0 and 1 at 1, flat at both ends.
@@ -161,7 +174,12 @@ impl Field {
         }
         n.smooth(&grid, 1e-9, 1e-9);
         let v = n.solve().ok_or(Refusal::Singular)?.remove(0);
-        let mut field = Field { outline, grid, v, max: 0.0 };
+        let mut field = Field {
+            outline,
+            grid,
+            v,
+            max: 0.0,
+        };
         for (i, j) in field.grid.spans() {
             let c = field.grid.cell(i, j);
             for q in [c[0], c[0].lerp(c[1], 0.5)] {
@@ -170,7 +188,11 @@ impl Field {
                 }
             }
         }
-        if field.max > 0.0 && field.max.is_finite() { Ok(field) } else { Err(Refusal::Outline) }
+        if field.max > 0.0 && field.max.is_finite() {
+            Ok(field)
+        } else {
+            Err(Refusal::Outline)
+        }
     }
 
     /// The membrane's greatest height, before [`Shape::height`] scales it.
@@ -198,7 +220,11 @@ impl Field {
         let near = self.outline.near(p);
         let q = slide(&self.outline, p, &near, shape.slide());
         let h = self.height(q);
-        let mut z = if shape.height > 0.0 { shape.height * (h / max).max(0.0).powf(shape.roundness) } else { 0.0 };
+        let mut z = if shape.height > 0.0 {
+            shape.height * det::powf((h / max).max(0.0), shape.roundness)
+        } else {
+            0.0
+        };
         if shape.round > 0.0 {
             let up: f64 = self
                 .outline
@@ -219,7 +245,14 @@ impl Field {
     ///
     /// # Errors
     /// [`Refusal::Argument`] for values out of range, [`Refusal::Singular`] when nothing fits.
-    pub fn fit(&self, shape: &Shape, max: f64, frame: &Frame, tolerance: f64, most: usize) -> Result<Patch, Refusal> {
+    pub fn fit(
+        &self,
+        shape: &Shape,
+        max: f64,
+        frame: &Frame,
+        tolerance: f64,
+        most: usize,
+    ) -> Result<Patch, Refusal> {
         shape.check()?;
         if !(tolerance > 0.0 && max > 0.0) {
             return Err(Refusal::Argument);
@@ -240,10 +273,19 @@ impl Field {
             if worst <= tolerance && !made.folded {
                 return Ok(made);
             }
-            want = f64::from(spans as u32) * (worst / tolerance).cbrt();
+            want = f64::from(spans as u32) * det::cbrt(worst / tolerance);
             // More spans help no further at a reflex corner's crease.
-            stalled = if best.as_ref().is_some_and(|b| made.off_edge <= tolerance && made.off > b.off * 0.8) { stalled + 1 } else { 0 };
-            if best.as_ref().is_none_or(|b| (made.folded, made.off_edge + made.off) < (b.folded, b.off_edge + b.off)) {
+            stalled = if best
+                .as_ref()
+                .is_some_and(|b| made.off_edge <= tolerance && made.off > b.off * 0.8)
+            {
+                stalled + 1
+            } else {
+                0
+            };
+            if best.as_ref().is_none_or(|b| {
+                (made.folded, made.off_edge + made.off) < (b.folded, b.off_edge + b.off)
+            }) {
                 best = Some(made);
             }
             if stalled == 2 {
@@ -253,11 +295,21 @@ impl Field {
         best.ok_or(Refusal::Singular)
     }
 
-    fn fit_with(&self, shape: &Shape, max: f64, frame: &Frame, spans: usize) -> Result<Patch, Refusal> {
-        let corners = self.outline.polygon().into_iter().map(|p| frame.of_plane(p));
+    fn fit_with(
+        &self,
+        shape: &Shape,
+        max: f64,
+        frame: &Frame,
+        spans: usize,
+    ) -> Result<Patch, Refusal> {
+        const K: i32 = 3;
+        let corners = self
+            .outline
+            .polygon()
+            .into_iter()
+            .map(|p| frame.of_plane(p));
         let grid = Grid::around(corners, spans);
         let mut n = Normal::new(&grid, 3);
-        const K: i32 = 3;
         let mut points = Vec::new();
         for (i, j) in grid.spans() {
             let c = grid.cell(i, j);
@@ -277,9 +329,13 @@ impl Field {
                             let e = grid.span_length() * 1e-3;
                             let slope = |d: Vec2| {
                                 let to = self.point(frame.to_plane(uv + d), shape, max);
-                                std::array::from_fn(|i| (to[i] - s[i]) / e)
+                                along(to, s).map(|d| d / e)
                             };
-                            n.add_slopes(&b, [slope(Vec2::new(e, 0.0)), slope(Vec2::new(0.0, e))], SLOPES * grid.span_length().powi(2) / 5.0);
+                            n.add_slopes(
+                                &b,
+                                [slope(Vec2::new(e, 0.0)), slope(Vec2::new(0.0, e))],
+                                SLOPES * grid.span_length() * grid.span_length() / 5.0,
+                            );
                         }
                         points.push((uv, s));
                     }
@@ -310,10 +366,22 @@ impl Field {
             folds = patch.folds();
         }
         patch.folded = !folds.is_empty();
-        let off = |list: &[(Vec2, [f64; 3])]| list.iter().map(|(uv, s)| gap3(patch.at(*uv), *s)).fold(0.0, f64::max);
-        let between: Vec<(Vec2, [f64; 3])> = self.outline.walk(gap / 2.7).into_iter().map(|p| (frame.of_plane(p), [p.x, p.y, 0.0])).collect();
+        let off = |list: &[(Vec2, [f64; 3])]| {
+            list.iter()
+                .map(|(uv, s)| gap3(patch.at(*uv), *s))
+                .fold(0.0, f64::max)
+        };
+        let between: Vec<(Vec2, [f64; 3])> = self
+            .outline
+            .walk(gap / 2.7)
+            .into_iter()
+            .map(|p| (frame.of_plane(p), [p.x, p.y, 0.0]))
+            .collect();
         // Inside, all but the worst hundredth: a crease at a reflex corner is always rounded off.
-        let mut inside: Vec<f64> = points.iter().map(|(uv, s)| gap3(patch.at(*uv), *s)).collect();
+        let mut inside: Vec<f64> = points
+            .iter()
+            .map(|(uv, s)| gap3(patch.at(*uv), *s))
+            .collect();
         inside.sort_by(f64::total_cmp);
         let on = inside.get(inside.len() * 99 / 100).copied().unwrap_or(0.0);
         let off_edge = off(&edge).max(off(&between));
@@ -324,7 +392,12 @@ impl Field {
 }
 
 fn gap3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
+    along(a, b).iter().map(|d| d * d).sum::<f64>().sqrt()
+}
+
+/// `a - b`.
+fn along([a, b, c]: [f64; 3], [x, y, z]: [f64; 3]) -> [f64; 3] {
+    [a - x, b - y, c - z]
 }
 
 /// How a face's own `(u, v)` lie on the region's plane: `origin + u a + v b`.
@@ -340,7 +413,11 @@ pub struct Frame {
 
 impl Frame {
     /// The plane's own coordinates.
-    pub const PLANE: Frame = Frame { origin: Vec2::ZERO, u: Vec2::X, v: Vec2::Y };
+    pub const PLANE: Frame = Frame {
+        origin: Vec2::ZERO,
+        u: Vec2::X,
+        v: Vec2::Y,
+    };
 
     fn to_plane(self, uv: Vec2) -> Vec2 {
         self.origin + self.u * uv.x + self.v * uv.y
@@ -382,15 +459,24 @@ fn slide(o: &Outline, p: Vec2, near: &[Near], m: f64) -> Vec2 {
             let along = |a: &Near, b: &Near| {
                 let t = Vec2::new(-b.n.y, b.n.x);
                 let c = t.dot(a.n);
-                if c.abs() < 0.2 { a.n } else { (t * (1.0 / c)).lerp(a.n, step(b.d / b.band)) }
+                if c.abs() < 0.2 {
+                    a.n
+                } else {
+                    (t * (1.0 / c)).lerp(a.n, step(b.d / b.band))
+                }
             };
             let (x, y) = (by(a) * share(a, b), by(b) * share(b, a));
             let mut q = p - along(a, b) * x - along(b, a) * y;
             // Curved sides: back to the distances meant, the nearer the side the more exactly. Both
             // sides at once, so nothing jumps where the nearer one changes.
             for _ in 0..3 {
-                let off = |s: &Near, by: f64| o.side(s.side, q).map(|now| (now.n, ((s.d - by) - now.d) * (1.0 - step(s.d / s.band))));
-                let (Some((na, da)), Some((nb, db))) = (off(a, x), off(b, y)) else { break };
+                let off = |s: &Near, by: f64| {
+                    o.side(s.side, q)
+                        .map(|now| (now.n, ((s.d - by) - now.d) * (1.0 - step(s.d / s.band))))
+                };
+                let (Some((na, da)), Some((nb, db))) = (off(a, x), off(b, y)) else {
+                    break;
+                };
                 let (one, g) = (1.0 + 1e-2, na.dot(nb));
                 let det = one * one - g * g;
                 q = q + na * ((one * da - g * db) / det) + nb * ((one * db - g * da) / det);

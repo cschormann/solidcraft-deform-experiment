@@ -2245,7 +2245,14 @@ pub fn sketch_join_target(s: &Session, sketch: u64) -> Option<String> {
 /// later is cut too (T-6296). `None` when the body is one of the active component's own, whose
 /// bodies a cut that names none already takes, or the sketch is on no body's face: a component
 /// with no body of its own then cuts every body (#1234).
-pub(super) fn cut_scope(s: &Session, p: &Value, operation: Operation, sketch: u64, face_body: Option<String>, cmd: &str) -> Result<Option<Vec<String>>> {
+pub(super) fn cut_scope(
+    s: &Session,
+    p: &Value,
+    operation: Operation,
+    sketch: u64,
+    face_body: Option<String>,
+    cmd: &str,
+) -> Result<Option<Vec<String>>> {
     if !matches!(operation, Operation::Cut | Operation::Intersect)
         || !string_list(cmd, p, "targets")?.is_empty()
         || !string_list(cmd, p, "participants")?.is_empty()

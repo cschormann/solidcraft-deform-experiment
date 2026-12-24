@@ -82,8 +82,7 @@ fn bend_by_ring(s: &mut Session, p: &Value, ring: &Value, bodies: Vec<String>, t
     let cmd = "body.bend";
     let given = |k: &str| ring.get(k).filter(|v| !v.is_null());
     let names: Vec<&str> = bodies.iter().map(String::as_str).collect();
-    let (min, max) =
-        solidcraft_doc::bend_ring_box(&s.doc, &s.model.state(), s.active_component, &names).map_err(|e| bad(cmd, e.to_string()))?;
+    let (min, max) = solidcraft_doc::bend_ring_box(&s.doc, &s.model.state(), s.active_component, &names).map_err(|e| bad(cmd, e.to_string()))?;
     let size = max - min;
     let axis = match given("direction") {
         Some(dir) => axis_param(s, 0, &json!({ "axis": dir }), cmd)?,
@@ -104,7 +103,7 @@ fn bend_by_ring(s: &mut Session, p: &Value, ring: &Value, bodies: Vec<String>, t
         offset: value("offset", Expr::from("0 mm"))?,
         turn: value("turn", Expr::from("0 deg"))?,
     };
-    let length = |e: &Expr| s.doc.eval(&e.to_string(), solidcraft_doc::expr::Kind::Length).map_err(|e| bad(cmd, e.to_string()));
+    let length = |e: &Expr| s.doc.eval(e.as_ref(), solidcraft_doc::expr::Kind::Length).map_err(|e| bad(cmd, e.to_string()));
     let radius = length(&ring.distance)? - length(&ring.offset)?;
     if !(radius > 1e-6) {
         return Err(bad(cmd, "the axis distance must be greater than the neutral plane offset"));

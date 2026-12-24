@@ -13,11 +13,11 @@ use solidcraft_kernel::services::lattice::{Guides, lattice_guides};
 use solidcraft_theme::Tokens;
 
 use crate::SolveApp;
+use crate::context_menu::Target;
 use crate::dialogs::tool_body::ToolBody;
 use crate::dialogs_lattice::{Grid, LatticeBody, options};
 use crate::gizmo;
 use crate::lattice_pose::Ask;
-use crate::context_menu::Target;
 use crate::selection::{CURVES, SelInput};
 use crate::tool_form::{Content, Control, Field};
 use crate::ui_kit::BackingTooltipExt as _;
@@ -77,7 +77,13 @@ pub(crate) fn input() -> SelInput {
 pub(crate) fn from_doc(curves: &[LatticeCurve]) -> Vec<Curve> {
     let mut out: Vec<Curve> = curves
         .iter()
-        .map(|c| Curve { sketch: c.sketch.0, id: c.curve.clone(), name: c.name.clone(), parent: c.parent.map(|p| p as usize), pivots: c.pivots.clone() })
+        .map(|c| Curve {
+            sketch: c.sketch.0,
+            id: c.curve.clone(),
+            name: c.name.clone(),
+            parent: c.parent.map(|p| p as usize),
+            pivots: c.pivots.clone(),
+        })
         .collect();
     for i in 0..out.len() {
         if out[i].name.is_empty() {
@@ -96,7 +102,13 @@ fn free_name(curves: &[Curve]) -> String {
 pub(crate) fn to_doc(curves: &[Curve]) -> Vec<LatticeCurve> {
     curves
         .iter()
-        .map(|c| LatticeCurve { sketch: SketchId(c.sketch), curve: c.id.clone(), name: c.name.clone(), parent: c.parent.map(|p| p as u32), pivots: c.pivots.clone() })
+        .map(|c| LatticeCurve {
+            sketch: SketchId(c.sketch),
+            curve: c.id.clone(),
+            name: c.name.clone(),
+            parent: c.parent.map(|p| p as u32),
+            pivots: c.pivots.clone(),
+        })
         .collect()
 }
 
@@ -207,7 +219,7 @@ fn moved(g: &Grid, s: &Shape, by: &[[f64; 3]], p: Vec3) -> Vec3 {
             for (l, z) in basis[2].1.iter().enumerate() {
                 let at = ((basis[0].0 + i) * g.counts[1] + basis[1].0 + j) * g.counts[2] + basis[2].0 + l;
                 if let Some(m) = by.get(at) {
-                    out = out + vec3(*m) * (x[0] * y[0] * z[0]);
+                    out += vec3(*m) * (x[0] * y[0] * z[0]);
                 }
             }
         }
@@ -328,7 +340,10 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody
     let (mut act, mut add) = (None, false);
     host.show([
         Field::content("lattice_pivots_title", Content::Caption(tr!(app, "ui.lattice.pivots"))),
-        Field::control("lattice_pivots", Control::List { id: "lattice_pivots", rows: list, remove: tr!(app, "ui.lattice.delete"), loose: None, act: &mut act }),
+        Field::control(
+            "lattice_pivots",
+            Control::List { id: "lattice_pivots", rows: list, remove: tr!(app, "ui.lattice.delete"), loose: None, act: &mut act },
+        ),
         Field::action("lattice_pivot_add", tr!(app, "ui.lattice.pivot_add"), true, &mut add),
     ]);
     match act {
@@ -348,7 +363,10 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody
         k.record(inputs);
         let pivots = &mut k.curves[i].pivots;
         // Like the one shown but still flat, a little further on.
-        let new = pivots.get(k.pivot).map_or_else(|| pivot(0.5), |p| LatticePivot { at: if p.at < 0.85 { p.at + 0.15 } else { p.at - 0.15 }, amount: 0.0, twist: 0.0, scale: 1.0, ..p.clone() });
+        let new = pivots.get(k.pivot).map_or_else(
+            || pivot(0.5),
+            |p| LatticePivot { at: if p.at < 0.85 { p.at + 0.15 } else { p.at - 0.15 }, amount: 0.0, twist: 0.0, scale: 1.0, ..p.clone() },
+        );
         pivots.push(new);
         k.pivot = pivots.len() - 1;
     }
@@ -396,11 +414,15 @@ fn pivot_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, i: 
             .with_help(tr!(app, "ui.lattice.direction_help")),
     ]);
     if mode == 1 {
-        host.show([Field::control("lattice_width", slider(tr!(app, "ui.lattice.width"), &mut width, 0.0..=length * 0.5, |v| format!("{v:.1} mm"), d))]);
+        host.show([Field::control(
+            "lattice_width",
+            slider(tr!(app, "ui.lattice.width"), &mut width, 0.0..=length * 0.5, |v| format!("{v:.1} mm"), d),
+        )]);
     }
     let mut size = p.scale * 100.0;
     host.show([
-        Field::control("lattice_twist", slider(tr!(app, "ui.lattice.twist"), &mut p.twist, -360.0..=360.0, turn, e)).with_help(tr!(app, "ui.lattice.twist_help")),
+        Field::control("lattice_twist", slider(tr!(app, "ui.lattice.twist"), &mut p.twist, -360.0..=360.0, turn, e))
+            .with_help(tr!(app, "ui.lattice.twist_help")),
         Field::control("lattice_scale", slider(tr!(app, "ui.lattice.taper"), &mut size, 10.0..=200.0, |v| format!("{v:.0} %"), f))
             .with_help(tr!(app, "ui.lattice.taper_help")),
     ]);
@@ -466,10 +488,7 @@ fn reset_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, inp
 /// A curve as it is bent, on screen at even steps.
 fn line(proj: &Proj, g: &Grid, s: &Shape, by: &[[f64; 3]], i: usize) -> Vec<Pos2> {
     let Some(guides) = &s.guides else { return Vec::new() };
-    (0..=PIECES)
-        .filter_map(|n| proj.to_screen(moved(g, s, by, vec3(guides.at(i, n as f64 / PIECES as f64)))))
-        .filter(|p| p.is_finite())
-        .collect()
+    (0..=PIECES).filter_map(|n| proj.to_screen(moved(g, s, by, vec3(guides.at(i, n as f64 / PIECES as f64))))).filter(|p| p.is_finite()).collect()
 }
 
 /// How far along the line, 0 to 1, the place nearest to `p` is, and its distance.
@@ -516,7 +535,7 @@ impl Round {
     fn new(proj: &Proj, c: Vec3, zero: Vec3, quarter: Vec3, px: f64) -> Option<Self> {
         let r = gizmo::mm_per_px(proj, c)? * px;
         let at = (-180..=180).filter_map(|a| {
-            let (s, co) = f64::from(a).to_radians().sin_cos();
+            let (s, co) = cad_geom::det::sin_cos(f64::from(a).to_radians());
             Some((f64::from(a), proj.to_screen(c + zero * (co * r) + quarter * (s * r))?))
         });
         Some(Self { at: at.collect() })
@@ -550,7 +569,7 @@ fn grips(proj: &Proj, k: &LatticeBody, g: &Grid, s: &Shape, by: &[[f64; 3]]) -> 
     if let Some(p) = k.curves[i].pivots.get(k.pivot) {
         let c = place(p.at);
         let [t, left, up] = guides.frame(i, p.at).map(vec3);
-        let (sin, cos) = p.direction.to_radians().sin_cos();
+        let (sin, cos) = cad_geom::det::sin_cos(p.direction.to_radians());
         let back = p.to_start && k.curves[i].parent.is_none();
         out.ring = Round::new(proj, c, up, left, RING);
         out.dial = Round::new(proj, c, if back { t * -1.0 } else { t }, up * cos + left * sin, DIAL);
@@ -584,7 +603,16 @@ pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, k: &LatticeBody, g: &Arc
 }
 
 /// Draws the curves and the shown one's grips, and drags them.
-pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, k: &mut LatticeBody, inputs: &[SelInput], g: &Arc<Grid>, hover: Option<usize>) {
+pub(crate) fn show(
+    app: &SolveApp,
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    proj: &Proj,
+    k: &mut LatticeBody,
+    inputs: &[SelInput],
+    g: &Arc<Grid>,
+    hover: Option<usize>,
+) {
     let t = Tokens::get();
     let s = shape(app, k, g);
     let by = displacements(k, g, &s);
@@ -703,7 +731,11 @@ mod tests {
     use super::*;
 
     fn curves(parents: &[Option<usize>]) -> Vec<Curve> {
-        parents.iter().enumerate().map(|(i, p)| Curve { sketch: 1, id: format!("c{i}"), name: format!("c{i}"), parent: *p, pivots: vec![pivot(0.5)] }).collect()
+        parents
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Curve { sketch: 1, id: format!("c{i}"), name: format!("c{i}"), parent: *p, pivots: vec![pivot(0.5)] })
+            .collect()
     }
 
     #[test]

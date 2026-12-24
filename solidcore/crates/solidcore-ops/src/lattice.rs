@@ -4,9 +4,9 @@
 //! calls [`lattice_deform::lattice_deform`], enforces the result contract and converts back; all
 //! geometric computation lives in `solidcore` and `solidcore-lattice`.
 
+pub use lattice_deform::guides::{Guide, Guides, Pivot};
 use lattice_deform::lattice_deform;
 pub use lattice_deform::LatticeMap;
-pub use lattice_deform::guides::{Guide, Guides, Pivot};
 use solidcore::deform::DeformOptions;
 use solidcore_record::brep::Brep as Record;
 
@@ -28,8 +28,9 @@ const BLEND: f64 = 0.03;
 /// Options for [`lattice_body`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct LatticeOptions {
-    /// The box the lattice is fitted round.
+    /// The least corner of the box the lattice is fitted round.
     pub min: [f64; 3],
+    /// The box's greatest corner.
     pub max: [f64; 3],
     /// Points along X, Y and Z.
     pub counts: [usize; 3],
@@ -47,8 +48,7 @@ pub struct LatticeOptions {
 /// # Errors
 /// [`Error::Argument`] for a curve that cannot guide.
 pub fn lattice_guides(options: &LatticeOptions) -> Result<Guides> {
-    let size: f64 = (0..3).map(|a| (options.max[a] - options.min[a]).powi(2)).sum();
-    Guides::new(&options.guides, BLEND * size.sqrt()).map_err(status)
+    Guides::in_box(&options.guides, options.min, options.max, BLEND).map_err(status)
 }
 
 /// The lattice `options` describe.
@@ -58,20 +58,33 @@ pub fn lattice_guides(options: &LatticeOptions) -> Result<Guides> {
 /// is not finite; the map's refusal.
 pub fn lattice_map(options: &LatticeOptions) -> Result<LatticeMap> {
     let finite = |v: &[f64; 3]| v.iter().all(|x| x.is_finite());
-    if options.counts.iter().any(|n| !COUNTS.contains(n)) || !finite(&options.min) || !finite(&options.max) {
+    if options.counts.iter().any(|n| !COUNTS.contains(n))
+        || !finite(&options.min)
+        || !finite(&options.max)
+    {
         return Err(Error::Argument);
     }
-    let mut map = LatticeMap::around(options.min, options.max, PADDING, [DEGREE; 3], options.counts).map_err(status)?;
+    let mut map = LatticeMap::around(
+        options.min,
+        options.max,
+        PADDING,
+        [DEGREE; 3],
+        options.counts,
+    )
+    .map_err(status)?;
     if !options.guides.is_empty() {
         let guides = lattice_guides(options)?;
         map.apply(|p| guides.carry(p));
     }
     for ([i, j, k], by) in &options.moves {
-        if *i >= options.counts[0] || *j >= options.counts[1] || *k >= options.counts[2] || !finite(by) {
+        if *i >= options.counts[0]
+            || *j >= options.counts[1]
+            || *k >= options.counts[2]
+            || !finite(by)
+        {
             return Err(Error::Argument);
         }
-        let r = map.control_point(*i, *j, *k);
-        map.set_control_point(*i, *j, *k, [r[0] + by[0], r[1] + by[1], r[2] + by[2]]);
+        map.move_control_point(*i, *j, *k, *by);
     }
     Ok(map)
 }
@@ -84,11 +97,20 @@ pub fn lattice_map(options: &LatticeOptions) -> Result<LatticeMap> {
 /// [`Error::Argument`] for invalid options, [`Error::Record`] if a record cannot be converted, the
 /// kernel's refusal (a lattice that folds, a fit it cannot certify within the tolerance), or the
 /// result contract's.
-pub fn lattice_body_with_history(target: &Record, options: &LatticeOptions, contract: Contract) -> Result<(Record, History)> {
+pub fn lattice_body_with_history(
+    target: &Record,
+    options: &LatticeOptions,
+    contract: Contract,
+) -> Result<(Record, History)> {
     if !(options.tolerance.is_finite() && options.tolerance > 0.0) {
         return Err(Error::Argument);
     }
     let map = lattice_map(options)?;
-    let deform_opts = DeformOptions { tolerance: options.tolerance, faces: None };
-    deformed("lattice::body", target, &[], contract, |k, brep| lattice_deform(k, brep, &map, &deform_opts).map(|(b, _)| b))
+    let deform_opts = DeformOptions {
+        tolerance: options.tolerance,
+        faces: None,
+    };
+    deformed("lattice::body", target, &[], contract, |k, brep| {
+        lattice_deform(k, brep, &map, &deform_opts).map(|(b, _)| b)
+    })
 }

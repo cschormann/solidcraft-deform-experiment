@@ -25,7 +25,7 @@ cschormann/solidcore: its deform files are the same as `kernel/lattice-deform` a
 | SolidCraft | `upstream/main` (tangency-labs/solidcraft) at `aedad533f4`, 2026-12-20 |
 | jamnut's features and maps | `jamnut/taper` at `0580e89628` (contains `bend-twist`): Twist Body, Bend Body, Taper Body (`body.twist`, `body.bend`, `body.taper`), his twist, bend and taper maps, `Law`, and the SpaceMap hooks (pieces, exact images) in `solidcore-deform` |
 | Our kernel changes | `kernel/lattice-deform` (cschormann/solidcore) at `4075c544da`: `deform.rs`, `deform/brep.rs`, `deform/surface_map.rs` copied (upstream has not touched them apart from jamnut's code, which they already contain); `solidcore-kernel/.../brep/mirror.rs` merged three ways |
-| Our maps | `solidcore/crates/solidcore-lattice` (library name `lattice_deform`): the lattice (cage) map and the programmed map (`ProcMap`, `ExactThenLattice`) from brep-deform-prototype's `lattice-deform` crate at `8bec9bd`, with `basis`, `displacement` and `resampled` added for Curve/Lattice Deform |
+| Our maps | `solidcore/crates/solidcore-lattice` (library name `lattice_deform`): the lattice (cage) map from brep-deform-prototype's `lattice-deform` crate at `8bec9bd` (its programmed map, `ProcMap` and `ExactThenLattice` in `exact.rs`, was never used here and stays in that repository), with `basis`, `displacement` and `resampled` added for Curve/Lattice Deform |
 
 Remotes: `upstream` (tangency-labs/solidcraft), `jamnut` (jamnut/solidcraft), `kernel`
 (cschormann/solidcore, our kernel fork). To take newer work: `git fetch upstream jamnut`, then
@@ -44,6 +44,11 @@ The workspace pins Rust 1.99.1 (`rust-toolchain.toml`); with Homebrew's rustup:
 - App, while iterating: `cargo build --profile profiling -p solidcraft`, then
   `target/profiling/solidcraft` (release speed without thin LTO, incremental: an edit rebuilds in
   seconds to a couple of minutes instead of 15+). The first build in a profile is a full one.
+- Before every commit: `scripts/check-fork.sh`, formatting and Clippy with CI's own settings in both
+  workspaces at once (`quick`: only the crates we have changed). Any finding stops a PR in CI. Index
+  through `.get()`, iterators or slice patterns; where a numeric loop is clearer with `[i]`, allow
+  `clippy::indexing_slicing` on that function alone, with why the index is in range, as the
+  kernel's own code does. `sin`, `powi` and the like come from `cad_geom::det`.
 - Tests, while iterating: the default dev profile, filtered to what changed, e.g.
   `cargo test -p solidcraft-ui-egui --lib deform_body`. Not `--release`, and not the whole
   ~11,700-test `ui-egui` suite per change: this fork is experimental and never released, so it is
@@ -248,6 +253,10 @@ outline) as `height * (h / hmax)^roundness`; `hmax` is over all the regions pick
   display mesh is as fine as the surface's tightest part, used or not.
 - **Speed**: the membrane depends on the outline alone, so solved outlines are kept and dragging the
   height only fits again. A hundred cells take about 0.7 s in the preview and 7 s when finished.
+- **Sharp tips.** Past an upright edge the surface curls back outside the outline, where it is trimmed away.
+  Near a sharp tip its control points doubled back on themselves there, which SMLib refuses ("Bad
+  NonMonotonic CPts"), so the preview worked and the solid did not. After each fit those points are found
+  (`Patch::folds`) and held straight (`Normal::straighten`), firmer until none is left.
 - **The solid** is `kernel-solidcore/src/inflate.rs`: the region is extruded by the middle layer, and
   the caps' planes are replaced by the fitted surfaces in the caps' own (u, v), so the edges, their
   pcurves and the walls stay. Without a wall both sides share one set of edges. Edges carry the

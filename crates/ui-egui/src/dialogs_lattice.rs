@@ -324,7 +324,8 @@ impl Grid {
 pub(crate) fn options(around: (Vec3, Vec3), counts: [usize; 3], moves: &[[f64; 3]], guides: Vec<Guide>) -> LatticeOptions {
     let xyz = |v: Vec3| [v.x, v.y, v.z];
     let [_, ny, nz] = counts;
-    let moves = moves.iter().enumerate().filter(|(_, m)| m.iter().any(|v| *v != 0.0)).map(|(i, m)| ([i / (ny * nz), i / nz % ny, i % nz], *m)).collect();
+    let moves =
+        moves.iter().enumerate().filter(|(_, m)| m.iter().any(|v| *v != 0.0)).map(|(i, m)| ([i / (ny * nz), i / nz % ny, i % nz], *m)).collect();
     LatticeOptions { min: xyz(around.0), max: xyz(around.1), counts, moves, guides, tolerance: 0.01 }
 }
 
@@ -351,10 +352,7 @@ pub(crate) fn grid(app: &SolveApp, k: &LatticeBody, inputs: &[SelInput]) -> Opti
     let around = bend_box(app, &key.2)?;
     let map = lattice_map(&options(around, k.counts, &[], Vec::new())).ok()?;
     let [nx, ny, nz] = k.counts;
-    let rest = (0..nx * ny * nz)
-        .map(|i| map.rest_point(i / (ny * nz), i / nz % ny, i % nz))
-        .map(|p| Vec3::new(p[0], p[1], p[2]))
-        .collect();
+    let rest = (0..nx * ny * nz).map(|i| map.rest_point(i / (ny * nz), i / nz % ny, i % nz)).map(|p| Vec3::new(p[0], p[1], p[2])).collect();
     let made = Arc::new(Grid { counts: k.counts, rest, map, around });
     GRID.with(|g| *g.borrow_mut() = Some((key, made.clone())));
     Some(made)
@@ -460,7 +458,13 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, input
             enter |= host.show([Field::control(id, Control::Count { label: &label, value: text, range: range.clone(), evaluate: &whole })]);
         }
         let clicks = [tr!(app, "ui.lattice.click_points"), tr!(app, "ui.lattice.click_bodies"), tr!(app, "ui.lattice.click_curves")];
-        host.show([Field::segments("lattice_click", tr!(app, "ui.lattice.click"), &mut k.click, &clicks, &["lattice_click_points", "lattice_click_bodies", "lattice_click_curves"])]);
+        host.show([Field::segments(
+            "lattice_click",
+            tr!(app, "ui.lattice.click"),
+            &mut k.click,
+            &clicks,
+            &["lattice_click_points", "lattice_click_bodies", "lattice_click_curves"],
+        )]);
         let count = tr!(app, "ui.lattice.selected", count = &k.picked.len().to_string(), all = &k.moves.len().to_string());
         host.show([Field::hint("lattice_selected", &count)]);
         let some = k.picked.iter().filter_map(|i| k.moves.get(*i)).flatten().any(|v| *v != 0.0);
@@ -500,17 +504,24 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, input
 
 /// The soft selection's switch and, while it is on, its settings.
 fn soft_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, inputs: &[SelInput]) {
+    use solidcraft_engine::geom::Vec3Geom as _;
     host.show([Field::toggle("lattice_soft", tr!(app, "ui.lattice.soft"), &mut k.soft.on)]);
     if !k.soft.on {
         return;
     }
     // The longest influence worth having, and the mean distance between points.
     let around = grid(app, k, inputs).map(|g| g.around.1 - g.around.0).unwrap_or(Vec3::new(1.0, 1.0, 1.0));
-    let half = ((around.x.powi(2) + around.y.powi(2) + around.z.powi(2)).sqrt() * 0.5).max(1e-3);
+    let half = (around.dot(around).sqrt() * 0.5).max(1e-3);
     let step = [around.x, around.y, around.z].iter().zip(k.counts).map(|(l, n)| l / (n - 1) as f64).sum::<f64>() / 3.0;
     let mut measure = k.soft.measure;
     let measures = [tr!(app, "ui.lattice.by_steps"), tr!(app, "ui.lattice.by_distance")];
-    host.show([Field::segments("lattice_measure", tr!(app, "ui.lattice.measure"), &mut measure, &measures, &["lattice_by_steps", "lattice_by_distance"])]);
+    host.show([Field::segments(
+        "lattice_measure",
+        tr!(app, "ui.lattice.measure"),
+        &mut measure,
+        &measures,
+        &["lattice_by_steps", "lattice_by_distance"],
+    )]);
     if measure != k.soft.measure {
         k.soft.measure_by(measure, step.max(1e-6));
     }
@@ -518,9 +529,23 @@ fn soft_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut LatticeBody, inpu
     let label = tr!(app, "ui.lattice.influence");
     let slider = if k.soft.measure == DISTANCE {
         k.soft.reach = k.soft.reach.min(half);
-        Control::Slider { label, value: &mut k.soft.reach, range: 0.0..=half, logarithmic: false, format: |v| format!("{v:.1} mm"), changed: &mut changed }
+        Control::Slider {
+            label,
+            value: &mut k.soft.reach,
+            range: 0.0..=half,
+            logarithmic: false,
+            format: |v| format!("{v:.1} mm"),
+            changed: &mut changed,
+        }
     } else {
-        Control::Slider { label, value: &mut k.soft.steps, range: 0.0..=MOST_STEPS, logarithmic: false, format: |v| format!("{v:.0}"), changed: &mut changed }
+        Control::Slider {
+            label,
+            value: &mut k.soft.steps,
+            range: 0.0..=MOST_STEPS,
+            logarithmic: false,
+            format: |v| format!("{v:.0}"),
+            changed: &mut changed,
+        }
     };
     host.show([Field::control("lattice_influence", slider)]);
     if k.soft.measure == STEPS {
@@ -643,7 +668,8 @@ pub fn for_feature(_: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, Ma
     }
     k.set_counts(counts, all);
     let index = |at: &[u32; 3]| (at[0] as usize * counts[1] + at[1] as usize) * counts[2] + at[2] as usize;
-    k.saved = selections.iter().map(|LatticeSelection { name, points }| Saved { name: name.clone(), points: points.iter().map(index).collect() }).collect();
+    k.saved =
+        selections.iter().map(|LatticeSelection { name, points }| Saved { name: name.clone(), points: points.iter().map(index).collect() }).collect();
     k.curves = lattice_curves::from_doc(curves);
     let mut guides = lattice_curves::input();
     guides.items = k.curves.iter().map(Curve::pick).collect();

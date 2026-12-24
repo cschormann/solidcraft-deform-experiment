@@ -44,7 +44,6 @@ use solidcore::topology::Brep;
 
 const OP: &str = "lattice_deform";
 
-pub mod exact;
 pub mod guides;
 
 // ---------------------------------------------------------------------------------------------
@@ -60,6 +59,7 @@ fn padd(a: &[f64], b: &[f64]) -> Poly {
         .collect()
 }
 
+#[allow(clippy::indexing_slicing)] // `i + j` is below the product's length
 fn pmul(a: &[f64], b: &[f64]) -> Poly {
     if a.is_empty() || b.is_empty() {
         return Vec::new();
@@ -96,6 +96,7 @@ fn horner(c: &[f64], s: f64) -> f64 {
 /// interval's midpoint `m` (an interval Taylor shift, so the shifted coefficients are rigorous
 /// enclosures), then evaluated by Horner over `τ = s - m`. Plain Horner in the global `s`
 /// overestimates badly near `s ≈ 1`, where the power coefficients cancel.
+#[allow(clippy::indexing_slicing)] // `n` <= 8 coefficients, `j + 1 < n`
 fn horner_ivl(c: &[f64], s: Ivl) -> Ivl {
     let n = c.len();
     if n == 0 {
@@ -120,7 +121,10 @@ fn horner_ivl(c: &[f64], s: Ivl) -> Ivl {
             b[j] = b[j] + b[j + 1] * mi;
         }
     }
-    b.iter().rev().skip(1).fold(b[n - 1], |acc, &x| acc * tau + x)
+    b.iter()
+        .rev()
+        .skip(1)
+        .fold(b[n - 1], |acc, &x| acc * tau + x)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -153,14 +157,23 @@ struct Axis {
 /// Basis values of one axis at a point or over an interval: `(index, N, N', N'')`, the
 /// derivatives taken with respect to the world coordinate (already divided by the axis length).
 type Basis<T> = Vec<(usize, T, T, T)>;
+/// The same over an interval, with derivative orders 0 to 3.
+type BasisOver = Vec<(usize, [Ivl; 4])>;
 
 impl Axis {
+    #[allow(clippy::indexing_slicing)] // `i + rr + 1 <= p + count` is a knot, `n` holds `j` polynomials
     fn new(lo: f64, hi: f64, degree: usize, count: usize, kind: Knots) -> Result<Self> {
         if !(lo.is_finite() && hi.is_finite() && hi > lo) {
-            return Err(SolidError::invalid_input(OP, "lattice box must have max > min"));
+            return Err(SolidError::invalid_input(
+                OP,
+                "lattice box must have max > min",
+            ));
         }
         if degree == 0 || degree > 5 {
-            return Err(SolidError::invalid_input(OP, "lattice degree must be 1..=5"));
+            return Err(SolidError::invalid_input(
+                OP,
+                "lattice degree must be 1..=5",
+            ));
         }
         if count <= degree || count > 64 {
             return Err(SolidError::invalid_input(
@@ -178,13 +191,15 @@ impl Axis {
                 k
             }
             // Same spans inside [0, 1], the knots continued evenly past both ends.
-            Knots::Uniform => (0..=count + p).map(|i| (i as f64 - p as f64) / nspans as f64).collect(),
+            Knots::Uniform => (0..=count + p)
+                .map(|i| (i as f64 - p as f64) / nspans as f64)
+                .collect(),
         };
 
         let mut spans = Vec::with_capacity(nspans);
         for r in 0..nspans {
             let i = p + r; // knot span index: knots[i] <= s < knots[i+1]
-            // NURBS Book A2.2 with polynomial arithmetic.
+                           // NURBS Book A2.2 with polynomial arithmetic.
             let mut n: Vec<Poly> = vec![vec![1.0]];
             for j in 1..=p {
                 let mut saved: Poly = vec![0.0];
@@ -226,10 +241,15 @@ impl Axis {
     /// Greville abscissa of control point `i`, as a world coordinate.
     fn rest(&self, i: usize) -> f64 {
         let p = self.degree;
-        let g: f64 = self.knots[i + 1..=i + p].iter().sum::<f64>() / p as f64;
+        let g: f64 = self
+            .knots
+            .get(i + 1..=i + p)
+            .map_or(0.0, |k| k.iter().sum::<f64>())
+            / p as f64;
         self.lo + self.len * g
     }
 
+    #[allow(clippy::indexing_slicing)] // `r` is below the spans, of which there is at least one
     fn span_of(&self, s: f64) -> &Span {
         let nspans = self.spans.len();
         let r = if s.is_nan() {
@@ -240,6 +260,7 @@ impl Axis {
         &self.spans[r]
     }
 
+    #[allow(clippy::indexing_slicing)] // each span has `degree + 1` functions
     fn basis_at(&self, x: f64) -> Basis<f64> {
         let s = (x - self.lo) / self.len;
         let sp = self.span_of(s);
@@ -258,40 +279,8 @@ impl Axis {
 
     /// The basis over the world interval `x`, one list per knot span it meets (the end spans
     /// continued past the cage). `None` if `x` is not finite.
-    fn basis_over(&self, x: (f64, f64)) -> Option<Vec<Basis<Ivl>>> {
-        if !(x.0.is_finite() && x.1.is_finite()) {
-            return None;
-        }
-        let s = (Ivl::checked(x.0, x.1) - Ivl::from(self.lo)) / Ivl::from(self.len);
-        let inv = Ivl::from(1.0) / Ivl::from(self.len);
-        let inv2 = inv * inv;
-        let last = self.spans.len() - 1;
-        let mut out = Vec::new();
-        for (r, sp) in self.spans.iter().enumerate() {
-            let lo = if r == 0 { s.lo } else { s.lo.max(sp.t0) };
-            let hi = if r == last { s.hi } else { s.hi.min(sp.t1) };
-            if lo > hi {
-                continue;
-            }
-            let piece = Ivl::new(lo, hi);
-            out.push(
-                (0..=self.degree)
-                    .map(|j| {
-                        (
-                            sp.first + j,
-                            horner_ivl(&sp.n[j], piece),
-                            horner_ivl(&sp.d1[j], piece) * inv,
-                            horner_ivl(&sp.d2[j], piece) * inv2,
-                        )
-                    })
-                    .collect(),
-            );
-        }
-        Some(out)
-    }
-
-    /// As [`Self::basis_over`], with derivative orders 0..=3 (world units) per function.
-    fn basis_over4(&self, x: (f64, f64)) -> Option<Vec<Vec<(usize, [Ivl; 4])>>> {
+    #[allow(clippy::indexing_slicing)] // each span has `degree + 1` functions
+    fn basis_over(&self, x: (f64, f64)) -> Option<Vec<BasisOver>> {
         if !(x.0.is_finite() && x.1.is_finite()) {
             return None;
         }
@@ -339,6 +328,7 @@ type Derivs = [[Ivl; 3]; 20];
 /// The 20 multi-indices `(ox, oy, oz)` with `ox + oy + oz <= 3`, and their positions.
 const ORDERS: [[usize; 3]; 20] = orders_table().0;
 const DIDX: [[[usize; 4]; 4]; 4] = orders_table().1;
+#[allow(clippy::indexing_slicing)] // the loops stay within orders 0 to 3, 20 in all
 const fn orders_table() -> ([[usize; 3]; 20], [[[usize; 4]; 4]; 4]) {
     let mut list = [[0usize; 3]; 20];
     let mut idx = [[[usize::MAX; 4]; 4]; 4];
@@ -361,6 +351,7 @@ const fn orders_table() -> ([[usize; 3]; 20], [[[usize; 4]; 4]; 4]) {
     (list, idx)
 }
 /// Index in [`Derivs`] of the partial along the axes listed (each 0..3).
+#[allow(clippy::indexing_slicing)] // at most 3 axes, each below 3, so each order is at most 3
 fn didx_of(axes: &[usize]) -> usize {
     let mut o = [0usize; 3];
     for &a in axes {
@@ -429,7 +420,10 @@ struct DerivNet {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FoldCheck {
     /// `det J > 0` proved over the whole region: the map does not fold there.
-    Proved { min_det_lower_bound: f64, boxes: usize },
+    Proved {
+        min_det_lower_bound: f64,
+        boxes: usize,
+    },
     /// `det J <= 0` proved somewhere in the box: the map folds or collapses there.
     Folds { at: Box3 },
     /// Neither proved within the subdivision budget.
@@ -442,7 +436,12 @@ impl LatticeMap {
     /// # Errors
     /// [`SolidError::InvalidInput`] for an empty box, a degree outside `1..=5`, or a count
     /// outside `degree+1..=64`.
-    pub fn new(min: [f64; 3], max: [f64; 3], degree: [usize; 3], count: [usize; 3]) -> Result<Self> {
+    pub fn new(
+        min: [f64; 3],
+        max: [f64; 3],
+        degree: [usize; 3],
+        count: [usize; 3],
+    ) -> Result<Self> {
         Self::with_knots(min, max, degree, count, Knots::Clamped)
     }
 
@@ -490,6 +489,7 @@ impl LatticeMap {
     ///
     /// # Errors
     /// As [`LatticeMap::new`].
+    #[allow(clippy::indexing_slicing)] // the indices run over the 3 axes
     pub fn around_with(
         bmin: [f64; 3],
         bmax: [f64; 3],
@@ -528,22 +528,33 @@ impl LatticeMap {
     /// Rest (undeformed) position of control point `(i, j, k)`.
     #[must_use]
     pub fn rest_point(&self, i: usize, j: usize, k: usize) -> [f64; 3] {
-        [self.axes[0].rest(i), self.axes[1].rest(j), self.axes[2].rest(k)]
+        [
+            self.axes[0].rest(i),
+            self.axes[1].rest(j),
+            self.axes[2].rest(k),
+        ]
     }
 
     /// The four (degree + 1) basis functions of axis `a` that count at coordinate `x`: the first
     /// one's index, their values and their first derivatives. For previews: a point's image is the
     /// sum of `value * value * value * displacement` over them.
     #[must_use]
+    #[allow(clippy::indexing_slicing)] // `a` is held at 2
     pub fn basis(&self, a: usize, x: f64) -> (usize, Vec<[f64; 2]>) {
         let b = self.axes[a.min(2)].basis_at(x);
-        (b.first().map_or(0, |v| v.0), b.iter().map(|v| [v.1, v.2]).collect())
+        (
+            b.first().map_or(0, |v| v.0),
+            b.iter().map(|v| [v.1, v.2]).collect(),
+        )
     }
 
-    /// The displacement of control point `(i, j, k)`.
+    /// The displacement of control point `(i, j, k)`, none for one that is not there.
     #[must_use]
     pub fn displacement(&self, i: usize, j: usize, k: usize) -> [f64; 3] {
-        self.disp[self.idx(i, j, k)]
+        self.disp
+            .get(self.idx(i, j, k))
+            .copied()
+            .unwrap_or_default()
     }
 
     /// The same deformation on another number of control points per axis: the new map agrees with
@@ -552,8 +563,17 @@ impl LatticeMap {
     ///
     /// # Errors
     /// As [`LatticeMap::new`].
+    #[allow(clippy::indexing_slicing)] // `a` < 3; the points are `count` along each axis, as the strides say
     pub fn resampled(&self, count: [usize; 3]) -> Result<Self> {
-        let axis = |a: usize| Axis::new(self.axes[a].lo, self.axes[a].lo + self.axes[a].len, self.axes[a].degree, count[a], Knots::Clamped);
+        let axis = |a: usize| {
+            Axis::new(
+                self.axes[a].lo,
+                self.axes[a].lo + self.axes[a].len,
+                self.axes[a].degree,
+                count[a],
+                Knots::Clamped,
+            )
+        };
         let axes = [axis(0)?, axis(1)?, axis(2)?];
         let at = |a: usize| -> Vec<f64> { (0..count[a]).map(|i| axes[a].rest(i)).collect() };
         let (xs, ys, zs) = (at(0), at(1), at(2));
@@ -577,32 +597,50 @@ impl LatticeMap {
                     r[k] = v;
                 }
             }
-            let inv = inverse(m).ok_or_else(|| SolidError::invalid_input(OP, "the lattice cannot be resampled"))?;
+            let inv = inverse(m)
+                .ok_or_else(|| SolidError::invalid_input(OP, "the lattice cannot be resampled"))?;
             let before = disp.clone();
             for (at, d) in disp.iter_mut().enumerate() {
                 let i = at / strides[a] % n;
                 let base = at - i * strides[a];
-                *d = std::array::from_fn(|c| (0..n).map(|k| inv[i][k] * before[base + k * strides[a]][c]).sum());
+                *d = std::array::from_fn(|c| {
+                    (0..n)
+                        .map(|k| inv[i][k] * before[base + k * strides[a]][c])
+                        .sum()
+                });
             }
         }
-        Ok(Self { axes, disp, nets3: std::sync::OnceLock::new(), version: next_version() })
+        Ok(Self {
+            axes,
+            disp,
+            nets3: std::sync::OnceLock::new(),
+            version: next_version(),
+        })
     }
 
     /// Deformed position of control point `(i, j, k)`.
     #[must_use]
     pub fn control_point(&self, i: usize, j: usize, k: usize) -> [f64; 3] {
-        let r = self.rest_point(i, j, k);
-        let d = self.disp[self.idx(i, j, k)];
+        let (r, d) = (self.rest_point(i, j, k), self.displacement(i, j, k));
         [r[0] + d[0], r[1] + d[1], r[2] + d[2]]
     }
 
-    /// Moves control point `(i, j, k)` to `p`.
+    /// Moves control point `(i, j, k)` to `p`; one that is not there is left.
     pub fn set_control_point(&mut self, i: usize, j: usize, k: usize, p: [f64; 3]) {
         let r = self.rest_point(i, j, k);
         let at = self.idx(i, j, k);
-        self.disp[at] = [p[0] - r[0], p[1] - r[1], p[2] - r[2]];
+        let Some(d) = self.disp.get_mut(at) else {
+            return;
+        };
+        *d = [p[0] - r[0], p[1] - r[1], p[2] - r[2]];
         self.nets3 = std::sync::OnceLock::new();
         self.version = next_version();
+    }
+
+    /// Moves control point `(i, j, k)` by `by` from where it is; one that is not there is left.
+    pub fn move_control_point(&mut self, i: usize, j: usize, k: usize, by: [f64; 3]) {
+        let p = self.control_point(i, j, k);
+        self.set_control_point(i, j, k, [p[0] + by[0], p[1] + by[1], p[2] + by[2]]);
     }
 
     /// Sets every control point to `f(rest)`: the lattice then approximates the space map `f`
@@ -635,6 +673,7 @@ impl LatticeMap {
     /// the map when it is exactly affine (displacements an affine function
     /// of the rest positions, to `1e-12` relative), else `None`.
     #[must_use]
+    #[allow(clippy::indexing_slicing)] // the points are within `count`, the rows and columns below 3
     pub fn affine_matrix(&self) -> Option<[[f64; 4]; 4]> {
         // Displacement of the corner (0,0,0) and the three edge-adjacent first-span corners
         // determine the candidate affine map; then every control point is checked against it.
@@ -651,15 +690,15 @@ impl LatticeMap {
                 a[row][col] = (d[row] - d0[row]) / dx;
             }
         }
-        let scale = self.max_disp().max(1e-9) + self.bounds().iter().map(|b| b.1 - b.0).fold(0.0, f64::max);
+        let scale =
+            self.max_disp().max(1e-9) + self.bounds().iter().map(|b| b.1 - b.0).fold(0.0, f64::max);
         for i in 0..nx {
             for j in 0..ny {
                 for k in 0..nz {
                     let r = self.rest_point(i, j, k);
                     let d = self.disp[self.idx(i, j, k)];
                     for row in 0..3 {
-                        let pred = d0[row]
-                            + (0..3).map(|c| a[row][c] * (r[c] - o[c])).sum::<f64>();
+                        let pred = d0[row] + (0..3).map(|c| a[row][c] * (r[c] - o[c])).sum::<f64>();
                         if (pred - d[row]).abs() > 1e-12 * scale {
                             return None;
                         }
@@ -684,13 +723,14 @@ impl LatticeMap {
     /// contracted one axis at a time (z, then y, then x), so each basis enclosure multiplies a
     /// partial sum instead of every control point; by subdistributivity this is never wider
     /// than the expanded sum, and it is a rigorous enclosure of the same polynomial.
+    #[allow(clippy::indexing_slicing)] // at most 6 functions along an axis, `mo` <= 3, the points within `count`
     fn derivs(&self, b: Box3, max_order: usize) -> Option<Derivs> {
         let zero = Ivl::from(0.0);
         let mo = max_order.min(3);
         let bs = [
-            self.axes[0].basis_over4(b[0])?,
-            self.axes[1].basis_over4(b[1])?,
-            self.axes[2].basis_over4(b[2])?,
+            self.axes[0].basis_over(b[0])?,
+            self.axes[1].basis_over(b[1])?,
+            self.axes[2].basis_over(b[2])?,
         ];
         let mut hull: Option<Derivs> = None;
         for px in &bs[0] {
@@ -709,10 +749,10 @@ impl LatticeMap {
                                     continue;
                                 }
                                 cell.1 = true;
-                                for oz in 0..=mo {
-                                    for r in 0..3 {
-                                        if d[r] != 0.0 {
-                                            cell.0[oz][r] = cell.0[oz][r] + fz[oz].mul_f64(d[r]);
+                                for (row, f) in cell.0.iter_mut().zip(fz).take(mo + 1) {
+                                    for (c, x) in row.iter_mut().zip(d) {
+                                        if x != 0.0 {
+                                            *c = *c + f.mul_f64(x);
                                         }
                                     }
                                 }
@@ -750,7 +790,9 @@ impl LatticeMap {
                     }
                     hull = Some(match hull {
                         None => c,
-                        Some(h) => std::array::from_fn(|n| std::array::from_fn(|r| h[n][r].hull(c[n][r]))),
+                        Some(h) => {
+                            std::array::from_fn(|n| std::array::from_fn(|r| h[n][r].hull(c[n][r])))
+                        }
                     });
                 }
             }
@@ -759,15 +801,22 @@ impl LatticeMap {
         h.iter().flatten().all(|x| x.is_finite()).then_some(h)
     }
 
+    #[allow(clippy::indexing_slicing)] // [`didx_of`] is below 20, the axes below 3
     fn jac_of(d: &Derivs) -> [[Ivl; 3]; 3] {
         std::array::from_fn(|r| std::array::from_fn(|c| d[didx_of(&[c])][r]))
     }
+    #[allow(clippy::indexing_slicing)] // [`didx_of`] is below 20, the axes below 3
     fn hess_of(d: &Derivs) -> Ivl3 {
-        std::array::from_fn(|r| std::array::from_fn(|a| std::array::from_fn(|b| d[didx_of(&[a, b])][r])))
+        std::array::from_fn(|r| {
+            std::array::from_fn(|a| std::array::from_fn(|b| d[didx_of(&[a, b])][r]))
+        })
     }
+    #[allow(clippy::indexing_slicing)] // [`didx_of`] is below 20, the axes below 3
     fn third_of(d: &Derivs) -> Ivl4 {
         std::array::from_fn(|r| {
-            std::array::from_fn(|a| std::array::from_fn(|b| std::array::from_fn(|c| d[didx_of(&[a, b, c])][r])))
+            std::array::from_fn(|a| {
+                std::array::from_fn(|b| std::array::from_fn(|c| d[didx_of(&[a, b, c])][r]))
+            })
         })
     }
 
@@ -785,6 +834,7 @@ impl LatticeMap {
 
     /// One derivative of a net along `axis` (NURBS Book eq. 3.4 per axis, in interval
     /// arithmetic): `Q_i = p (P_{i+1} − P_i) / (U_{i+p+1} − U_{i+1}) / len`, knots `U[1..−1]`.
+    #[allow(clippy::indexing_slicing)] // `axis` < 3; the net has `dims` points and `dims + degree + 1` knots, `degree` >= 1
     fn diff_net(&self, n: &DerivNet, axis: usize) -> DerivNet {
         let p = n.degree[axis];
         let u = &n.knots[axis];
@@ -801,7 +851,8 @@ impl LatticeMap {
                     nx[axis] += 1;
                     let a = n.pts[at(n.dims, i, j, k)];
                     let b = n.pts[at(n.dims, nx[0], nx[1], nx[2])];
-                    let f = Ivl::from(p as f64) / ((Ivl::from(u[t + p + 1]) - Ivl::from(u[t + 1])) * len);
+                    let f = Ivl::from(p as f64)
+                        / ((Ivl::from(u[t + p + 1]) - Ivl::from(u[t + 1])) * len);
                     pts.push(std::array::from_fn(|r| (b[r] - a[r]) * f));
                 }
             }
@@ -812,10 +863,17 @@ impl LatticeMap {
         degree[axis] -= 1;
         let mut orders = n.orders;
         orders[axis] += 1;
-        DerivNet { orders, dims, knots, degree, pts }
+        DerivNet {
+            orders,
+            dims,
+            knots,
+            degree,
+            pts,
+        }
     }
 
     /// The ten third-derivative nets (degree >= 3 on every axis).
+    #[allow(clippy::indexing_slicing)] // the indices run over the 3 axes
     fn third_nets(&self) -> &[DerivNet] {
         self.nets3.get_or_init(|| {
             let base = DerivNet {
@@ -847,6 +905,7 @@ impl LatticeMap {
     /// sum of interval products in [`Self::enclose_third`], differencing keeps the B-splines'
     /// cancellation (a map linear along an axis has exactly zero third partials along it).
     /// `None` when `b` leaves the cage (the end spans are continued there) or a degree is < 3.
+    #[allow(clippy::indexing_slicing)] // the ranges are cut to the net's `dims`; `i + q + 1` is a knot
     fn third_net_hull(&self, b: Box3) -> Option<Ivl4> {
         if !self.axes.iter().all(|a| a.degree >= 3) {
             return None;
@@ -866,7 +925,9 @@ impl LatticeMap {
         for n in nets {
             let range = |a: usize| -> (usize, usize) {
                 let (u, q) = (&n.knots[a], n.degree[a]);
-                let lo = (0..n.dims[a]).find(|&i| u[i + q + 1] >= s[a].0).unwrap_or(n.dims[a]);
+                let lo = (0..n.dims[a])
+                    .find(|&i| u[i + q + 1] >= s[a].0)
+                    .unwrap_or(n.dims[a]);
                 let hi = (0..n.dims[a]).rev().find(|&i| u[i] <= s[a].1).unwrap_or(0);
                 (lo, hi)
             };
@@ -889,15 +950,10 @@ impl LatticeMap {
             }
             by_orders[DIDX[n.orders[0]][n.orders[1]][n.orders[2]]] = Some(h);
         }
-        Some(std::array::from_fn(|r| {
-            std::array::from_fn(|a| {
-                std::array::from_fn(|bb| {
-                    std::array::from_fn(|c| {
-                        by_orders[didx_of(&[a, bb, c])].expect("all ten third-order nets")[r]
-                    })
-                })
-            })
-        }))
+        // All ten third-order nets are there; one that were not would bound nothing.
+        Some(Self::third_of(
+            &by_orders.map(|h| h.unwrap_or([Ivl::whole(); 3])),
+        ))
     }
 
     /// Hull over `b` of the displacement's third partials.
@@ -923,9 +979,14 @@ impl LatticeMap {
         r
     }
 
+    #[allow(clippy::indexing_slicing)] // the indices run over the 3 axes
     fn jet2_tight_uncached(&self, b: Box3) -> Option<([[Ivl; 3]; 3], Ivl3)> {
         let all = self.derivs(b, 3)?;
-        let (jn, hn, mut t) = (Self::jac_of(&all), Self::hess_of(&all), Self::third_of(&all));
+        let (jn, hn, mut t) = (
+            Self::jac_of(&all),
+            Self::hess_of(&all),
+            Self::third_of(&all),
+        );
         if std::env::var("LATTICE_NET_HULL").map_or(true, |v| v != "0") {
             if let Some(tn) = self.third_net_hull(b) {
                 // Both enclose the same values: keep their intersection.
@@ -944,12 +1005,20 @@ impl LatticeMap {
                 }
             }
         }
-        let m = [0.5 * (b[0].0 + b[0].1), 0.5 * (b[1].0 + b[1].1), 0.5 * (b[2].0 + b[2].1)];
+        let m = [
+            0.5 * (b[0].0 + b[0].1),
+            0.5 * (b[1].0 + b[1].1),
+            0.5 * (b[2].0 + b[2].1),
+        ];
         let (_, jm, hm) = self.enclose_all([(m[0], m[0]), (m[1], m[1]), (m[2], m[2])], true)?;
         let d: [Ivl; 3] = std::array::from_fn(|a| Ivl::checked(b[a].0, b[a].1) - Ivl::from(m[a]));
         let meet = |plain: Ivl, cen: Ivl| {
             let (lo, hi) = (plain.lo.max(cen.lo), plain.hi.min(cen.hi));
-            if lo <= hi { Ivl::new(lo, hi) } else { plain }
+            if lo <= hi {
+                Ivl::new(lo, hi)
+            } else {
+                plain
+            }
         };
         let half = Ivl::from(0.5);
         let h: Ivl3 = std::array::from_fn(|r| {
@@ -992,6 +1061,7 @@ impl LatticeMap {
     /// `J(m) + H(b)·(b - m)` and intersected with the plain enclosure. The plain enclosure
     /// loses the B-splines' partition-of-unity cancellation (its width does not shrink to the
     /// true variation); the centred form's does. Only for maps that are C¹ (degree >= 2).
+    #[allow(clippy::indexing_slicing)] // the indices run over the 3 axes
     fn jac_tight(&self, b: Box3) -> Option<[[Ivl; 3]; 3]> {
         let c1 = self.axes.iter().all(|a| a.degree >= 2);
         let (_, jn, h) = self.enclose_all(b, c1)?;
@@ -1023,6 +1093,7 @@ impl LatticeMap {
         }))
     }
 
+    #[allow(clippy::indexing_slicing)] // the indices run over the 3 axes
     fn jacobian3(&self, jd: [[Ivl; 3]; 3], widen: f64) -> Jacobian3 {
         std::array::from_fn(|r| {
             std::array::from_fn(|c| {
@@ -1035,18 +1106,21 @@ impl LatticeMap {
 
     /// Proves `det J > 0` over `region` by bisection (at most `max_boxes` boxes inspected).
     #[must_use]
+    #[allow(clippy::indexing_slicing)] // the indices run over the 3 axes
     pub fn certify_no_fold(&self, region: Box3, max_boxes: usize) -> FoldCheck {
         // Look for a counterexample first: a grid sample with det <= 0 proves a fold (up to
         // float rounding) at once, where bisection would close in on the zero surface of det J
         // and run out of budget there.
         let n = 16usize;
-        let at = |a: usize, i: usize| region[a].0 + (region[a].1 - region[a].0) * i as f64 / n as f64;
+        let at =
+            |a: usize, i: usize| region[a].0 + (region[a].1 - region[a].0) * i as f64 / n as f64;
         for i in 0..=n {
             for j in 0..=n {
                 for k in 0..=n {
                     let p = [at(0, i), at(1, j), at(2, k)];
                     if self.det_at(p) <= 0.0 {
-                        let h: [f64; 3] = std::array::from_fn(|a| 0.5 * (region[a].1 - region[a].0) / n as f64);
+                        let h: [f64; 3] =
+                            std::array::from_fn(|a| 0.5 * (region[a].1 - region[a].0) / n as f64);
                         return FoldCheck::Folds {
                             at: std::array::from_fn(|a| (p[a] - h[a], p[a] + h[a])),
                         };
@@ -1062,7 +1136,11 @@ impl LatticeMap {
             if seen > max_boxes {
                 return FoldCheck::Undecided { at: b };
             }
-            let Some(jd) = self.jet2_tight(b).map(|(j, _)| j).or_else(|| self.jac_tight(b)) else {
+            let Some(jd) = self
+                .jet2_tight(b)
+                .map(|(j, _)| j)
+                .or_else(|| self.jac_tight(b))
+            else {
                 return FoldCheck::Undecided { at: b };
             };
             let m: [[Ivl; 3]; 3] = std::array::from_fn(|r| {
@@ -1082,7 +1160,8 @@ impl LatticeMap {
                 return FoldCheck::Folds { at: b };
             }
             for c in 0..8 {
-                let p: [f64; 3] = std::array::from_fn(|a| if c >> a & 1 == 0 { b[a].0 } else { b[a].1 });
+                let p: [f64; 3] =
+                    std::array::from_fn(|a| if c >> a & 1 == 0 { b[a].0 } else { b[a].1 });
                 if self.det_at(p) <= 0.0 {
                     return FoldCheck::Folds { at: b };
                 }
@@ -1109,20 +1188,19 @@ impl LatticeMap {
     #[must_use]
     pub fn det_at(&self, p: [f64; 3]) -> f64 {
         let j = self.jacobian_at(p);
-        j[0][0] * (j[1][1] * j[2][2] - j[1][2] * j[2][1]) - j[0][1] * (j[1][0] * j[2][2] - j[1][2] * j[2][0])
+        j[0][0] * (j[1][1] * j[2][2] - j[1][2] * j[2][1])
+            - j[0][1] * (j[1][0] * j[2][2] - j[1][2] * j[2][0])
             + j[0][2] * (j[1][0] * j[2][1] - j[1][1] * j[2][0])
     }
 
     /// `J = ∂Φ/∂x` at a point (float).
     #[must_use]
+    #[allow(clippy::indexing_slicing)] // `basis_at` gives points within `count`; the rest runs over the 3 axes
     pub fn jacobian_at(&self, p: [f64; 3]) -> [[f64; 3]; 3] {
         let bx = self.axes[0].basis_at(p[0]);
         let by = self.axes[1].basis_at(p[1]);
         let bz = self.axes[2].basis_at(p[2]);
-        let mut j = [[0.0; 3]; 3];
-        for r in 0..3 {
-            j[r][r] = 1.0;
-        }
+        let mut j = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         for &(i, nx, dx, _) in &bx {
             for &(jj, ny, dy, _) in &by {
                 for &(k, nz, dz, _) in &bz {
@@ -1141,6 +1219,7 @@ impl LatticeMap {
 
     /// `Φ(p)` (float).
     #[must_use]
+    #[allow(clippy::indexing_slicing)] // `basis_at` gives points within `count`; the rest runs over the 3 axes
     pub fn eval(&self, p: [f64; 3]) -> [f64; 3] {
         let bx = self.axes[0].basis_at(p[0]);
         let by = self.axes[1].basis_at(p[1]);
@@ -1162,6 +1241,7 @@ impl LatticeMap {
 }
 
 /// The inverse of a small square matrix (Gauss-Jordan with pivoting).
+#[allow(clippy::indexing_slicing)] // `m` is square with as many columns again; `p`, `c` < `n`
 fn inverse(mut m: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
     let n = m.len();
     for (i, r) in m.iter_mut().enumerate() {
@@ -1186,7 +1266,8 @@ fn inverse(mut m: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
 }
 
 fn det3(m: &[[Ivl; 3]; 3]) -> Ivl {
-    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
 }
 
@@ -1196,14 +1277,17 @@ fn det3(m: &[[Ivl; 3]; 3]) -> Ivl {
 /// avoids that: for any float matrix `C`, `det M = det(C·M) / det C`. With `C ≈ mid(M)⁻¹`,
 /// `C·M` is near the identity with narrow entries, so its interval determinant is tight;
 /// `det C` is evaluated in rounded intervals too, so the sign is rigorous.
+#[allow(clippy::indexing_slicing)] // the indices run over the 3 axes
 pub(crate) fn det_positive_lower_bound(m: &[[Ivl; 3]; 3]) -> Option<f64> {
     let plain = det3(m);
     let mut best = if plain.lo > 0.0 { Some(plain.lo) } else { None };
     if std::env::var("LATTICE_DET_PRECOND").is_ok_and(|v| v == "0") {
         return best;
     }
-    let a: [[f64; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| 0.5 * (m[r][c].lo + m[r][c].hi)));
-    let d = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+    let a: [[f64; 3]; 3] =
+        std::array::from_fn(|r| std::array::from_fn(|c| 0.5 * (m[r][c].lo + m[r][c].hi)));
+    let d = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+        - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
         + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
     if !(d.is_finite() && d.abs() > 1e-300) {
         return best;
@@ -1220,19 +1304,17 @@ pub(crate) fn det_positive_lower_bound(m: &[[Ivl; 3]; 3]) -> Option<f64> {
     });
     let (dc, dcm) = (det3(&cm), det3(&cmm));
     // det M = det(CM) / det C: positive when both have the same proved sign.
-    let q = if dc.lo > 0.0 && dcm.lo > 0.0 {
-        dcm / dc
-    } else if dc.hi < 0.0 && dcm.hi < 0.0 {
-        dcm / dc
-    } else {
+    if !(dc.lo > 0.0 && dcm.lo > 0.0 || dc.hi < 0.0 && dcm.hi < 0.0) {
         return best;
-    };
+    }
+    let q = dcm / dc;
     if q.lo > 0.0 {
         best = Some(best.map_or(q.lo, |b: f64| b.max(q.lo)));
     }
     best
 }
 
+#[allow(clippy::indexing_slicing)] // the indices run over the 3 axes
 fn to_box3(v: [Ivl; 3], widen: f64) -> Box3 {
     std::array::from_fn(|r| (v[r].lo - widen, v[r].hi + widen))
 }
@@ -1243,24 +1325,31 @@ impl SpaceMap for LatticeMap {
         if q.iter().all(|x| x.is_finite()) {
             Ok(Point3::new(q[0], q[1], q[2]))
         } else {
-            Err(SolidError::invalid_input(OP, "lattice map produced a non-finite point"))
+            Err(SolidError::invalid_input(
+                OP,
+                "lattice map produced a non-finite point",
+            ))
         }
     }
 
+    #[allow(clippy::indexing_slicing)] // the indices run over the 3 axes
     fn enclose_box(&self, _k: &Kernel, p_box: Box3) -> Result<Option<Box3>> {
         let Some(d) = self.derivs(p_box, 0) else {
             return Ok(None);
         };
         let v = d[0];
         let s = self.slack();
-        let out: [Ivl; 3] =
-            std::array::from_fn(|r| Ivl::checked(p_box[r].0, p_box[r].1) + v[r]);
+        let out: [Ivl; 3] = std::array::from_fn(|r| Ivl::checked(p_box[r].0, p_box[r].1) + v[r]);
         Ok(Some(to_box3(out, s)))
     }
 
     fn enclose_jet(&self, _k: &Kernel, p_box: Box3) -> Result<Option<JetEnclosure>> {
         // Mean value theorem on the convex box: Φ(P) - Φ(m) ∈ J(box) · (P - m).
-        let Some(jd) = self.jet2_tight(p_box).map(|(j, _)| j).or_else(|| self.jac_tight(p_box)) else {
+        let Some(jd) = self
+            .jet2_tight(p_box)
+            .map(|(j, _)| j)
+            .or_else(|| self.jac_tight(p_box))
+        else {
             return Ok(None);
         };
         let s = self.slack();
@@ -1276,6 +1365,7 @@ impl SpaceMap for LatticeMap {
         Some(self)
     }
 
+    #[allow(clippy::indexing_slicing)] // the indices run over the 3 axes
     fn enclose_second_jet(&self, _k: &Kernel, p_box: Box3) -> Result<Option<SecondJetEnclosure>> {
         // Φ must be C¹ on the box: true everywhere for degree >= 2; for degree 1 only inside
         // one knot span per axis.
@@ -1299,8 +1389,9 @@ impl SpaceMap for LatticeMap {
             };
             (jd, hd)
         };
-        let hess: solidcore::deform::Hessian3 =
-            std::array::from_fn(|r| std::array::from_fn(|a| std::array::from_fn(|b| (hd[r][a][b].lo, hd[r][a][b].hi))));
+        let hess: solidcore::deform::Hessian3 = std::array::from_fn(|r| {
+            std::array::from_fn(|a| std::array::from_fn(|b| (hd[r][a][b].lo, hd[r][a][b].hi)))
+        });
         Ok(Some((self.jacobian3(jd, 0.0), hess)))
     }
 }
@@ -1327,6 +1418,7 @@ pub enum Route {
 /// # Errors
 /// [`SolidError::InvalidInput`] when the lattice folds or its fold check is undecided, and
 /// every error of [`deform_brep`].
+#[allow(clippy::indexing_slicing)] // the rows and columns of 4 by 4 matrices
 pub fn lattice_deform(
     k: &mut Kernel,
     brep: &Brep,
@@ -1355,7 +1447,10 @@ pub fn lattice_deform(
     match lattice.certify_no_fold(lattice.bounds(), 200_000) {
         FoldCheck::Proved { .. } => {}
         FoldCheck::Folds { .. } => {
-            return Err(SolidError::invalid_input(OP, "the lattice folds space (det J <= 0)"))
+            return Err(SolidError::invalid_input(
+                OP,
+                "the lattice folds space (det J <= 0)",
+            ))
         }
         FoldCheck::Undecided { .. } => {
             return Err(SolidError::invalid_input(

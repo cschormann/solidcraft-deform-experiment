@@ -27,6 +27,7 @@ fn knot(i: usize, count: usize) -> f64 {
 }
 
 /// Cubic basis functions over `x` in span `s`, and their derivatives.
+#[allow(clippy::indexing_slicing)] // `k` and `r` are at most `D`
 fn basis(x: f64, s: usize, count: usize) -> ([f64; D + 1], [f64; D + 1]) {
     let i = s + D;
     let mut n = [0.0; D + 1];
@@ -37,10 +38,10 @@ fn basis(x: f64, s: usize, count: usize) -> ([f64; D + 1], [f64; D + 1]) {
             low = n;
         }
         let mut saved = 0.0;
-        for r in 0..k {
+        for (r, v) in n.iter_mut().enumerate().take(k) {
             let (right, left) = (knot(i + r + 1, count), knot(i + r + 1 - k, count));
-            let t = n[r] / (right - left);
-            n[r] = saved + (right - x) * t;
+            let t = *v / (right - left);
+            *v = saved + (right - x) * t;
             saved = (x - left) * t;
         }
         n[k] = saved;
@@ -49,8 +50,16 @@ fn basis(x: f64, s: usize, count: usize) -> ([f64; D + 1], [f64; D + 1]) {
     for (r, out) in d.iter_mut().enumerate() {
         // N'_j = 3 (N_j^2 / (t_{j+3} - t_j) - N_{j+1}^2 / (t_{j+4} - t_{j+1})), j = i - 3 + r
         let j = i - D + r;
-        let a = if r > 0 { low[r - 1] / (knot(j + D, count) - knot(j, count)) } else { 0.0 };
-        let b = if r < D { low[r] / (knot(j + D + 1, count) - knot(j + 1, count)) } else { 0.0 };
+        let a = if r > 0 {
+            low[r - 1] / (knot(j + D, count) - knot(j, count))
+        } else {
+            0.0
+        };
+        let b = if r < D {
+            low[r] / (knot(j + D + 1, count) - knot(j + 1, count))
+        } else {
+            0.0
+        };
         *out = D as f64 * (a - b);
     }
     (n, d)
@@ -65,7 +74,11 @@ impl Grid {
         let count = [count(size.x), count(size.y)];
         let mid = lo.lerp(hi, 0.5);
         let half = Vec2::new(count[0] as f64, count[1] as f64) * (step / 2.0);
-        Grid { lo: mid - half, step: [step; 2], count }
+        Grid {
+            lo: mid - half,
+            step: [step; 2],
+            count,
+        }
     }
 
     pub fn around(points: impl Iterator<Item = Vec2>, spans: usize) -> Grid {
@@ -78,7 +91,8 @@ impl Grid {
     }
 
     pub fn span_length(&self) -> f64 {
-        self.step[0]
+        let [step, _] = self.step;
+        step
     }
 
     pub fn spans(&self) -> impl Iterator<Item = (usize, usize)> + use<> {
@@ -87,12 +101,19 @@ impl Grid {
     }
 
     pub fn cell(&self, i: usize, j: usize) -> [Vec2; 2] {
-        let at = |i: usize, j: usize| self.lo + Vec2::new(i as f64 * self.step[0], j as f64 * self.step[1]);
+        let at = |i: usize, j: usize| {
+            self.lo + Vec2::new(i as f64 * self.step[0], j as f64 * self.step[1])
+        };
         [at(i, j), at(i + 1, j + 1)]
     }
 
+    #[allow(clippy::indexing_slicing)] // `a` is 0 or 1
     pub fn basis(&self, p: Vec2) -> Basis {
-        let mut b = Basis { first: [0; 2], n: [[0.0; D + 1]; 2], d: [[0.0; D + 1]; 2] };
+        let mut b = Basis {
+            first: [0; 2],
+            n: [[0.0; D + 1]; 2],
+            d: [[0.0; D + 1]; 2],
+        };
         for (a, x) in [p.x - self.lo.x, p.y - self.lo.y].into_iter().enumerate() {
             let x = (x / self.step[a]).clamp(0.0, self.count[a] as f64);
             let s = (x as usize).min(self.count[a] - 1);
@@ -109,6 +130,7 @@ impl Grid {
         [self.count[0] + D, self.count[1] + D]
     }
 
+    #[allow(clippy::indexing_slicing)] // places along `u` and `v`, and at most `D` + 1 functions each; `c` has a value for each
     pub fn value(&self, c: &[f64], p: Vec2) -> f64 {
         let (b, w) = (self.basis(p), self.across()[1]);
         let mut sum = 0.0;
@@ -120,9 +142,12 @@ impl Grid {
         sum
     }
 
+    #[allow(clippy::indexing_slicing)] // `a` is 0 or 1
     fn knots(&self, a: usize) -> Vec<f64> {
         let from = [self.lo.x, self.lo.y][a];
-        (0..self.count[a] + 2 * D + 1).map(|i| from + knot(i, self.count[a]) * self.step[a]).collect()
+        (0..=self.count[a] + 2 * D)
+            .map(|i| from + knot(i, self.count[a]) * self.step[a])
+            .collect()
     }
 }
 
@@ -143,30 +168,56 @@ impl Normal {
     pub fn new(g: &Grid, sides: usize) -> Normal {
         let [a, b] = g.across();
         let wide = D * b + D + 1;
-        Normal { size: a * b, wide, across: b, band: vec![0.0; a * b * wide], right: vec![vec![0.0; a * b]; sides] }
+        Normal {
+            size: a * b,
+            wide,
+            across: b,
+            band: vec![0.0; a * b * wide],
+            right: vec![vec![0.0; a * b]; sides],
+        }
     }
 
+    #[allow(clippy::indexing_slicing)] // `i` and `j` are functions of the grid less than `wide` apart
     fn put(&mut self, i: usize, j: usize, v: f64) {
         if i >= j {
             self.band[i * self.wide + (self.wide - 1) - (i - j)] += v;
         }
     }
 
+    #[allow(clippy::indexing_slicing)] // `k` < 16, so both halves are below 4
     fn places(&self, b: &Basis) -> [usize; 16] {
         std::array::from_fn(|k| (b.first[0] + k / 4) * self.across + b.first[1] + k % 4)
     }
 
     /// `S(p) = to`, weighing `w`.
+    #[allow(clippy::indexing_slicing)] // `k` < 16, so both halves are below 4
     pub fn add(&mut self, b: &Basis, to: [f64; 3], w: f64) {
-        self.add_row(b, std::array::from_fn(|k| b.n[0][k / 4] * b.n[1][k % 4]), to, w);
+        self.add_row(
+            b,
+            std::array::from_fn(|k| b.n[0][k / 4] * b.n[1][k % 4]),
+            to,
+            w,
+        );
     }
 
     /// `S_u(p) = u` and `S_v(p) = v`, weighing `w`.
+    #[allow(clippy::indexing_slicing)] // `k` < 16, so both halves are below 4
     pub fn add_slopes(&mut self, b: &Basis, [u, v]: [[f64; 3]; 2], w: f64) {
-        self.add_row(b, std::array::from_fn(|k| b.d[0][k / 4] * b.n[1][k % 4]), u, w);
-        self.add_row(b, std::array::from_fn(|k| b.n[0][k / 4] * b.d[1][k % 4]), v, w);
+        self.add_row(
+            b,
+            std::array::from_fn(|k| b.d[0][k / 4] * b.n[1][k % 4]),
+            u,
+            w,
+        );
+        self.add_row(
+            b,
+            std::array::from_fn(|k| b.n[0][k / 4] * b.d[1][k % 4]),
+            v,
+            w,
+        );
     }
 
+    #[allow(clippy::indexing_slicing)] // the 16 functions over a point are functions of the grid
     fn add_row(&mut self, b: &Basis, n: [f64; 16], to: [f64; 3], w: f64) {
         let at = self.places(b);
         for i in 0..16 {
@@ -180,12 +231,16 @@ impl Normal {
     }
 
     /// A share `w` of `∫ |∇(ω f)|² / 2 - ω f` at a point, with ω's value and gradient there.
+    #[allow(clippy::indexing_slicing)] // the 16 functions over a point are functions of the grid, and there is a right side
     pub fn add_energy(&mut self, b: &Basis, value: f64, gradient: Vec2, w: f64) {
         let at = self.places(b);
         let g: [Vec2; 16] = std::array::from_fn(|k| {
             let (i, j) = (k / 4, k % 4);
             let n = b.n[0][i] * b.n[1][j];
-            Vec2::new(gradient.x * n + value * b.d[0][i] * b.n[1][j], gradient.y * n + value * b.n[0][i] * b.d[1][j])
+            Vec2::new(
+                gradient.x * n + value * b.d[0][i] * b.n[1][j],
+                gradient.y * n + value * b.n[0][i] * b.d[1][j],
+            )
         });
         for i in 0..16 {
             for j in 0..=i {
@@ -197,13 +252,21 @@ impl Normal {
 
     /// Keeps the functions no point decides even with those beside them: `share` of the points'
     /// weight everywhere, `outside` where few or no points are.
+    #[allow(clippy::indexing_slicing)] // the places run over the grid's functions
     pub fn smooth(&mut self, g: &Grid, share: f64, outside: f64) {
         let [a, b] = g.across();
-        let most = (0..self.size).map(|i| self.band[i * self.wide + self.wide - 1]).fold(0.0, f64::max);
+        let most = (0..self.size)
+            .map(|i| self.band[i * self.wide + self.wide - 1])
+            .fold(0.0, f64::max);
         // The outline's weights are left out of what is shared.
         let w = share * most.min(1.0);
         // How far each function lies outside, from 0 to 1: there only its neighbours hold it.
-        let held: Vec<f64> = (0..self.size).map(|i| (1.0 - self.band[i * self.wide + self.wide - 1] / (HELD * most.min(1.0))).clamp(0.0, 1.0)).collect();
+        let held: Vec<f64> = (0..self.size)
+            .map(|i| {
+                (1.0 - self.band[i * self.wide + self.wide - 1] / (HELD * most.min(1.0)))
+                    .clamp(0.0, 1.0)
+            })
+            .collect();
         let mut row = |k: [(usize, f64); 3]| {
             let out = k.iter().map(|(i, _)| held[*i]).fold(0.0, f64::max);
             let w = w + (outside * most.min(1.0) - w).max(0.0) * out * out;
@@ -245,6 +308,7 @@ impl Normal {
     }
 
     /// The solution for each right side, by Cholesky's factors.
+    #[allow(clippy::indexing_slicing)] // row `i` holds the columns `i + 1 - w ..= i`, and `j`, `from` and `start` stay within
     pub fn solve(mut self) -> Option<Vec<Vec<f64>>> {
         let (n, w) = (self.size, self.wide);
         for i in 0..n {
@@ -291,10 +355,15 @@ impl Normal {
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     let mut sum = [0.0; 8];
     let (x, y) = (a.chunks_exact(8), b.chunks_exact(8));
-    let rest: f64 = x.remainder().iter().zip(y.remainder()).map(|(p, q)| p * q).sum();
+    let rest: f64 = x
+        .remainder()
+        .iter()
+        .zip(y.remainder())
+        .map(|(p, q)| p * q)
+        .sum();
     for (p, q) in x.zip(y) {
-        for k in 0..8 {
-            sum[k] += p[k] * q[k];
+        for (s, (p, q)) in sum.iter_mut().zip(p.iter().zip(q)) {
+            *s += p * q;
         }
     }
     sum.iter().sum::<f64>() + rest
@@ -343,10 +412,25 @@ pub struct Patch {
 }
 
 impl Patch {
+    #[allow(clippy::indexing_slicing)] // three solutions with a value for each of the grid's functions
     pub(crate) fn new(grid: Grid, c: &[Vec<f64>]) -> Patch {
         let [a, b] = grid.across();
-        let points = (0..a).map(|i| (0..b).map(|j| std::array::from_fn(|k| c[k][i * b + j])).collect()).collect();
-        Patch { u_knots: grid.knots(0), v_knots: grid.knots(1), grid, points, off: 0.0, off_edge: 0.0, folded: false }
+        let points = (0..a)
+            .map(|i| {
+                (0..b)
+                    .map(|j| std::array::from_fn(|k| c[k][i * b + j]))
+                    .collect()
+            })
+            .collect();
+        Patch {
+            u_knots: grid.knots(0),
+            v_knots: grid.knots(1),
+            grid,
+            points,
+            off: 0.0,
+            off_edge: 0.0,
+            folded: false,
+        }
     }
 
     /// Where the net turns back on itself.
@@ -355,7 +439,11 @@ impl Patch {
         for (i, row) in self.points.iter().enumerate() {
             for (k, w) in row.windows(3).enumerate() {
                 if matches!(w, [a, b, c] if turns(*a, *b, *c)) {
-                    out.push(Fold { i, j: k + 1, along_u: false });
+                    out.push(Fold {
+                        i,
+                        j: k + 1,
+                        along_u: false,
+                    });
                 }
             }
         }
@@ -363,7 +451,11 @@ impl Patch {
             if let [a, b, c] = w {
                 for (j, ((a, b), c)) in a.iter().zip(b).zip(c).enumerate() {
                     if turns(*a, *b, *c) {
-                        out.push(Fold { i: k + 1, j, along_u: true });
+                        out.push(Fold {
+                            i: k + 1,
+                            j,
+                            along_u: true,
+                        });
                     }
                 }
             }
@@ -371,16 +463,20 @@ impl Patch {
         out
     }
 
-    #[must_use]
     /// The surface's point at `uv`.
+    #[must_use]
+    #[allow(clippy::indexing_slicing)] // the 16 functions over a point have control points
     pub fn at(&self, uv: Vec2) -> [f64; 3] {
         let b = self.grid.basis(uv);
         let mut s = [0.0; 3];
         for i in 0..=D {
             for j in 0..=D {
-                let (n, p) = (b.n[0][i] * b.n[1][j], self.points[b.first[0] + i][b.first[1] + j]);
-                for k in 0..3 {
-                    s[k] += n * p[k];
+                let (n, p) = (
+                    b.n[0][i] * b.n[1][j],
+                    self.points[b.first[0] + i][b.first[1] + j],
+                );
+                for (s, p) in s.iter_mut().zip(p) {
+                    *s += n * p;
                 }
             }
         }

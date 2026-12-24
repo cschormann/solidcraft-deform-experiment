@@ -231,7 +231,12 @@ pub fn bend_ring_box(doc: &Document, st: &ModelState, component: u64, bodies: &[
 }
 
 /// Guide curves as the kernel takes them, in component `component`'s frame.
-pub fn lattice_guides(doc: &Document, st: &ModelState, component: u64, curves: &[crate::LatticeCurve]) -> Result<Vec<kernel::services::lattice::Guide>> {
+pub fn lattice_guides(
+    doc: &Document,
+    st: &ModelState,
+    component: u64,
+    curves: &[crate::LatticeCurve],
+) -> Result<Vec<kernel::services::lattice::Guide>> {
     let xyz = |v: Vec3| [v.x, v.y, v.z];
     let guides: Vec<_> = curves
         .iter()
@@ -1764,7 +1769,9 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 };
                 let made = kernel::lattice_body(&mb.body, &own).map_err(|e| {
                     if e.to_string().contains("folds space") {
-                        DocError::Invalid("Lattice: the moved points or bent curves fold the shape over itself. Move or bend them a little less".into())
+                        DocError::Invalid(
+                            "Lattice: the moved points or bent curves fold the shape over itself. Move or bend them a little less".into(),
+                        )
                     } else {
                         e.into()
                     }
@@ -1945,7 +1952,13 @@ pub fn box_along((min, max): (Vec3, Vec3), origin: Vec3, dir: Vec3) -> (f64, f64
 /// they are the other two, the positive way.
 #[must_use]
 pub fn place_across(u: Vec3) -> (Vec3, Vec3) {
-    let seed = if u.x.abs() > 0.9 { Vec3::Y } else if u.y.abs() > 0.9 { Vec3::Z } else { Vec3::X };
+    let seed = if u.x.abs() > 0.9 {
+        Vec3::Y
+    } else if u.y.abs() > 0.9 {
+        Vec3::Z
+    } else {
+        Vec3::X
+    };
     let v = seed - u * seed.dot(u);
     let first = v * (1.0 / v.length());
     (first, u.cross(first))

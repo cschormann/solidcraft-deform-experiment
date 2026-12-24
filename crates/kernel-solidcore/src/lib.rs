@@ -661,6 +661,7 @@ pub use solidcraft_smlib::trace as smlib_trace;
 #[cfg(feature = "solidcore-profile")]
 pub use solidcraft_smlib::write_kernel_profiles;
 
+pub use inflate::inflate;
 pub use kernel_case::traced_case;
 pub use rigor::with_rigor;
 pub use solidcraft_kernel_api::OffsetCorners;
@@ -862,7 +863,6 @@ pub use surfaces::sweep_sheet_whole_curves;
 pub use surfaces::sweep_sheet_with;
 pub use surfaces::thicken_opposite_sides;
 pub use surfaces::unstitch;
-pub use inflate::inflate;
 pub use surfaces::{bend_body, lattice_body, morph_surface, taper_body, twist_body};
 pub use surfaces::{check_round_picks, rounded_parts, sewn_along_whole_edges, sewn_seams};
 pub use sweep_path::RailFit;

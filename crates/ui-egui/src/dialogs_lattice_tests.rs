@@ -97,11 +97,7 @@ fn shift_picks_through_the_gizmo() {
         let t = ((p - from).dot(to - from) / (to - from).length_sq()).clamp(0.3, 0.9);
         p.distance(from + (to - from) * t)
     };
-    let (i, p) = (0..528)
-        .filter(|i| *i != first)
-        .map(|i| (i, at(&format!("lattice:{i}"))))
-        .min_by(|a, b| along(a.1).total_cmp(&along(b.1)))
-        .unwrap();
+    let (i, p) = (0..528).filter(|i| *i != first).map(|i| (i, at(&format!("lattice:{i}")))).min_by(|a, b| along(a.1).total_cmp(&along(b.1))).unwrap();
     let on = from + (to - from) * ((p - from).dot(to - from) / (to - from).length_sq()).clamp(0.3, 0.9);
     assert!(on.distance(p) < 4.0, "no point near the arrow: {}", on.distance(p));
     for shift in [false, true] {
@@ -322,10 +318,8 @@ fn guide_curves_bend_the_lattice() {
 fn guide_curves_are_listed() {
     let (mut h, _) = guided();
     // The list itself: the rest of the form would scroll it out of sight.
-    for name in ["Lattice"] {
-        h.step(&json!({"click": {"handle": format!("dialog:section:{name}")}})).unwrap();
-        h.frames(4);
-    }
+    h.step(&json!({"click": {"handle": "dialog:section:Lattice"}})).unwrap();
+    h.frames(4);
     let row = |i: usize| format!("dialog:list:lattice_curves:{i}");
     h.step(&json!({"click": {"handle": row(0)}})).unwrap();
     h.frames(2);

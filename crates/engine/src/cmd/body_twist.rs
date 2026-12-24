@@ -218,7 +218,12 @@ mod tests {
             check(&s, -20.0, 45.0, 40.0);
 
             // Refused: both ways of giving the range or the axis, and insets that meet.
-            for bad in [json!({"start": 0}), json!({"axis": "Z", "range": {"direction": "Z"}}), json!({"range": {"start": 30, "end": 30}}), json!({"axis": "Z", "range": {"placement": {}}})] {
+            for bad in [
+                json!({"start": 0}),
+                json!({"axis": "Z", "range": {"direction": "Z"}}),
+                json!({"range": {"start": 30, "end": 30}}),
+                json!({"axis": "Z", "range": {"placement": {}}}),
+            ] {
                 let mut q = p.clone();
                 q.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
                 assert!(s.execute(cmd, &q).is_err(), "{cmd} accepted {bad}");
@@ -229,11 +234,7 @@ mod tests {
         let mut s = Session::new(solidcraft_doc::Document::new("test"));
         run(&mut s, "parameters.add", json!({"name": "W", "expression": "4 mm"}));
         run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": "W", "width": 4, "height": 30, "body_name": "Bar"}));
-        run(
-            &mut s,
-            "body.taper",
-            json!({"bodies": ["Bar"], "range": {"direction": "Z", "placement": {"offset_1": "W / 2"}}, "scale": "0.5"}),
-        );
+        run(&mut s, "body.taper", json!({"bodies": ["Bar"], "range": {"direction": "Z", "placement": {"offset_1": "W / 2"}}, "scale": "0.5"}));
         for w in [4.0, 10.0] {
             run(&mut s, "parameters.change", json!({"name": "W", "expression": format!("{w} mm")}));
             let mesh = s.model.state().body("Bar").unwrap().mesh();

@@ -64,10 +64,8 @@ fn inflate_on_a_face_joins_its_body() {
     let st = h.app.session.model.state();
     let b = st.bodies[0].body.exact_bounds().unwrap();
     let top = b.center() + cad_values::Vec3::new(0.0, 0.0, 5.0);
-    let r = h.app.run(
-        "solid.inflate",
-        json!({"face": [top.x, top.y, top.z], "height": 5, "both_sides": false, "roundness": 0.7, "operation": "join"}),
-    );
+    let r =
+        h.app.run("solid.inflate", json!({"face": [top.x, top.y, top.z], "height": 5, "both_sides": false, "roundness": 0.7, "operation": "join"}));
     r.unwrap();
     let st = h.app.session.model.state();
     assert_eq!(st.bodies.len(), 1);

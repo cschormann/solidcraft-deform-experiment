@@ -23,10 +23,10 @@ use crate::{
 };
 use cad_geom::det::DetMath;
 use cad_values::Vec3;
-use solidcraft_engine::geom::prelude::*;
 use serde_json::{Map, Value, json};
-use solidcraft_engine::kernel::Continuity;
 pub(crate) use solidcraft_engine::doc::ring_across;
+use solidcraft_engine::geom::prelude::*;
+use solidcraft_engine::kernel::Continuity;
 use solidcraft_engine::{
     Sel,
     doc::{AxisRef, BendNeutral, Feature, FeatureKind, expr::Kind as ValueKind},
@@ -283,13 +283,15 @@ fn placement(app: &SolveApp, k: &DeformBody) -> Option<([f64; 3], [f64; 2])> {
 
 /// Whether the axis keeps offsets or tilts: any is not plainly 0.
 fn is_placed(app: &SolveApp, k: &DeformBody) -> bool {
-    k.place.iter().any(|t| !solidcraft_engine::doc::expr::references(t).is_empty()) || placement(app, k).is_none_or(|(o, t)| o != [0.0; 3] || t != [0.0; 2])
+    k.place.iter().any(|t| !solidcraft_engine::doc::expr::references(t).is_empty())
+        || placement(app, k).is_none_or(|(o, t)| o != [0.0; 3] || t != [0.0; 2])
 }
 
 /// The names of the directions an axis along `u` is placed by, its own last: X, Y or Z, else 1, 2, 3.
 pub(crate) fn place_names(u: Vec3) -> [&'static str; 3] {
     let (a, b) = solidcraft_engine::doc::place_across(u);
-    let name = |v: Vec3, other: &'static str| [("X", v.x), ("Y", v.y), ("Z", v.z)].into_iter().find(|(_, c)| *c > 1.0 - 1e-9).map_or(other, |(n, _)| n);
+    let name =
+        |v: Vec3, other: &'static str| [("X", v.x), ("Y", v.y), ("Z", v.z)].into_iter().find(|(_, c)| *c > 1.0 - 1e-9).map_or(other, |(n, _)| n);
     [name(a, "1"), name(b, "2"), name(u, "3")]
 }
 
@@ -411,7 +413,7 @@ impl Ring {
         let from = f.origin - (b.0 + b.1) * 0.5;
         let offset = from.dot(f.towards);
         let (e1, e2) = ring_across(u);
-        Ring::new(b, u, from.dot(u), offset + f.radius, offset, f.towards.dot(e2).atan2(f.towards.dot(e1)))
+        Ring::new(b, u, from.dot(u), offset + f.radius, offset, cad_geom::det::atan2(f.towards.dot(e2), f.towards.dot(e1)))
     }
 }
 
@@ -698,7 +700,13 @@ pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map
         let direction = match (picks(1).first(), extra.get(RING_DIR)) {
             (Some(sel), _) => followed_axis(app, sel)?,
             (None, Some(d)) => json!({"origin": [0, 0, 0], "dir": d}),
-            (None, None) => json!(if r.u == Vec3::Z { "Z" } else if r.u == Vec3::Y { "Y" } else { "X" }),
+            (None, None) => json!(if r.u == Vec3::Z {
+                "Z"
+            } else if r.u == Vec3::Y {
+                "Y"
+            } else {
+                "X"
+            }),
         };
         let or = |text: &str, empty: String| if text.trim().is_empty() { empty } else { text.to_string() };
         let p = json!({
@@ -768,7 +776,9 @@ fn refill_axis(app: &SolveApp, f: &Feature, axis: &AxisRef, input: Option<&mut S
         }
         None => {
             let kept = match axis {
-                AxisRef::Line { origin, dir } => Some(crate::dialogs::line_axis_value(s, &crate::dialogs::feature_frame(s, f.component), origin, dir.0)),
+                AxisRef::Line { origin, dir } => {
+                    Some(crate::dialogs::line_axis_value(s, &crate::dialogs::feature_frame(s, f.component), origin, dir.0))
+                }
                 AxisRef::Model { geo } => serde_json::to_value(geo).ok(),
                 _ => None,
             };

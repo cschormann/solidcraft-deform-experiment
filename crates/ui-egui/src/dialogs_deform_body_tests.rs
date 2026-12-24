@@ -5,8 +5,8 @@ use crate::dialogs::{self, Dialog, Kind};
 use crate::scenario::Harness;
 use serde_json::{Value, json};
 use solidcraft_engine::Sel;
-use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::doc::FeatureKind;
+use solidcraft_engine::geom::prelude::*;
 
 /// A 20 × 20 × 40 box from z 0 to 40, named `Bar`, centred on the Z axis.
 fn bar() -> Harness {
@@ -108,8 +108,11 @@ fn a_placed_axis_reopens_and_keeps_its_place() {
         (g.origin, g.dir)
     };
     let (o, u) = line(&h, &d);
-    let (sin, cos) = 10.0_f64.to_radians().sin_cos();
-    assert!((o - cad_values::Vec3::new(6.0, 2.0, 25.0)).length() < 1e-9 && (u - cad_values::Vec3::new(0.0, -sin, cos)).length() < 1e-9, "{o:?} {u:?}");
+    let (sin, cos) = cad_geom::det::sin_cos(10.0_f64.to_radians());
+    assert!(
+        (o - cad_values::Vec3::new(6.0, 2.0, 25.0)).length() < 1e-9 && (u - cad_values::Vec3::new(0.0, -sin, cos)).length() < 1e-9,
+        "{o:?} {u:?}"
+    );
     dialogs::run_dialog(&mut h.app, &d).expect("the twist runs");
     let id = h.app.session.doc.features.last().unwrap().id;
     let d = dialogs::for_feature(&h.app, id, None).expect("twist reopens");
@@ -254,7 +257,11 @@ fn an_explicit_bend_takes_its_picks_and_reopens_on_them() {
     h.app.run("timeline.rollback", json!({"feature": id})).ok();
     let again = dialogs::for_feature(&h.app, id, None).expect("bend reopens");
     assert_eq!(deform_mode(&again), Some(BendMode::Explicit));
-    assert!(matches!(&again.inputs[1].items[..], [Sel::Axis { .. }]) && matches!(&again.inputs[2].items[..], [Sel::Plane { .. }]), "{:?}", again.inputs);
+    assert!(
+        matches!(&again.inputs[1].items[..], [Sel::Axis { .. }]) && matches!(&again.inputs[2].items[..], [Sel::Plane { .. }]),
+        "{:?}",
+        again.inputs
+    );
     assert!(same_bend(&f, &frame_of(&h, &again)));
 }
 
@@ -394,12 +401,17 @@ fn the_fast_twist_and_taper_previews_match_the_kernel() {
         let map = crate::deform_preview::axis_map(&h.app, k, &d.inputs, &d.extra).unwrap_or_else(|| panic!("{command} {amount}"));
         // The flats between a twist's slices lie outside the hollow sides: 0.3 % here at 70°,
         // half that with slices half as thick.
-        fast_matches_kernel(&mut h, &d, &map, match (command, place == straight) {
-            ("body.twist", true) => 4e-3,
-            // Slices at a slant to the sides: 0.52 %, and half that with half as thick.
-            ("body.twist", false) => 6e-3,
-            _ => 2e-3,
-        });
+        fast_matches_kernel(
+            &mut h,
+            &d,
+            &map,
+            match (command, place == straight) {
+                ("body.twist", true) => 4e-3,
+                // Slices at a slant to the sides: 0.52 %, and half that with half as thick.
+                ("body.twist", false) => 6e-3,
+                _ => 2e-3,
+            },
+        );
     }
 }
 
@@ -518,7 +530,12 @@ fn the_axis_gizmo_goes_at_a_click_elsewhere_and_the_axis_resets() {
 #[test]
 fn an_axis_stored_as_numbers_shows_in_its_box_and_can_be_cleared() {
     let mut h = bar();
-    h.app.run("body.twist", json!({"bodies": ["Bar"], "axis": {"origin": [3, 2, 0], "dir": [0, 0, 1]}, "start": "0 mm", "length": "40 mm", "angle": "20 deg"})).unwrap();
+    h.app
+        .run(
+            "body.twist",
+            json!({"bodies": ["Bar"], "axis": {"origin": [3, 2, 0], "dir": [0, 0, 1]}, "start": "0 mm", "length": "40 mm", "angle": "20 deg"}),
+        )
+        .unwrap();
     let id = h.app.session.doc.features.last().unwrap().id;
     let d = dialogs::for_feature(&h.app, id, None).expect("twist reopens");
     assert!(d.inputs[1].items.is_empty() && dialogs::apply_commands(&h.app, &d).is_ok());
@@ -563,7 +580,7 @@ fn the_handles_keep_clear_of_each_other_in_the_standard_views() {
                 let at: Vec<_> = names.iter().map(|n| (*n, h.at(&json!({"handle": n})).unwrap())).collect();
                 for (i, (a, p)) in at.iter().enumerate() {
                     for (b, q) in &at[i + 1..] {
-                        let apart = (p[0] - q[0]).hypot(p[1] - q[1]);
+                        let apart = cad_geom::det::hypot(p[0] - q[0], p[1] - q[1]);
                         assert!(meet(view, a, b) || apart > 12.0, "{command} {view:?} wedge {wedge}: {a} {b} {apart:.1} px");
                     }
                 }
@@ -575,7 +592,9 @@ fn the_handles_keep_clear_of_each_other_in_the_standard_views() {
 /// Bend's distance and Taper's one-way size follow a drag of their slanted dots.
 #[test]
 fn the_slanted_dots_follow_their_drag() {
-    for (command, name, wedge) in [("body.bend", "deform:distance", None), ("body.taper", "deform:scale", None), ("body.taper", "deform:scale", Some("X"))] {
+    for (command, name, wedge) in
+        [("body.bend", "deform:distance", None), ("body.taper", "deform:scale", None), ("body.taper", "deform:scale", Some("X"))]
+    {
         let mut h = bar();
         h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")], vec![], wedge.map(axis).into_iter().collect()]));
         h.app.cam.set_view(solidcraft_viewport::StandardView::Top);
