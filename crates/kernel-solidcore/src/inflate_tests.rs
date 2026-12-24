@@ -25,6 +25,9 @@ fn made(plane: &Plane, r: &Region2, how: &InflateOptions) -> Body {
     assert!(!b.is_surface(), "not closed: {how:?}");
     let bad = b.validity();
     assert!(bad.is_empty(), "{how:?}: {bad:?}");
+    // What the application checks a feature's body with.
+    let strict = crate::failing_check(&b).unwrap();
+    assert!(strict.passed(), "{how:?}: {strict:?}");
     b
 }
 
@@ -135,7 +138,10 @@ fn wrong(name: &str, what: &str, plane: &Plane, r: &Region2, how: &InflateOption
         Err(e) => return Some(format!("{name}, {what}: {e}")),
     };
     let took = t.elapsed();
-    let bad = b.validity();
+    let mut bad = b.validity();
+    if let Some(strict) = crate::failing_check(&b).unwrap().failure() {
+        bad.push(format!("{strict:?}"));
+    }
     let vol = crate::measure(&b).map(|m| m.volume);
     println!("{name:7} {what:17} faces {} {took:.0?} volume {vol:?} {bad:?}", b.face_count());
     (b.is_surface() || !bad.is_empty() || !vol.is_ok_and(|v| v > 100.0)).then(|| format!("{name}, {what}: {bad:?}"))
@@ -224,5 +230,23 @@ fn a_pillow_draws_fast() {
             println!("draw {name} p {roundness} at {tolerance}: {:.0?}, {} triangles", t.elapsed(), mesh.triangles.len());
             assert!(mesh.triangles.len() < 200_000, "{name} {roundness}: {}", mesh.triangles.len());
         }
+    }
+}
+
+/// On the plane's other side a pillow is the same solid, not one inside out, with a wall or none.
+#[test]
+fn a_flipped_pillow_is_the_right_way_out() {
+    let r = plain(poly(&[[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]]));
+    let low = InflateOptions { height: 4.0, ..LENS };
+    for how in [
+        low,
+        InflateOptions { both_sides: false, ..low },
+        InflateOptions { both_sides: false, middle: 2.0, rounding: 1.0, ..low },
+        InflateOptions { both_sides: false, middle: 2.0, rounding: 0.5, ..low },
+        InflateOptions { middle: 2.0, ..low },
+    ] {
+        let up = volume(&made(&Plane::XY, &r, &how));
+        let down = volume(&made(&Plane::XY, &r, &InflateOptions { flip: true, ..how }));
+        assert!(up > 1000.0 && (down / up - 1.0).abs() < 1e-3, "{how:?}: {up} {down}");
     }
 }
