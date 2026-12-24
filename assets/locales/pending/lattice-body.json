@@ -65,7 +65,7 @@
     "ui.lattice.moves": "Moves",
     "ui.lattice.to_end": "To end",
     "ui.lattice.to_start": "To start",
-    "ui.lattice.ignored": "No effect: it moves the part towards the start, but lies past a pivot that moves the part towards the end.",
+    "ui.lattice.ignored": "No effect: it moves the part toward the start, but lies past a pivot that moves the part toward the end.",
     "ui.lattice.curve_reset": "Reset curve",
     "ui.lattice.curves_reset": "Reset all curves",
     "ui.lattice.pivot_tip": "Position along the curve",

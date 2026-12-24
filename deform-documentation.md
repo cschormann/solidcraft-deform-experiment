@@ -51,46 +51,55 @@ name appears for about two seconds.
 | Twist, Taper | At the end of the axis | End inset |
 | Twist | On the ring around the end | Angle |
 | Taper | On the ring around the end | End scale |
-| Bend | In the centre of the ring | Bend position |
-| Bend | Round, on the ring | Axis distance |
-| Bend | Square, where the axis touches the ring | Turn |
-| Bend | On the edge of the neutral plane | Neutral plane offset |
+| Bend | At the end of the bent line | Bend angle, or Bend radius if you bend by radius |
+| Bend, by radius | In the centre of the circle | Bend radius |
 
 Twist and Taper show their points in both modes. Bend shows its points only in Interactive mode. In
-Explicit mode it draws the axis and the neutral plane without points.
+Explicit mode it draws the neutral plane, and the circle it is bent around with the bend axis in the
+centre, without points.
 
-### The axis gizmo (Twist and Taper, Interactive)
+### The gizmo (Interactive)
 
-The gizmo moves and tilts the axis. To open it, click the axis line in the view, or open the **Axis**
-section of the dialog.
+The gizmo moves and tilts the axis of Twist and Taper, and the neutral plane of Bend. To open it, click
+the axis line or the plane in the view, or open the **Axis** or **Neutral plane** section of the dialog.
 
 | Part | What it does |
 |---|---|
 | Three arrows | Move the axis origin in one direction |
 | Squares | Move the origin in two directions at once |
 | Centre point | Moves the origin freely, in the plane of the screen |
-| Two rings | Tilt the axis around the origin |
+| Two rings (Twist, Taper) | Tilt the axis around the origin |
+| Three rings (Bend) | Turn the plane around the origin, about its length, its width and the direction it faces |
 
-- The *axis origin* is the point the axis passes through and tilts around. It starts in the middle of
-  the body.
+- The *origin* is the point the axis or plane passes through and tilts around. In Bend it is also the
+  place that stays put. It starts in the middle of the body.
+- The arrows always point along the body. Bend's rings turn with the plane, so one ring can change more
+  than one of the tilt fields.
 - Moving the origin along an axis that is not tilted does not change the shape. It only changes where
   a later tilt will turn.
 - When you move the origin close to the middle of the body, or to one of its sides or ends, it snaps
   there.
 - The gizmo goes away when you click anywhere else in the view, click another field of the dialog, use
-  another point, or close the Axis section. The click in the view does nothing else, so the body stays
+  another point, or close the section. The click in the view does nothing else, so the body stays
   selected.
 - While the gizmo is shown, a point that lies under its centre is hidden. It comes back when the gizmo
   goes away.
-- **Reset axis**, in the Axis section, puts the axis back through the middle without tilt. The button
-  appears once the axis has been moved or tilted.
+- **Reset axis** or **Reset plane**, in the section, puts it back through the middle without tilt. The
+  button appears once it has been moved or tilted.
+- Picking another **Direction** removes the tilt as well, but the origin stays where it is.
+- While the **Direction** field is active, a click on Bend's plane picks what lies behind it.
 
-### The ring (Bend, Interactive)
+### The neutral plane and the bend angle (Bend, Interactive)
 
-A ring is drawn around the *centre line*, which runs lengthwise through the middle of the body. The
-bend axis touches the ring and is drawn as a line. The neutral plane is drawn as a faint sheet. A
-larger ring gives a gentler bend. The side where the axis touches the ring is the side the body bends
-towards.
+The neutral plane is drawn as a faint sheet through the body, as it lies before the bend. The line
+along its middle bends with the body, and the point on its end sets the **Bend angle**:
+
+- Drag the point away from the plane to bend the body that way, and to the other side to bend it the
+  other way. A new bend starts at 10 degrees. At 0 the body is flat.
+- The point runs along the curve that the end of the body takes. For a tight bend, drag it up and
+  over the middle of the body.
+- It stops before the body closes on itself or folds over on the inside of the bend.
+- If you look straight down on the plane, the point has nowhere to go. Turn the view first.
 
 ### Keys
 
@@ -124,7 +133,7 @@ although the picture looks right. See [Limits and troubleshooting](#limits-and-t
 
 1. Choose **Twist Body** and select one or more bodies.
 2. The axis runs along the longest side of the body. For another direction, pick an axis, an edge or a
-   sketch line under **Direction (optional)**.
+   sketch line under **Direction**.
 3. Drag the point on the ring to set the **Angle**.
 4. To twist only part of the body, drag the start and end points along the axis.
 5. To move or tilt the axis, click it and use the gizmo.
@@ -134,7 +143,7 @@ although the picture looks right. See [Limits and troubleshooting](#limits-and-t
 ### Taper a body
 
 1. Choose **Taper Body** and select one or more bodies.
-2. Pick a **Direction (optional)** if the taper should not run along the longest side.
+2. Pick a **Direction** if the taper should not run along the longest side.
 3. Drag the point on the end ring towards the axis for a smaller end, or away from it for a larger one.
 4. Drag the start and end points to taper only part of the body.
 5. To keep one side of the body straight, click the axis and move it to that side.
@@ -145,12 +154,11 @@ although the picture looks right. See [Limits and troubleshooting](#limits-and-t
 ### Bend a body
 
 1. Choose **Bend Body** and select one or more bodies.
-2. Pick a **Direction (optional)** if the centre line should not run along the longest side.
-3. Drag the round point on the ring to set how tight the bend is. The dialog shows the bend radius.
-4. Drag the square point around the ring to choose which way the body bends.
-5. Drag the centre point to choose which part of the body stays in place.
-6. If needed, drag the point on the neutral plane to choose which layer keeps its length.
-7. Click **OK**.
+2. Pick a **Direction** if the bend should not run along the longest side.
+3. The body is bent by 10 degrees to begin with. Drag the point on the end of the line to change that.
+4. To bend it another way, or to choose which part stays in place, click the neutral plane and use the
+   gizmo.
+5. Click **OK**.
 
 ### Use an axis you already have
 
@@ -172,9 +180,9 @@ angles in degrees.
 |---|---|---|---|
 | **Bodies** | Both | None | The bodies to deform. Several bodies are deformed together, as if they were one. |
 | **Mode** | – | Interactive | How the axis is set. See [The two modes](#the-two-modes). |
-| **Direction (optional)** | Interactive | Longest side | The direction of the axis (Twist, Taper) or of the centre line (Bend). Only the direction of the pick counts, not its position. |
+| **Direction** | Interactive | Longest side | The direction of the axis (Twist, Taper), or the way along the body that is bent (Bend). Only the direction of the pick counts, not its position. The field names the default, for example *Default (longest: Z)*. |
 | **Axis** (pick) | Explicit | None | The axis to twist, taper or bend around. |
-| **Tolerance** | Both | 0.005 mm | How closely the result must match the ideal shape. A larger value is easier to calculate. In Twist and Taper it is in the **Advanced** section. |
+| **Tolerance** | Both | 0.005 mm | How closely the result must match the ideal shape. A larger value is easier to calculate. It is in the **Advanced** section, except in Bend's Explicit mode. |
 
 If no direction is picked, the longest side is chosen when you click OK. It stays the same afterwards,
 even if another side becomes the longest.
@@ -246,19 +254,32 @@ You can use `sin`, `cos`, `tan`, `exp`, `ln`, `log`, `sqrt`, `sinh`, `cosh`, `ta
 
 | Parameter | Mode | Default | What it does |
 |---|---|---|---|
-| **Bend position** | Interactive | 0 mm | The place along the centre line where the body stays put. 0 is the middle of the body. |
-| **Axis distance** | Interactive | The body's length | How far the bend axis is from the centre line. A smaller distance gives a tighter bend. |
-| **Neutral plane offset** | Interactive | 0 mm | How far the neutral plane is from the centre line. Positive values move it towards the axis. |
-| **Turn** | Interactive | 0 deg | The side the axis is on, as an angle around the centre line. This sets the direction of the bend. |
+| **Set bend by** | Interactive | Angle | **Angle** or **Radius**. With Radius, the view also shows the circle that the plane is bent around, with the bend axis in its centre. |
+| **Bend angle** | Interactive | 10 deg | How far one end of the body is turned from the other. 0 is flat. A negative angle bends the other way. A full turn (360) is not possible, 355 is. |
+| **Bend radius** | Interactive | – | Instead of the angle, if **Set bend by** is Radius. A negative radius bends the other way. |
 | **Neutral plane** (pick) | Explicit | None | The plane that keeps its length. |
 
-**Bend radius** is shown for information. It is the distance between the axis and the neutral plane, so in
-Interactive mode it is Axis distance minus Neutral plane offset.
+Below it, the dialog shows the other measure for information: the radius for an angle, and the angle for
+a radius. Switching between them keeps the shape.
+
+The choice matters when the body gets longer later. With an angle, it bends more gently and its ends
+keep their directions. With a radius, it is bent further round.
+
+**The Neutral plane section (Interactive only)**
+
+It works like the [Axis section](#twist-and-taper) of Twist and Taper. Its title changes to **Neutral
+plane (moved)** when the plane has been moved or tilted.
+
+| Parameter | Default | What it does |
+|---|---|---|
+| **Plane offset X**, **Y**, **Z** | 0 mm | Moves the plane's origin away from the middle of the body. Along the body, this chooses the part that stays in place. Out of the plane, it chooses the layer that keeps its length. |
+| **Plane tilt about X**, **Y**, **Z** | 0 deg | Turns the plane around its origin. About the length of the body, this chooses the way it bends. Within the plane, it gives a bend at a slant, like a curled ribbon. |
+| **Reset plane** | – | Sets all six values back to zero. |
+
+To begin with, the plane faces the direction in which the body is thinnest, so a strip bends the easy
+way.
 
 The whole body is bent, from end to end. Bend has no insets and no Ease menus.
-
-If you leave Axis distance empty, the field shows *the bodies' length* and that length is used. Clicking
-OK stores it as a fixed number, so it does not change when the body gets longer later.
 
 ## Curve/Lattice Deform
 
@@ -414,9 +435,9 @@ Good to know:
 The exact shape could not be calculated closely enough. Set a larger **Tolerance**, for example 0.02 mm.
 If that is not enough, try 0.05 mm. Detailed bodies and strong deformations need this more often.
 
-**"The axis must lie beyond the neutral plane: make the axis distance greater than the plane's offset"**
-In Bend, the axis is on or behind the neutral plane, so there is no radius to bend around. Increase
-**Axis distance** or reduce **Neutral plane offset**.
+**"Enter a bend angle or a radius other than 0"**
+In Bend, a field is empty or cannot be read, or the radius is 0. For a flat body, set the bend by angle
+and enter 0.
 
 **"the start and end insets leave nothing of the bodies' … mm"**
 Together, the insets are as long as the body or longer. Reduce **Start inset** or **End inset**.
@@ -429,7 +450,7 @@ Pick an **Axis**. For Bend, also pick a **Neutral plane**.
 
 **The bent body runs into itself**
 A long body with a small bend radius can bend all the way round and overlap itself. The tool does not
-clean this up. Increase **Axis distance**. A body closes to a full circle when its length is about 6.3
+clean this up. Reduce **Bend angle**, or increase the radius. A body closes to a full circle when its length is about 6.3
 times the bend radius.
 
 **A sketch cannot be placed on a deformed face**

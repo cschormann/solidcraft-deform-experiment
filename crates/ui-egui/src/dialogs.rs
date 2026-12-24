@@ -6057,7 +6057,8 @@ fn pick_text(
         tr!("dialog.select").to_owned()
     };
     let selected_text = text.strip_prefix("↖ ").unwrap_or(&text);
-    let prompt = if filled { selected_text } else { empty_field_prompt(d, inp).unwrap_or(selected_text) };
+    let default = if filled { None } else { crate::dialogs_deform_body::direction_prompt(s, d, inp) };
+    let prompt = if filled { selected_text } else { default.as_deref().or_else(|| empty_field_prompt(d, inp)).unwrap_or(selected_text) };
     let input_hint =
         || inp.tip.map_or_else(|| format!("{} (click to pick into this input)", hint(inp)), |id| solidcraft_ui_text::tr_by_id(id).to_string());
     let help = if let Some(reference) = stored_reference {

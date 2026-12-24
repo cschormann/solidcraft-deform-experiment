@@ -63,7 +63,7 @@ fn each_mode_keeps_its_own_values() {
     let mut d = dialog(&h, "body.taper", vec![vec![body("Bar")]]);
     let k = bend(&mut d);
     (k.start, k.end, k.scale, k.tolerance) = ("5 mm".into(), "8 mm".into(), "0.7".into(), "0.02 mm".into());
-    k.place = ["4 mm", "0 mm", "3 mm", "10 deg", "0 deg"].map(Into::into);
+    k.place = ["4 mm", "0 mm", "3 mm", "10 deg", "0 deg", "0 deg"].map(Into::into);
     d.inputs[1].items = vec![axis("Z")];
     d.inputs[2].items = vec![axis("X")];
     let interactive = params(&h, &d);
@@ -99,7 +99,7 @@ fn a_placed_axis_reopens_and_keeps_its_place() {
     assert!(params(&h, &d)["range"].get("placement").is_none());
     let k = bend(&mut d);
     k.angle = "20 deg".into();
-    k.place = ["S".into(), "2 mm".into(), "5 mm".into(), "10 deg".into(), String::new()];
+    k.place = ["S".into(), "2 mm".into(), "5 mm".into(), "10 deg".into(), String::new(), "0 deg".into()];
     let sent = json!({"offset_1": "S", "offset_2": "2 mm", "offset_3": "5 mm", "tilt_1": "10 deg", "tilt_2": "0 deg"});
     assert_eq!(params(&h, &d)["range"]["placement"], sent);
     let line = |h: &Harness, d: &Dialog| {
@@ -204,24 +204,30 @@ fn same_bend(a: &crate::dialogs_deform_body::BendFrame, b: &crate::dialogs_defor
     near(a.towards - b.towards) && near(a.axis.cross(b.axis)) && (a.radius - b.radius).abs() < 1e-5 && near((a.origin - b.origin).cross(a.axis))
 }
 
-/// Interactive Bend: the bar's longest side (Z) is the centre line through its middle, the axis
-/// its length (40) from it. The command keeps the ring's values, Edit Feature opens on them, and
-/// the ring follows the bar when it grows.
+/// Interactive Bend: bent a little to begin with, along the bar's longest side (Z) through its middle and
+/// facing X. The command keeps the plane's values, Edit Feature opens on them, and the plane follows
+/// the bar when it grows.
 #[test]
-fn bend_runs_from_the_ring_and_follows_the_body() {
+fn bend_runs_on_its_plane_and_follows_the_body() {
     let mut h = bar();
     let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
     let p = params(&h, &d);
-    assert_eq!(p["ring"], json!({"direction": "Z", "position": "0 mm", "distance": "40 mm", "offset": "0 mm", "turn": "0 deg"}));
+    assert_eq!(
+        p["plane"],
+        json!({"direction": "Z", "facing": "first", "angle": "10 deg", "offset_1": "0 mm", "offset_2": "0 mm", "offset_3": "0 mm",
+            "tilt_1": "0 deg", "tilt_2": "0 deg", "tilt_3": "0 deg"})
+    );
     assert!(p.get("axis").is_none() && p.get("neutral").is_none(), "{p}");
     let k = bend(&mut d);
-    (k.position, k.distance, k.offset, k.turn) = ("5 mm".into(), "60 mm".into(), "4 mm".into(), "90 deg".into());
-    // Turned a quarter from X the axis is at +Y; the plane is 4 mm towards it.
+    let place = ["0 mm", "4 mm", "5 mm", "0 deg", "0 deg", "90 deg"].map(String::from);
+    (k.bend, k.place) = ("60 deg".into(), place.clone());
+    // Turned a quarter about Z the plane faces +Y.
     let f = frame_of(&h, &d);
-    assert!((f.origin - cad_values::Vec3::new(0.0, 4.0, 25.0)).length() < 1e-9 && (f.radius - 56.0).abs() < 1e-9, "{f:?}");
+    let radius = 40.0 / 60f64.to_radians();
+    assert!((f.origin - cad_values::Vec3::new(0.0, 4.0, 25.0)).length() < 1e-9 && (f.radius - radius).abs() < 1e-9, "{f:?}");
+    assert!((f.towards - cad_values::Vec3::Y).length() < 1e-9, "{f:?}");
     dialogs::run_dialog(&mut h.app, &d).expect("bend runs");
     let id = h.app.session.doc.features.iter().find(|f| matches!(f.kind, FeatureKind::BendBody { .. })).unwrap().id;
-    // The bar grows to 60: the bend stays 5 mm above its middle, now z 35, where nothing moves.
     let old = h.app.session.doc.features[0].id;
     h.app
         .run(
@@ -233,8 +239,44 @@ fn bend_runs_from_the_ring_and_follows_the_body() {
     h.app.run("timeline.rollback", json!({"feature": id})).ok();
     let again = dialogs::for_feature(&h.app, id, None).expect("bend reopens");
     let Kind::DeformBody(k) = &again.kind else { panic!("deform dialog") };
-    assert_eq!((k.position.as_str(), k.distance.as_str(), k.offset.as_str(), k.turn.as_str()), ("5 mm", "60 mm", "4 mm", "90 deg"));
+    assert_eq!((k.bend.as_str(), &k.place, k.facing, k.by_radius), ("60 deg", &place, Some(false), false));
     assert_eq!(again.inputs[1].items, vec![axis("Z")]);
+}
+
+/// A bend saved with a ring, as test builds made it, opens as the plane that bends the same: on each
+/// side of the bar, and along each of its directions.
+#[test]
+fn a_bend_saved_with_a_ring_opens_as_a_plane() {
+    use solidcraft_engine::geom::prelude::*;
+    for along in ["X", "Y", "Z"] {
+        for turn in ["0 deg", "90 deg", "-90 deg", "30 deg"] {
+            let mut h = bar();
+            let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")], vec![axis(along)]]);
+            bend(&mut d).bend = "10 deg".into();
+            dialogs::run_dialog(&mut h.app, &d).expect("bend runs");
+            let f = std::sync::Arc::make_mut(&mut h.app.session.doc).features.last_mut().unwrap();
+            let id = f.id;
+            let FeatureKind::BendBody { ring, placed, .. } = &mut f.kind else { panic!("a bend") };
+            *placed = None;
+            *ring = Some(serde_json::from_value(json!({"position": "5 mm", "distance": "60 mm", "offset": "4 mm", "turn": turn})).unwrap());
+            // Before the bend: the plane is placed on the straight bar.
+            h.app.run("timeline.step_back", json!({})).unwrap();
+            let frame = frame_of(&h, &dialogs::for_feature(&h.app, id, None).expect("bend reopens"));
+            let u = match along {
+                "X" => cad_values::Vec3::X,
+                "Y" => cad_values::Vec3::Y,
+                _ => cad_values::Vec3::Z,
+            };
+            let b = (cad_values::Vec3::new(-10.0, -10.0, 0.0), cad_values::Vec3::new(10.0, 10.0, 40.0));
+            let radians = turn.trim_end_matches(" deg").parse::<f64>().unwrap().to_radians();
+            let ring = solidcraft_engine::doc::bend_ring(b, u, 5.0, 60.0, 4.0, radians).unwrap();
+            assert!(
+                (frame.origin - ring.neutral).length() < 1e-5 && (frame.towards - ring.towards).length() < 1e-5,
+                "{along} {turn}: {frame:?} {ring:?}"
+            );
+            assert!((frame.radius - 56.0).abs() < 1e-5, "{along} {turn}: {frame:?}");
+        }
+    }
 }
 
 /// Explicit Bend takes the axis and neutral plane picked, as references, and reopens on them.
@@ -265,23 +307,23 @@ fn an_explicit_bend_takes_its_picks_and_reopens_on_them() {
     assert!(same_bend(&f, &frame_of(&h, &again)));
 }
 
-/// Bend's ring and its picked axis and plane are each kept while the other mode is shown.
+/// Bend's plane and its picked axis and plane are each kept while the other mode is shown.
 #[test]
-fn a_bend_keeps_its_ring_and_its_picks_apart() {
+fn a_bend_keeps_its_plane_and_its_picks_apart() {
     use crate::dialogs_deform_body::{BendMode, switch_mode};
     let mut h = bar();
     h.app.run("construct.axis.two_points", json!({"a": {"point": [-45, 0, 12]}, "b": {"point": [-45, 10, 12]}, "name": "Pin"})).unwrap();
     let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
     let k = bend(&mut d);
-    (k.position, k.distance, k.offset, k.turn) = ("5 mm".into(), "60 mm".into(), "4 mm".into(), "30 deg".into());
-    let ring = params(&h, &d);
+    (k.bend, k.place[2], k.place[5]) = ("40 deg".into(), "5 mm".into(), "30 deg".into());
+    let set = params(&h, &d);
     switch_mode(&mut d, BendMode::Explicit);
     assert!(dialogs::apply_commands(&h.app, &d).is_err(), "nothing picked");
     d.inputs[1].items = vec![axis("Pin")];
     d.inputs[2].items = vec![Sel::Plane { name: "YZ".into(), feature: None }];
     let picked = params(&h, &d);
     switch_mode(&mut d, BendMode::Interactive);
-    assert_eq!(params(&h, &d), ring);
+    assert_eq!(params(&h, &d), set);
     switch_mode(&mut d, BendMode::Explicit);
     assert_eq!(params(&h, &d), picked);
 }
@@ -366,30 +408,38 @@ fn fast_matches_kernel(h: &mut Harness, d: &Dialog, map: &impl crate::deform_pre
     assert!(near(lo, m.bbox.min) && near(hi, m.bbox.max), "{lo:?} {hi:?} against {:?}", m.bbox);
 }
 
+/// Bent by angle and by radius, either way, moved and turned about all three directions.
 #[test]
 fn the_fast_bend_preview_matches_the_kernel() {
-    let mut h = bar();
-    let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
-    let k = bend(&mut d);
-    (k.position, k.distance, k.offset, k.turn) = ("-10 mm".into(), "64 mm".into(), "4 mm".into(), "30 deg".into());
-    let frame = frame_of(&h, &d);
-    fast_matches_kernel(&mut h, &d, &frame, 2e-3);
+    for (by_radius, amount, place) in [
+        (true, "60 mm", ["0 mm", "4 mm", "-10 mm", "0 deg", "0 deg", "30 deg"]),
+        (false, "-50 deg", ["2 mm", "0 mm", "0 mm", "0 deg", "0 deg", "0 deg"]),
+        (false, "35 deg", ["0 mm", "3 mm", "6 mm", "20 deg", "-15 deg", "40 deg"]),
+    ] {
+        let mut h = bar();
+        let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
+        let k = bend(&mut d);
+        (k.by_radius, k.radius, k.bend, k.place) = (by_radius, amount.into(), amount.into(), place.map(Into::into));
+        let frame = frame_of(&h, &d);
+        // The flats between the slices lie outside the hollow side: up to 0.25 % here.
+        fast_matches_kernel(&mut h, &d, &frame, 4e-3);
+    }
 }
 
 /// Over part of the bar, eased or by a formula, both ways across and as a wedge, and about an axis
 /// moved to the bar's side and tilted.
 #[test]
 fn the_fast_twist_and_taper_previews_match_the_kernel() {
-    let straight = ["0 mm", "0 mm", "0 mm", "0 deg", "0 deg"];
-    let cases: [(&str, &str, [usize; 2], &str, Option<&str>, [&str; 5]); 8] = [
+    let straight = ["0 mm", "0 mm", "0 mm", "0 deg", "0 deg", "0 deg"];
+    let cases: [(&str, &str, [usize; 2], &str, Option<&str>, [&str; 6]); 8] = [
         ("body.twist", "70 deg", [0, 0], "", None, straight),
         ("body.twist", "-50 deg", [1, 2], "", None, straight),
         ("body.taper", "0.5", [0, 0], "", None, straight),
         ("body.taper", "1.6", [1, 1], "", Some("Y"), straight),
         ("body.taper", "0.6", [0, 0], "u^2", None, straight),
-        ("body.twist", "40 deg", [0, 0], "", None, ["10 mm", "0 mm", "4 mm", "10 deg", "-15 deg"]),
-        ("body.taper", "0.7", [0, 0], "", None, ["10 mm", "-3 mm", "-20 mm", "20 deg", "0 deg"]),
-        ("body.taper", "0.7", [0, 0], "", Some("Y"), ["0 mm", "0 mm", "0 mm", "20 deg", "5 deg"]),
+        ("body.twist", "40 deg", [0, 0], "", None, ["10 mm", "0 mm", "4 mm", "10 deg", "-15 deg", "0 deg"]),
+        ("body.taper", "0.7", [0, 0], "", None, ["10 mm", "-3 mm", "-20 mm", "20 deg", "0 deg", "0 deg"]),
+        ("body.taper", "0.7", [0, 0], "", Some("Y"), ["0 mm", "0 mm", "0 mm", "20 deg", "5 deg", "0 deg"]),
     ];
     for (command, amount, ends, formula, wedge, place) in cases {
         let mut h = bar();
@@ -423,7 +473,7 @@ fn a_bend_shows_at_once_and_a_refused_one_stays_shown() {
     let set = |h: &mut Harness, radius: &str| {
         let d = h.app.dialog.as_mut().expect("the dialog");
         let Kind::DeformBody(k) = &mut d.kind else { panic!("deform dialog") };
-        k.distance = radius.into();
+        (k.by_radius, k.radius) = (true, radius.into());
     };
     let settle = |h: &mut Harness| {
         for _ in 0..40 {
@@ -474,7 +524,7 @@ fn the_axis_gizmo_goes_at_a_click_elsewhere_and_the_axis_resets() {
         let k = bend(d);
         (k.placing, k.place.clone())
     };
-    let unplaced = ["0 mm", "0 mm", "0 mm", "0 deg", "0 deg"].map(String::from);
+    let unplaced = ["0 mm", "0 mm", "0 mm", "0 deg", "0 deg", "0 deg"].map(String::from);
     let on_axis = json!({"click": {"world": [0, 0, 8]}});
     // Beside the gizmo, whose upright arrow lies over the near edge.
     let on_body = json!({"click": {"world": [10, 8, 36]}});
@@ -504,7 +554,7 @@ fn the_axis_gizmo_goes_at_a_click_elsewhere_and_the_axis_resets() {
     run(&mut h, empty);
     run(&mut h, json!({"widget": "Axis"}));
     assert!(state(&mut h).0);
-    bend(h.app.dialog.as_mut().unwrap()).place = ["4 mm", "0 mm", "3 mm", "10 deg", "0 deg"].map(Into::into);
+    bend(h.app.dialog.as_mut().unwrap()).place = ["4 mm", "0 mm", "3 mm", "10 deg", "0 deg", "0 deg"].map(Into::into);
     h.frames(2);
     run(&mut h, json!({"widget": "Axis offset X"}));
     assert!(state(&mut h).0, "the axis's own fields keep it");
@@ -555,14 +605,13 @@ fn an_axis_stored_as_numbers_shows_in_its_box_and_can_be_cleared() {
 #[test]
 fn the_handles_keep_clear_of_each_other_in_the_standard_views() {
     use solidcraft_viewport::StandardView;
-    // What may meet: dots along the axis seen from its end, and the ring's turn dot seen edge-on.
+    // What may meet: dots along the axis seen from its end.
     let meet = |view: StandardView, a: &str, b: &str| match view {
         StandardView::Top => [a, b].iter().all(|n| ["deform:start", "deform:end"].contains(n)),
-        StandardView::Right => [a, b].iter().all(|n| ["deform:turn", "deform:position"].contains(n)),
         _ => false,
     };
     for (command, names) in [
-        ("body.bend", vec!["deform:position", "deform:distance", "deform:turn", "deform:offset"]),
+        ("body.bend", vec!["deform:bend", "deform:radius"]),
         ("body.twist", vec!["deform:start", "deform:end", "deform:angle"]),
         ("body.taper", vec!["deform:start", "deform:end", "deform:scale"]),
     ] {
@@ -573,6 +622,8 @@ fn the_handles_keep_clear_of_each_other_in_the_standard_views() {
             for view in [StandardView::Top, StandardView::Front, StandardView::Right] {
                 let mut h = bar();
                 h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")], vec![], if wedge { vec![axis("X")] } else { vec![] }]));
+                let k = bend(h.app.dialog.as_mut().unwrap());
+                (k.by_radius, k.radius) = (true, "40 mm".into());
                 h.app.cam.set_view(view);
                 h.app.cam.fit(&solidcraft_engine::render::view_bounds(&solidcraft_engine::product_scene::extract(&h.app.session).unwrap().bounds));
                 h.app.cam.distance *= 2.0;
@@ -589,12 +640,10 @@ fn the_handles_keep_clear_of_each_other_in_the_standard_views() {
     }
 }
 
-/// Bend's distance and Taper's one-way size follow a drag of their slanted dots.
+/// Taper's size follows a drag of its slanted dot, both ways across and one.
 #[test]
 fn the_slanted_dots_follow_their_drag() {
-    for (command, name, wedge) in
-        [("body.bend", "deform:distance", None), ("body.taper", "deform:scale", None), ("body.taper", "deform:scale", Some("X"))]
-    {
+    for (command, name, wedge) in [("body.taper", "deform:scale", None), ("body.taper", "deform:scale", Some("X"))] {
         let mut h = bar();
         h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")], vec![], wedge.map(axis).into_iter().collect()]));
         h.app.cam.set_view(solidcraft_viewport::StandardView::Top);
@@ -669,4 +718,96 @@ fn cmd_frees_a_dots_drag_and_keeps_the_preview() {
     h.step(&json!({"key": "Z", "cmd": true})).unwrap();
     h.frames(3);
     assert_eq!(bend(h.app.dialog.as_mut().expect("the dialog stays open")).angle, "90 deg");
+}
+
+/// Bend's dot follows the pointer along its arc: straight out of the plane near flat, past a half
+/// turn when dragged round, and the other way below the plane. It stops before the axis reaches the
+/// material, and a drag back to the plane is flat again. The plane's gizmo opens on a click on the
+/// plane, and a click beside it puts it away.
+#[test]
+fn a_bend_is_dragged_round_and_its_plane_is_clicked() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"corner": [-50, -10, -1], "length": 100, "width": 20, "height": 2, "body_name": "Strip"})).unwrap();
+    h.app.dialog = Some(dialog(&h, "body.bend", vec![vec![body("Strip")]]));
+    h.app.cam.set_view(solidcraft_viewport::StandardView::Front);
+    h.app.cam.fit(&solidcraft_engine::render::view_bounds(&solidcraft_engine::product_scene::extract(&h.app.session).unwrap().bounds));
+    h.app.cam.distance *= 2.5;
+    h.frames(4);
+    let angle = |h: &mut Harness| bend(h.app.dialog.as_mut().unwrap()).bend.trim_end_matches(" deg").parse::<f64>().unwrap();
+    let drag = |h: &mut Harness, to: [f64; 3]| {
+        let from = h.at(&json!({"handle": "deform:bend"})).unwrap();
+        let to = h.at(&json!({"world": to})).unwrap();
+        h.step(&json!({"drag": [from, to]})).unwrap();
+        h.frames(3);
+    };
+    assert_eq!(angle(&mut h), 10.0);
+    // A quarter turn at each end puts it at (r, r), with r = 100 / pi: on the 45 degree line.
+    drag(&mut h, [40.0, 0.0, 40.0]);
+    assert_eq!(angle(&mut h), 180.0);
+    drag(&mut h, [40.0, 0.0, -40.0]);
+    assert_eq!(angle(&mut h), -180.0);
+    drag(&mut h, [30.0, 0.0, 0.0]);
+    assert_eq!(angle(&mut h), 0.0);
+    drag(&mut h, [-3.0, 0.0, 40.0]);
+    assert_eq!(angle(&mut h), 355.0);
+    drag(&mut h, [50.0, 0.0, 0.0]);
+    assert_eq!(angle(&mut h), 0.0);
+    let placing = |h: &mut Harness| bend(h.app.dialog.as_mut().unwrap()).placing;
+    h.app.cam.set_view(solidcraft_viewport::StandardView::Top);
+    h.frames(4);
+    for on in [true, false] {
+        h.step(&json!({"click": {"world": [-40, 5, 0]}})).unwrap();
+        h.frames(2);
+        assert_eq!(placing(&mut h), on);
+        assert_eq!(h.app.dialog.as_ref().unwrap().inputs[0].items, vec![body("Strip")], "the body stays picked");
+    }
+}
+
+/// A ring turned with the plane sets the tilts that give the plane turned about its own direction,
+/// near the ones before, also past a quarter turn about the second.
+#[test]
+fn a_ring_turns_the_plane_about_its_own_direction() {
+    use cad_geom::det::DetMath as _;
+    use solidcraft_engine::doc::plane_turned;
+    use solidcraft_engine::geom::prelude::*;
+    let u = cad_values::Vec3::X;
+    for from in [[0.0; 3], [0.3, -0.4, 0.5], [0.2, std::f64::consts::FRAC_PI_2, 0.1], [1.0, 1.2, -2.0]] {
+        for axis in 0..3 {
+            let mut now = from;
+            for i in 1..=40 {
+                let angle = 0.1 * f64::from(i);
+                let to = crate::deform_handles::turned_by(from, axis, angle, now);
+                let (start, end) = (plane_turned(u, from), plane_turned(u, to));
+                let (about, side) = (start[axis], start[(axis + 1) % 3]);
+                let (sin, cos) = angle.det_sin_cos();
+                let want = side * cos + about.cross(side) * sin;
+                assert!((end[axis] - about).length() < 1e-9 && (end[(axis + 1) % 3] - want).length() < 1e-9, "{from:?} {axis} {angle}");
+                now = to;
+            }
+            if from == [0.0; 3] {
+                let mut alone = [0.0; 3];
+                alone[axis] = 4.0;
+                assert!(now.iter().zip(alone).all(|(a, b)| (a - b).abs() < 1e-9), "one ring from flat sets one tilt: {now:?}");
+            }
+        }
+    }
+}
+
+/// A direction picked for a turned plane or axis starts it straight along that direction, its point
+/// where it was; the Direction box names the side used while nothing is picked.
+#[test]
+fn a_picked_direction_starts_the_placement_afresh() {
+    for command in ["body.bend", "body.twist"] {
+        let mut h = bar();
+        h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")]]));
+        h.frames(4);
+        assert!(h.widget("Default (longest: Z)").is_some(), "{command}");
+        let d = h.app.dialog.as_mut().unwrap();
+        bend(d).place = ["1 mm", "2 mm", "3 mm", "10 deg", "20 deg", "0 deg"].map(Into::into);
+        d.inputs[1].items = vec![axis("X")];
+        h.frames(2);
+        // Along Z the offsets were by X, Y and Z; along X they are by Y, Z and X.
+        assert_eq!(bend(h.app.dialog.as_mut().unwrap()).place, ["2 mm", "3 mm", "1 mm", "0 deg", "0 deg", "0 deg"], "{command}");
+        assert!(h.widget("Default (longest: Z)").is_none(), "{command}");
+    }
 }

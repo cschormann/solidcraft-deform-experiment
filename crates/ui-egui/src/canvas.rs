@@ -945,7 +945,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj
     if crate::loft_handles::applies(&d) {
         crate::loft_handles::show(app, ui, painter, proj, &mut d);
     }
-    // Twist, Taper and Bend Body (deform fork): the range, angle, scale and Bend ring handles.
+    // Twist, Taper and Bend Body (deform fork): the handles of the range, angle, scale and bend.
     if crate::deform_handles::applies(&d) {
         crate::deform_handles::show(app, ui, painter, proj, &mut d);
     }

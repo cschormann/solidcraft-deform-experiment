@@ -6,20 +6,19 @@
 //! a click on the axis shows the move gizmo's arrows and rings where it passes the bodies' middle:
 //! they move the axis off the middle and tilt it ([`Placed`]).
 //!
-//! Bend, Interactive: the ring of [`crate::dialogs_deform_body::Ring`] round the centre line, with
-//! the bend axis drawn as its tangent and the neutral plane. The ring's centre dot moves the bend
-//! along the centre line (Bend position), a dot further round the ring moves the axis (Axis
-//! distance), the square dot where the axis touches the ring turns it (Turn), and the dot on the
-//! neutral plane's edge moves the plane towards the axis or away (Neutral plane offset). Each drag
-//! writes the dialog's field, as typing there does. Explicit: the picked axis and plane, drawn
-//! alone.
+//! Bend, Interactive: the neutral plane, faint, with its middle line bent as the bodies are. The dot
+//! on the line's end sets the bend: it runs along the arc that end takes, straight out of the plane
+//! to begin with, and the other way below it. A click on the plane shows the gizmo, which moves and
+//! turns the plane about its point, the one that stays put. Set by radius, the circle the plane is
+//! bent round shows too, with a dot on its centre. Explicit: the picked axis and plane with that
+//! circle, drawn alone. Each drag writes the dialog's field, as typing there does.
 //!
-//! The dots off the axis lie at a slant to it and to each other ([`DOT_TURN`], [`RING_DOT_TURN`]), so
+//! The dots off the axis lie at a slant to it and to each other ([`DOT_TURN`]), so
 //! that looking straight along X, Y or Z does not put one on top of another. Resting on a handle
 //! names its field for a moment ([`brief_tip`]).
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};
-use crate::dialogs_deform_body::{BendMode, DeformBody, Op, Placed, Range, Ring, explicit_ring, range, ring};
+use crate::dialogs_deform_body::{BendMode, BendView, DIRECTION, DeformBody, Op, Placed, Range, bend_view, degrees, range};
 use crate::ui_kit::BackingTooltipExt as _;
 use crate::viewport::Proj;
 use cad_geom::det::{self, DetMath};
@@ -35,7 +34,7 @@ pub(crate) fn applies(d: &Dialog) -> bool {
 /// Where each handle is in the model, by name.
 enum Shown {
     Range(Range, Vec<(&'static str, Vec3)>),
-    Ring(Ring, Vec<(&'static str, Vec3)>),
+    Bend(BendView, Vec<(&'static str, Vec3)>),
 }
 
 /// How far out from the axis the twist's angle dot sits, as a share of the bodies' reach.
@@ -45,13 +44,11 @@ const TWIST_RING: f64 = 1.3;
 /// sits: with the common angles the dot then lies clear of X, Y and Z.
 const DOT_TURN: f64 = 25.0 * std::f64::consts::PI / 180.0;
 
-/// How far round Bend's ring its distance dot sits from where the axis touches it.
-const RING_DOT_TURN: f64 = 35.0 * std::f64::consts::PI / 180.0;
+/// Drawn under Bend's line and arrows, which else are lost on the highlight of the picked body.
+const HALO: egui::Color32 = egui::Color32::from_rgba_premultiplied(170, 170, 170, 170);
 
-/// The way out from Bend's centre line to the distance dot.
-fn distance_way(r: &Ring) -> Vec3 {
-    r.e * RING_DOT_TURN.det_cos() + r.t * RING_DOT_TURN.det_sin()
-}
+/// The most a bend can turn (radians): the kernel refuses bodies that close on themselves.
+const FULL_TURN: f64 = 359.0 * std::f64::consts::PI / 180.0;
 
 /// Where Taper's size dot is dragged from, and by how much it moves out per unit of scale: along
 /// `e1` on the end ring. One-way, only `e1` scales, so the dot keeps its place along `e2`.
@@ -62,19 +59,15 @@ fn scale_way(g: &Range, end: Vec3, e2: Vec3) -> (Vec3, f64) {
 fn shown(app: &SolveApp, d: &Dialog) -> Option<Shown> {
     let Kind::DeformBody(k) = &d.kind else { return None };
     if k.op == Op::Bend {
-        if k.mode == BendMode::Explicit {
-            return Some(Shown::Ring(explicit_ring(app, &d.inputs, &d.extra)?, Vec::new()));
+        let v = bend_view(app, k, &d.inputs, &d.extra)?;
+        let mut grips = Vec::new();
+        if k.mode == BendMode::Interactive {
+            if let Some((towards, radius)) = v.at.axis_at().filter(|_| k.by_radius) {
+                grips.push(("deform:radius", v.at.origin + towards * radius));
+            }
+            grips.push(("deform:bend", v.bent(v.far_end())));
         }
-        let r = ring(app, k, &d.inputs, &d.extra)?;
-        // The last is on top: seen along the bend's radius the ring is edge-on, where the turn
-        // cannot be dragged but the position under it can.
-        let grips = vec![
-            ("deform:distance", r.centre + distance_way(&r) * r.distance),
-            ("deform:turn", r.touch()),
-            ("deform:offset", offset_grip(&r)),
-            ("deform:position", r.centre),
-        ];
-        return Some(Shown::Ring(r, grips));
+        return Some(Shown::Bend(v, grips));
     }
     let g = range(app, k, &d.inputs, &d.extra)?;
     let (e1, e2) = across(&g);
@@ -104,23 +97,40 @@ fn across(g: &Range) -> (Vec3, Vec3) {
             (e1, g.dir.cross(e1))
         }
         None => {
-            let (a, b) = crate::dialogs_deform_body::ring_across(g.dir);
+            let (a, b) = solidcraft_engine::doc::ring_across(g.dir);
             let (sin, cos) = DOT_TURN.det_sin_cos();
             (a * cos + b * sin, b * cos - a * sin)
         }
     }
 }
 
-/// Where the neutral plane's dot sits: on the plane's edge along the bend axis, on the side away
-/// from the ring's distance dot, and up from the centre line's dot (down where the plane ends).
-fn offset_grip(r: &Ring) -> Vec3 {
-    let up = if (r.centre - r.base).dot(r.u) > 0.75 * r.span { -0.25 } else { 0.25 };
-    r.centre + r.u * (up * r.span) + r.e * r.offset - r.t * plane_half_width(r)
+/// How far the neutral plane is drawn past the bodies' box.
+fn plane_pad(v: &BendView) -> f64 {
+    0.12 * v.length().min(3.0 * (v.across.1 - v.across.0).max(1e-3))
 }
 
-/// How far the neutral plane is drawn out from the centre line.
-fn plane_half_width(r: &Ring) -> f64 {
-    r.reach * 1.15
+/// The neutral plane's corners as drawn: over the bodies' box and a little past it.
+fn plane_corners(v: &BendView) -> [Vec3; 4] {
+    let (pad, ((l0, l1), (w0, w1))) = (plane_pad(v), (v.at.ends, v.across));
+    [(l0 - pad, w0 - pad), (l1 + pad, w0 - pad), (l1 + pad, w1 + pad), (l0 - pad, w1 + pad)]
+        .map(|(s, w)| v.at.origin + v.at.along * s + v.at.axis * w)
+}
+
+/// Whether `p` is on the neutral plane as drawn.
+fn on_neutral(proj: &Proj, v: &BendView, p: Pos2) -> bool {
+    let corners = plane_corners(v).map(|c| proj.to_screen(c));
+    let [Some(a), Some(b), Some(c), Some(d)] = corners else { return false };
+    let sides = [(a, b), (b, c), (c, d), (d, a)].map(|(a, b)| {
+        let (side, to) = (b - a, p - a);
+        side.x * to.y - side.y * to.x
+    });
+    sides.iter().all(|s| *s >= 0.0) || sides.iter().all(|s| *s <= 0.0)
+}
+
+/// Whether a click on the plane is for its gizmo: not while the Direction box takes the picks, whose
+/// edges may lie behind it.
+fn plane_takes_clicks(d: &Dialog) -> bool {
+    d.inputs.get(d.active).is_none_or(|i| i.label != DIRECTION)
 }
 
 use solidcraft_engine::doc::expr::Kind as ValueKind;
@@ -135,57 +145,111 @@ pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, d: &Dialog, p: Pos2) -> 
     on_dot || on_gizmo
 }
 
-/// Whether `p` is on one of the dots, and whether it is on the axis's gizmo.
+fn is_bend(d: &Dialog) -> bool {
+    matches!(&d.kind, Kind::DeformBody(k) if k.op == Op::Bend)
+}
+
+/// Whether `p` is on one of the dots, and whether it is on the gizmo.
 fn under(app: &SolveApp, proj: &Proj, d: &Dialog, p: Pos2) -> (bool, bool) {
-    let (grips, on_gizmo) = match shown(app, d) {
-        Some(Shown::Range(g, mut grips)) => {
-            let placing = matches!(&d.kind, Kind::DeformBody(k) if k.placing);
-            if let Some(at) = g.placed.as_ref().filter(|_| placing) {
-                clear_of_gizmo(proj, at, &mut grips);
-            }
-            let on = g
-                .placed
-                .as_ref()
-                .filter(|_| placing)
-                .is_some_and(|at| place_triads(at, at.tilt[0]).iter().any(|t| crate::gizmo::contains_pointer(proj, t, p)));
-            (grips, on)
-        }
-        Some(Shown::Ring(_, grips)) => (grips, false),
+    let placing = matches!(&d.kind, Kind::DeformBody(k) if k.placing);
+    let (placed, mut grips) = match shown(app, d) {
+        Some(Shown::Range(g, grips)) => (g.placed, grips),
+        Some(Shown::Bend(v, grips)) => (v.placed, grips),
         None => return (false, false),
     };
+    let mut on_gizmo = false;
+    if let Some(at) = placed.filter(|_| placing) {
+        clear_of_gizmo(proj, &at, &mut grips);
+        on_gizmo = place_triads(&at, at.tilt, is_bend(d)).iter().any(|t| crate::gizmo::contains_pointer(proj, t, p));
+    }
     (grips.iter().any(|(_, w)| proj.to_screen(*w).is_some_and(|s| s.distance(p) < 11.0)), on_gizmo)
 }
 
-/// A click at `p` in the view: beside the axis's gizmo it puts that away. True where the click does
+/// Bend's plane where the gizmo can move it.
+fn shown_plane(app: &SolveApp, d: &Dialog) -> Option<BendView> {
+    match shown(app, d)? {
+        Shown::Bend(v, _) if v.placed.is_some() => Some(v),
+        _ => None,
+    }
+}
+
+/// A click at `p` in the view: on Bend's plane it shows the gizmo, and beside the gizmo it puts that
+/// away. True where the click does
 /// nothing else, so it does not take the body out of the picks: while the gizmo is shown, and on a
 /// handle's dot.
 pub(crate) fn dismiss(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
     let Some(d) = app.dialog.as_ref().filter(|d| applies(d)) else { return false };
-    let shown = matches!(&d.kind, Kind::DeformBody(k) if k.placing && k.mode == BendMode::Interactive && k.op != Op::Bend);
+    let shown = matches!(&d.kind, Kind::DeformBody(k) if k.placing && k.mode == BendMode::Interactive);
     let (on_dot, on_gizmo) = under(app, proj, d, p);
+    let open = !shown && !on_dot && plane_takes_clicks(d) && matches!(shown_plane(app, d), Some(v) if on_neutral(proj, &v, p));
     if let Some(Kind::DeformBody(k)) = app.dialog.as_mut().map(|d| &mut d.kind) {
-        k.placing = shown && on_gizmo && !on_dot;
+        k.placing = open || (shown && on_gizmo && !on_dot);
     }
-    shown || on_dot
+    shown || on_dot || open
 }
 
-/// The two gizmos on a placed axis: the arrows that move the point it tilts about, and the rings that tilt it, the second
-/// turned with the first's angle `first` so that each ring adds to its own tilt.
-fn place_triads(at: &Placed, first: f64) -> [crate::gizmo::Triad; 2] {
+/// Which of the placement's directions (the two across and its own) each arrow and ring of the gizmo
+/// is, so that along X, Y or Z the red one is X, the green one Y and the blue one Z.
+fn gizmo_order(at: &Placed) -> [usize; 3] {
+    let u = at.across[2];
+    if u.x.abs() > 0.9 {
+        [2, 0, 1]
+    } else if u.y.abs() > 0.9 {
+        [1, 2, 0]
+    } else {
+        [0, 1, 2]
+    }
+}
+
+/// The two gizmos on a placed axis or plane: the arrows that move the point it tilts about, along the
+/// bodies, and the rings that tilt it from `tilt`. An axis has two, the second turned with the first's
+/// angle so that each adds to its own tilt. A plane has three, which turn with it ([`turned_by`]).
+fn place_triads(at: &Placed, tilt: [f64; 3], plane: bool) -> [crate::gizmo::Triad; 2] {
     let [a, b, u] = at.across;
     let center = at.middle + a * at.offset[0] + b * at.offset[1] + u * at.offset[2];
-    let (sin, cos) = first.det_sin_cos();
-    // A turn about the axis itself changes nothing, so it has no ring.
-    let rings = [true, true, false];
-    let triad = |translate: bool, frame: [Vec3; 3]| crate::gizmo::Triad { center, translate, rotate: !translate, frame, axes: [true; 3], rings };
-    [triad(true, [a, b, u]), triad(false, [a, b * cos + u * sin, u * cos - b * sin])]
+    let order = gizmo_order(at);
+    let triad = |translate: bool, frame: [Vec3; 3]| {
+        // A turn about the axis itself changes nothing, so it has no ring.
+        let rings = order.map(|i| i < 2 || plane);
+        let frame = order.map(|i| frame.get(i).copied().unwrap_or(u));
+        crate::gizmo::Triad { center, translate, rotate: !translate, frame, axes: [true; 3], rings }
+    };
+    let (sin, cos) = tilt[0].det_sin_cos();
+    let turned = if plane { solidcraft_engine::doc::plane_turned(u, tilt) } else { [a, b * cos + u * sin, u * cos - b * sin] };
+    [triad(true, [a, b, u]), triad(false, turned)]
+}
+
+/// The tilts of a plane tilted by `from` and then turned by `angle` (radians) about its own
+/// direction `axis`. Two sets of tilts give the same plane: the nearer to `now` of them.
+pub(crate) fn turned_by(from: [f64; 3], axis: usize, angle: f64, now: [f64; 3]) -> [f64; 3] {
+    use crate::gizmo::{mul, rotation};
+    use std::f64::consts::{PI, TAU};
+    let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z];
+    let about = |i: usize, a: f64| rotation([x, y, z].get(i).copied().unwrap_or(z), a);
+    let [t1, t2, t3] = from;
+    let [r0, r1, r2] = mul(&mul(&mul(&about(0, t1), &about(1, t2)), &about(2, t3)), &about(axis, angle));
+    // `r = X(t1) Y(t2) Z(t3)`.
+    let s2 = r0[2].clamp(-1.0, 1.0);
+    let c2 = det::hypot(r0[0], r0[1]);
+    let first = if c2 > 1e-9 {
+        [det::atan2(-r1[2], r2[2]), det::atan2(s2, c2), det::atan2(-r0[1], r0[0])]
+    } else {
+        // Tilted a quarter about the second, the first and the third turn about one line: the first stays.
+        let sum = det::atan2(r1[0], r1[1]);
+        [now[0], det::atan2(s2, c2), if s2 > 0.0 { sum - now[0] } else { sum + now[0] }]
+    };
+    let second = [first[0] + PI, PI - first[1], first[2] + PI];
+    let near = |t: [f64; 3]| -> [f64; 3] { std::array::from_fn(|i| t[i] + ((now[i] - t[i]) / TAU).round() * TAU) };
+    let far = |t: &[f64; 3]| -> f64 { t.iter().zip(now).map(|(a, b)| (a - b).abs()).sum() };
+    let (first, second) = (near(first), near(second));
+    if far(&second) < far(&first) - 1e-9 { second } else { first }
 }
 
 /// Leaves out the dots under the gizmo's centre ball, which would take its drags: with the axis's
 /// point at an end of the bodies, the range's dot there lies exactly on it. They are back once the
 /// gizmo goes.
 fn clear_of_gizmo(proj: &Proj, at: &Placed, grips: &mut Vec<(&'static str, Vec3)>) {
-    let Some(ball) = proj.to_screen(place_triads(at, 0.0)[0].center) else { return };
+    let Some(ball) = proj.to_screen(place_triads(at, [0.0; 3], false)[0].center) else { return };
     grips.retain(|(_, w)| proj.to_screen(*w).is_none_or(|s| s.distance(ball) > 14.0));
 }
 
@@ -212,7 +276,7 @@ fn axis_click(ui: &egui::Ui, proj: &Proj, g: &Range) -> (bool, bool) {
     (over, clicked)
 }
 
-/// The gizmo that moves and tilts the axis; its drag writes the offsets and tilts. A press on one
+/// The gizmo that moves and tilts the axis or plane; its drag writes the offsets and tilts. A press on one
 /// of `grips` goes to that dot.
 #[allow(clippy::too_many_arguments)]
 fn place_handles(
@@ -229,7 +293,8 @@ fn place_handles(
     let [move_id, tilt_id, from_id] = ["move", "tilt", "from"].map(|n| egui::Id::unique(("sc_deform_place", n)));
     // The values the drag set out from.
     let from: Option<Placed> = ui.data(|d| d.get_temp(from_id));
-    let [arrows, rings] = place_triads(at, from.unwrap_or(*at).tilt[0]);
+    let bend = k.op == Op::Bend;
+    let [arrows, rings] = place_triads(at, from.unwrap_or(*at).tilt, bend);
     let press = ui.input(|i| if i.pointer.primary_down() { i.pointer.press_origin() } else { i.pointer.hover_pos() });
     let on_grip = press.is_some_and(|p| grips.iter().any(|(_, w)| proj.to_screen(*w).is_some_and(|s| s.distance(p) < 9.0)));
     let on_arrows = press.is_some_and(|p| crate::gizmo::contains_pointer(proj, &arrows, p));
@@ -243,7 +308,7 @@ fn place_handles(
         let on = ui
             .input(|i| i.pointer.hover_pos().filter(|_| !i.pointer.any_down()))
             .filter(|_| r.as_ref().is_some_and(|r| r.hovered()) && !on_grip && (key == "move" || !on_arrows));
-        let text = on.and_then(|p| crate::gizmo::handle_at(proj, triad, p)).and_then(|h| gizmo_label(app, at, h));
+        let text = on.and_then(|p| crate::gizmo::handle_at(proj, triad, p)).and_then(|h| gizmo_label(app, at, h, bend));
         brief_tip(ui, r.as_ref(), key, text);
     }
     let Some(drag) = moved.or(tilt) else {
@@ -258,7 +323,9 @@ fn place_handles(
             d.insert_temp(from_id, from);
         }
     });
-    let [o1, o2, o3, t1, t2] = &mut k.place;
+    let [o1, o2, o3, t1, t2, t3] = &mut k.place;
+    let order = gizmo_order(at);
+    let own = |axis: usize| order.get(axis).copied().unwrap_or(axis);
     match drag.change {
         crate::gizmo::Change::Translate(by) => {
             // Within a few pixels of the middle or a side of the bodies, exactly there.
@@ -277,8 +344,19 @@ fn place_handles(
                 };
             }
         }
+        crate::gizmo::Change::Rotate { axis, angle } if bend => {
+            // In steps of the turn itself: the tilts it comes to need not be round.
+            let step = 5f64.to_radians();
+            let angle = if crate::tool_modifiers::manipulator_free() { angle } else { (angle / step).round() * step };
+            let to = turned_by(from.tilt, own(axis), angle, at.tilt);
+            for ((text, to), now) in [t1, t2, t3].into_iter().zip(to).zip(at.tilt) {
+                if (to - now).abs() > 1e-7 {
+                    *text = degrees(to);
+                }
+            }
+        }
         crate::gizmo::Change::Rotate { axis, angle } => {
-            let (text, start) = if axis == 0 { (t1, from.tilt[0]) } else { (t2, from.tilt[1]) };
+            let (text, start) = if own(axis) == 0 { (t1, from.tilt[0]) } else { (t2, from.tilt[1]) };
             *text = deg_text(start + angle);
         }
     }
@@ -330,20 +408,23 @@ fn dot_label(app: &SolveApp, name: &str) -> &'static str {
         "deform:end" => tr!(app, "ui.deform_body.end"),
         "deform:angle" => tr!(app, "ui.deform_body.angle"),
         "deform:scale" => tr!(app, "ui.deform_body.scale"),
-        "deform:position" => tr!(app, "ui.deform_body.position"),
-        "deform:distance" => tr!(app, "ui.deform_body.distance"),
-        "deform:turn" => tr!(app, "ui.deform_body.turn"),
-        _ => tr!(app, "ui.deform_body.offset"),
+        "deform:radius" => tr!(app, "ui.deform_body.radius"),
+        _ => tr!(app, "ui.deform_body.bend"),
     }
 }
 
-/// The dialog's name for what a handle of the axis's gizmo sets; the squares have none.
-fn gizmo_label(app: &SolveApp, at: &Placed, h: crate::gizmo::Handle) -> Option<String> {
+/// The dialog's name for what a handle of the gizmo sets; the squares have none, nor has a ring that
+/// has turned with the plane, which sets more than one tilt.
+fn gizmo_label(app: &SolveApp, at: &Placed, h: crate::gizmo::Handle, bend: bool) -> Option<String> {
+    use crate::dialogs_deform_body::{offset_name, place_names, tilt_name};
     use crate::gizmo::Handle;
-    let names = crate::dialogs_deform_body::place_names(at.across[2]);
+    let all = place_names(at.across[2]);
+    let names = gizmo_order(at).map(|i| all.get(i).copied().unwrap_or_default());
     match h {
-        Handle::Axis(i) => names.get(i).map(|n| tr!(app, "ui.deform_body.axis_offset", axis = *n)),
-        Handle::Ring(i) => names.get(i).map(|n| tr!(app, "ui.deform_body.axis_tilt", axis = *n)),
+        Handle::Axis(i) => names.get(i).map(|n| offset_name(app, bend, n)),
+        Handle::Ring(_) if bend && at.tilt != [0.0; 3] => None,
+        Handle::Ring(i) => names.get(i).map(|n| tilt_name(app, bend, n)),
+        Handle::Ball if bend => Some(tr!(app, "ui.deform_body.plane_origin").to_string()),
         Handle::Ball => Some(tr!(app, "ui.deform_body.axis_origin").to_string()),
         Handle::Plane(_) => None,
     }
@@ -351,7 +432,7 @@ fn gizmo_label(app: &SolveApp, at: &Placed, h: crate::gizmo::Handle) -> Option<S
 
 /// A dot handle at `at`: drawn, published for scenarios, and while pressed `Some`, with the pointer
 /// once that has moved.
-fn grip(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, name: &'static str, at: Vec3, square: bool) -> Option<Option<Pos2>> {
+fn grip(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, name: &'static str, at: Vec3) -> Option<Option<Pos2>> {
     let t = Tokens::get();
     let s = proj.to_screen(at)?;
     crate::scenario::publish_handle(name, s);
@@ -361,17 +442,7 @@ fn grip(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
     brief_tip(ui, Some(&r), name, resting.then(|| dot_label(app, name).to_string()));
     let col = if hot { t.accent } else { t.manipulator };
     let size = if hot { 6.5 } else { 5.0 };
-    if square {
-        painter.rect(
-            egui::Rect::from_center_size(s, vec2(size * 2.0, size * 2.0)),
-            2.0,
-            col,
-            Stroke::new(1.5, egui::Color32::WHITE),
-            egui::StrokeKind::Middle,
-        );
-    } else {
-        painter.circle(s, size, col, Stroke::new(1.5, egui::Color32::WHITE));
-    }
+    painter.circle(s, size, col, Stroke::new(1.5, egui::Color32::WHITE));
     if hot {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
@@ -417,6 +488,7 @@ pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, p
     let thin = Stroke::new(1.2, t.manipulator);
     let step = crate::canvas::snap_step(app.cam.half_height(), crate::canvas::grid_draw_context(app, proj));
     let len = |v: f64| crate::canvas::format_len_drag(&app.session.doc, v, step, 2);
+    let (clicks, bodies) = (plane_takes_clicks(d), crate::dialogs_deform_body::picked_bodies(&d.inputs));
     let Kind::DeformBody(k) = &mut d.kind else { return };
     match shown {
         Shown::Range(g, mut grips) => {
@@ -425,7 +497,12 @@ pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, p
             }
             range_handles(app, ui, painter, proj, k, &g, &grips, thin, step, &len);
         }
-        Shown::Ring(r, grips) => ring_handles(app, ui, painter, proj, k, &r, &grips, thin, &len),
+        Shown::Bend(v, mut grips) => {
+            if let Some(at) = v.placed.as_ref().filter(|_| k.placing) {
+                clear_of_gizmo(proj, at, &mut grips);
+            }
+            bend_handles(app, ui, painter, proj, k, &v, &grips, (thin, clicks, &bodies), step, &len);
+        }
     }
 }
 
@@ -488,7 +565,7 @@ fn range_handles(
         }
     }
     for (name, w) in grips {
-        let Some(p) = grip(app, ui, painter, proj, name, *w, false) else { continue };
+        let Some(p) = grip(app, ui, painter, proj, name, *w) else { continue };
         // On to another handle: done with the axis.
         k.placing = false;
         let Some(p) = p else { continue };
@@ -532,65 +609,160 @@ fn settled(v: f64, near: f64) -> f64 {
     if v.abs() < near { 0.0 } else { v }
 }
 
+/// How far the picked bodies reach from the point `o` in the direction `way`, as they are shown.
+fn reach_to(app: &SolveApp, bodies: &[String], o: Vec3, way: Vec3) -> f64 {
+    let state = app.session.model.state();
+    let mut far = 0.0_f64;
+    for body in bodies.iter().filter_map(|name| state.body(name)) {
+        far = body.mesh().positions.iter().fold(far, |far, p| far.max((*p - o).dot(way)));
+    }
+    far
+}
+
+/// The most the bodies can be turned the way of `sign`: short of closing on themselves, and of the
+/// axis meeting the material on its side of the plane.
+fn most_turn(app: &SolveApp, bodies: &[String], v: &BendView, sign: f64) -> f64 {
+    let inside = reach_to(app, bodies, v.at.origin, v.at.normal * sign);
+    if inside > 1e-9 { FULL_TURN.min(0.98 * v.length() / inside) } else { FULL_TURN }
+}
+
+/// The turn a drag to `q` asks for. The line from the plane's point to its bent end lies at half that
+/// end's turn, wherever the end is.
+fn turn_at(v: &BendView, q: Vec3) -> f64 {
+    let end = v.far_end();
+    let share = end.abs() / v.length();
+    let now = 0.5 * v.at.angle() * share;
+    2.0 * angle_near(q, v.at.origin, v.at.along * end.signum(), v.at.normal, now) / share.max(1e-6)
+}
+
+/// The bend circle: the plane lies along it, `radius` from the axis.
+fn bend_circle(painter: &egui::Painter, proj: &Proj, v: &BendView, towards: Vec3, radius: f64, stroke: Stroke) {
+    let centre = v.at.origin + towards * radius;
+    // Closer together near the plane, where a large circle is seen.
+    let at = |i: i32| {
+        let f = f64::from(i) / 64.0;
+        let (sin, cos) = (std::f64::consts::PI * f * f * f).det_sin_cos();
+        proj.to_screen(centre + (v.at.along * sin - towards * cos) * radius)
+    };
+    for i in -64..64 {
+        if let (Some(a), Some(b)) = (at(i), at(i + 1)) {
+            painter.line_segment([a, b], stroke);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn ring_handles(
+fn bend_handles(
     app: &SolveApp,
     ui: &mut egui::Ui,
     painter: &egui::Painter,
     proj: &Proj,
     k: &mut DeformBody,
-    r: &Ring,
+    v: &BendView,
     grips: &[(&'static str, Vec3)],
-    thin: Stroke,
+    (thin, clicks, bodies): (Stroke, bool, &[String]),
+    step: f64,
     len: &dyn Fn(f64) -> String,
 ) {
     let t = Tokens::get();
-    let pad = 0.15 * r.span;
-    // The neutral plane, along the centre line and the bend axis: the layer that keeps its length.
-    // Drawn over the bodies' length and across their reach, faint, so the bend shows
-    // through it.
-    let c0 = r.base + r.e * r.offset;
-    let w = plane_half_width(r);
-    let quad = polyline(proj, [(-pad, -w), (r.span + pad, -w), (r.span + pad, w), (-pad, w)].into_iter().map(|(a, b)| c0 + r.u * a + r.t * b));
+    let on_dot = |p: Pos2| grips.iter().any(|(_, w)| proj.to_screen(*w).is_some_and(|s| s.distance(p) < 11.0));
+    let over = clicks
+        && v.placed.is_some()
+        && !k.placing
+        && ui
+            .input(|i| i.pointer.hover_pos().filter(|_| !i.pointer.any_down()))
+            .is_some_and(|p| ui.rect_contains_pointer(proj.rect) && on_neutral(proj, v, p) && !on_dot(p));
+    // The neutral plane, the layer that keeps its length, as it lies before the bend: faint, so the
+    // bodies show through it.
+    let quad = polyline(proj, plane_corners(v).into_iter());
     if quad.len() == 4 {
-        let fill = egui::Color32::from_rgba_unmultiplied(t.accent.r(), t.accent.g(), t.accent.b(), 40);
+        let fill = egui::Color32::from_rgba_unmultiplied(t.accent.r(), t.accent.g(), t.accent.b(), if over || k.placing { 70 } else { 35 });
         painter.add(Shape::convex_polygon(quad.clone(), fill, Stroke::NONE));
         let mut edge = quad;
         edge.push(edge[0]);
         dashed(painter, &edge, Stroke::new(1.0, t.accent));
     }
-    dashed(painter, &polyline(proj, [r.base - r.u * pad, r.base + r.u * (r.span + pad)].into_iter()), thin);
-    if !grips.is_empty() {
-        painter.add(Shape::line(circle(proj, r.centre, r.e1, r.e2, r.distance), Stroke::new(1.5, t.manipulator)));
+    if over {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    // The radius to the touching point, and the bend axis: the ring's tangent there.
-    painter.add(Shape::line(polyline(proj, [r.centre, r.touch()].into_iter()), thin));
-    let half = r.reach.max(r.distance) * 1.2;
-    painter.add(Shape::line(polyline(proj, [r.touch() - r.t * half, r.touch() + r.t * half].into_iter()), Stroke::new(2.5, t.accent)));
+    // The circle it is bent round, with the axis through its centre.
+    if let Some((towards, radius)) = v.at.axis_at().filter(|_| k.by_radius || k.mode == BendMode::Explicit) {
+        let centre = v.at.origin + towards * radius;
+        bend_circle(painter, proj, v, towards, radius, Stroke::new(1.5, t.manipulator));
+        dashed(painter, &polyline(proj, [v.at.origin, centre].into_iter()), thin);
+        let pad = plane_pad(v);
+        let axis = [centre + v.at.axis * (v.across.0 - pad), centre + v.at.axis * (v.across.1 + pad)];
+        painter.add(Shape::line(polyline(proj, axis.into_iter()), Stroke::new(2.5, t.accent)));
+    }
+    // The plane's middle line where the bend puts it.
+    let (lo, hi) = v.at.ends;
+    let line = polyline(proj, (0..=96).map(|i| v.bent(lo + (hi - lo) * f64::from(i) / 96.0)));
+    painter.add(Shape::line(line.clone(), Stroke::new(4.5, HALO)));
+    painter.add(Shape::line(line, Stroke::new(2.5, t.manipulator)));
+    if let Some(from) = v.placed.as_ref().filter(|_| k.placing) {
+        place_handles(app, ui, painter, proj, k, from, grips, step, len);
+    }
     for (name, w) in grips {
-        let Some(Some(p)) = grip(app, ui, painter, proj, name, *w, *name == "deform:turn") else { continue };
+        if *name == "deform:bend" {
+            bend_arrows(painter, proj, v, *w);
+        }
+        let Some(p) = grip(app, ui, painter, proj, name, *w) else { continue };
+        // On to another handle: done with the plane.
+        k.placing = false;
+        let Some(p) = p else { continue };
         match *name {
-            "deform:position" => {
-                if let Some(s) = crate::canvas::along(proj, p, r.middle, r.u) {
-                    k.position = len(settled(s.clamp(-1.5 * r.span, 1.5 * r.span), 0.01 * r.span));
+            "deform:bend" => {
+                // Seen edge-on the arc is a line, on which no turn can be read.
+                if proj.ray(p).1.dot(v.at.axis).abs() < 0.03 {
+                    continue;
+                }
+                let Some(q) = on_plane(proj, p, v.at.origin, v.at.axis) else { continue };
+                let turn = turn_at(v, q);
+                let most = most_turn(app, bodies, v, turn.signum());
+                let turn = stepped_turn(turn, most);
+                if !k.by_radius {
+                    k.bend = degrees(turn);
+                } else if turn.abs() > 1e-9 {
+                    k.radius = len(v.length() / turn);
                 }
             }
-            "deform:distance" => {
-                if let Some(s) = crate::canvas::along(proj, p, r.centre, distance_way(r)) {
-                    k.distance = len(s.max(r.offset + 1e-2 * r.span));
-                }
-            }
-            "deform:offset" => {
-                if let Some(s) = crate::canvas::along(proj, p, offset_grip(r) - r.e * r.offset, r.e) {
-                    k.offset = len(settled(s, 0.03 * r.reach).min(r.distance - 1e-2 * r.span));
-                }
-            }
-            "deform:turn" => {
-                if let Some(q) = on_plane(proj, p, r.centre, r.u) {
-                    k.turn = deg_text(angle_near(q, r.centre, r.e1, r.e2, r.turn));
+            "deform:radius" => {
+                if let Some(s) = crate::canvas::along(proj, p, v.at.origin, v.at.normal) {
+                    let least = v.length() / most_turn(app, bodies, v, s.signum());
+                    k.radius = len(s.signum() * s.abs().max(least));
                 }
             }
             _ => {}
         }
+    }
+}
+
+/// `turn` (radians) in steps of 5 degrees, or as it is while a drag is freed, and no more than `most`
+/// either way.
+fn stepped_turn(turn: f64, most: f64) -> f64 {
+    let step = if crate::tool_modifiers::manipulator_free() { 0.1f64 } else { 5.0 }.to_radians();
+    let n = (turn.abs() / step).round().min((most / step + 1e-9).floor());
+    n * step * turn.signum()
+}
+
+/// Two small arrows on the bend's dot, the two ways it can go: square to the bent line's end.
+fn bend_arrows(painter: &egui::Painter, proj: &Proj, v: &BendView, at: Vec3) {
+    let t = Tokens::get();
+    let (sin, cos) = (v.at.curvature * v.far_end()).det_sin_cos();
+    let way = v.at.normal * cos - v.at.along * sin;
+    let tip = 0.1 * v.length();
+    let (Some(p), Some(q)) = (proj.to_screen(at), proj.to_screen(at + way * tip)) else { return };
+    // Seen from straight above the plane they would point at the viewer.
+    let dir = q - p;
+    if dir.length() < 4.0 {
+        return;
+    }
+    let (u, stroke) = (dir.normalized(), Stroke::new(2.0, t.manipulator));
+    let n = vec2(-u.y, u.x);
+    for u in [u, -u] {
+        let (from, to) = (p + u * 9.0, p + u * 24.0);
+        painter.line_segment([from, to], Stroke::new(4.0, HALO));
+        painter.add(Shape::convex_polygon(vec![to + u * 6.0, to + n * 4.5, to - n * 4.5], t.manipulator, Stroke::new(1.0, HALO)));
+        painter.line_segment([from, to], stroke);
     }
 }

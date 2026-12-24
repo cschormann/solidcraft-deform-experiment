@@ -18,7 +18,7 @@ use serde_json::{Map, Value};
 use crate::{
     SolveApp,
     dialogs::Kind,
-    dialogs_deform_body::{BendFrame, DeformBody, Op, amount, bend_frame, picked_bodies, profile, range, ring_across},
+    dialogs_deform_body::{BendFrame, DeformBody, Op, amount, bend_frame, picked_bodies, profile, range},
     gpu::GpuScene,
     preview::{Built, Colors},
     selection::SelInput,
@@ -135,7 +135,7 @@ enum End {
 /// A twist or taper: from `origin` along `along` over `length`, the share `profile` gives of its
 /// `end` (with its rate); before and past that the body follows its ends rigidly. `across` and
 /// `side` are square to `along` and each other, right-handed in that order.
-struct AxisMap {
+pub(crate) struct AxisMap {
     origin: Vec3,
     along: Vec3,
     across: Vec3,
@@ -236,13 +236,13 @@ impl SliceMap for AxisMap {
 }
 
 /// The twist or taper the dialog's values make, if they make one.
-pub(crate) fn axis_map(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<impl SliceMap + use<>> {
+pub(crate) fn axis_map(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<AxisMap> {
     let g = range(app, k, inputs, extra)?;
     // The way a wedge scales must be square to the axis; the kernel's answer says so.
     if g.length <= 1e-9 || g.across.is_some_and(|w| w.dot(g.dir).abs() > 1e-6) {
         return None;
     }
-    let across = g.across.unwrap_or_else(|| ring_across(g.dir).0);
+    let across = g.across.unwrap_or_else(|| solidcraft_engine::doc::ring_across(g.dir).0);
     let end = amount(app, k)?;
     Some(AxisMap {
         origin: g.origin + g.dir * g.start,

@@ -179,6 +179,99 @@ pub fn bend_ring((min, max): (Vec3, Vec3), dir: Vec3, position: f64, distance: f
     })
 }
 
+/// A [`crate::BendPlane`] worked out on the bodies' box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BendPlaneAt {
+    /// The point of the plane that stays put.
+    pub origin: Vec3,
+    /// The plane's unit directions: along the part, square to the plane (the way a bend above zero
+    /// goes) and the bend axis's (`along` x `normal`).
+    pub along: Vec3,
+    pub normal: Vec3,
+    pub axis: Vec3,
+    /// Where the bodies' box starts and ends along the plane, from `origin`.
+    pub ends: (f64, f64),
+    /// The turn (radians) per mm along the plane; 0 bends nothing.
+    pub curvature: f64,
+}
+
+impl BendPlaneAt {
+    /// The turn (radians) from one end of the bodies to the other.
+    #[must_use]
+    pub fn angle(&self) -> f64 {
+        self.curvature * (self.ends.1 - self.ends.0)
+    }
+
+    /// The bend axis's side of the plane (unit) and its distance; `None` for a bend too slight to have one.
+    #[must_use]
+    pub fn axis_at(&self) -> Option<(Vec3, f64)> {
+        (self.angle().abs() > 1e-7).then(|| (self.normal * self.curvature.signum(), 1.0 / self.curvature.abs()))
+    }
+}
+
+/// The two directions across `u` and `u` itself ([`place_across`]) turned by `tilt` (radians) as a
+/// [`crate::BendPlane`] is: about `u` first, then the second, then the first, which is
+/// [`placed_axis`]'s order with the turn about the axis itself before it.
+#[must_use]
+pub fn plane_turned(u: Vec3, tilt: [f64; 3]) -> [Vec3; 3] {
+    let (a, b) = place_across(u);
+    let ((s1, c1), (s2, c2), (s3, c3)) = (tilt[0].det_sin_cos(), tilt[1].det_sin_cos(), tilt[2].det_sin_cos());
+    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|[x, y, z]| {
+        let (x, y) = (x * c3 - y * s3, x * s3 + y * c3);
+        let (x, z) = (x * c2 + z * s2, z * c2 - x * s2);
+        let (y, z) = (y * c1 - z * s1, y * s1 + z * c1);
+        a * x + b * y + u * z
+    })
+}
+
+/// The bend of a plane running along `dir` on the box `(min, max)`: `offset` (mm), `tilt` and the
+/// angle or radius of `amount` (radians or mm) as [`crate::BendPlane`] keeps them.
+///
+/// # Errors
+///
+/// No direction, a value that is not finite, or a radius of zero.
+pub fn bend_plane(
+    (min, max): (Vec3, Vec3),
+    dir: Vec3,
+    faces_second: bool,
+    offset: [f64; 3],
+    tilt: [f64; 3],
+    amount: (crate::expr::Kind, f64),
+) -> Result<BendPlaneAt> {
+    let l = dir.length();
+    if !(l.is_finite() && l > 1e-12) {
+        return Err(DocError::Invalid("Bend: the neutral plane needs a direction".into()));
+    }
+    if offset.iter().chain(&tilt).chain([&amount.1]).any(|v| !v.is_finite()) {
+        return Err(DocError::Invalid("Bend: the neutral plane's values must be finite".into()));
+    }
+    let u = dir * (1.0 / l);
+    let (a, b) = place_across(u);
+    let [first, second, along] = plane_turned(u, tilt);
+    let normal = if faces_second { second } else { first };
+    let origin = (min + max) * 0.5 + a * offset[0] + b * offset[1] + u * offset[2];
+    let ends = box_along((min, max), origin, along);
+    let length = ends.1 - ends.0;
+    let curvature = match amount {
+        (Kind::Length, r) if r.abs() > 1e-6 => 1.0 / r,
+        (Kind::Length, _) => return Err(DocError::Invalid("Bend: the radius must not be zero".into())),
+        (_, angle) if length > 1e-9 => angle / length,
+        _ => return Err(DocError::Invalid("Bend: the bodies have no length along the neutral plane".into())),
+    };
+    Ok(BendPlaneAt { origin, along, normal, axis: along.cross(normal), ends, curvature })
+}
+
+/// Whether a box of `size` is thinnest along the second of the two directions across `u`
+/// ([`place_across`]): the way a [`crate::BendPlane`] left without one faces. As thin both ways, the
+/// one nearer Z.
+#[must_use]
+pub fn thinnest_is_second(size: Vec3, u: Vec3) -> bool {
+    let (a, b) = place_across(u);
+    let thick = |d: Vec3| (size.x * d.x).abs() + (size.y * d.y).abs() + (size.z * d.z).abs();
+    let (first, second) = (thick(a), thick(b));
+    if (first - second).abs() <= 1e-9 * first.max(second) { b.z.abs() > a.z.abs() + 1e-9 } else { second < first }
+}
+
 /// The side a ring left without a direction runs along: the box's longest, Z before Y before X.
 #[must_use]
 pub fn longest_side(size: Vec3) -> &'static str {
@@ -1568,7 +1661,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             stays_a_surface(st, *stays_surface);
             Ok(())
         }
-        FeatureKind::BendBody { bodies, axis, neutral, tolerance, ring } => {
+        FeatureKind::BendBody { bodies, axis, neutral, tolerance, ring, placed } => {
             let tol = val(vals, tolerance, Kind::Length)?;
             if !(tol.is_finite() && tol > 0.0) {
                 return Err(DocError::Invalid("Bend: the tolerance must be above zero".into()));
@@ -1576,7 +1669,24 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             if bodies.is_empty() {
                 return Err(DocError::Invalid("Bend: no bodies to bend".into()));
             }
-            let (axis_origin, axis_dir, neutral) = if let Some(ring) = ring {
+            let (axis_origin, axis_dir, neutral) = if let Some(plane) = placed {
+                let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
+                let (length, angle) = (|e| val(vals, e, Kind::Length), |e| val(vals, e, Kind::Angle));
+                let at = bend_plane(
+                    bend_ring_box(doc, st, f.component, &names)?,
+                    bend_axis(doc, vals, st, f.component, axis)?.1,
+                    plane.faces_second,
+                    [length(&plane.offset_1)?, length(&plane.offset_2)?, length(&plane.offset_3)?],
+                    [angle(&plane.tilt_1)?, angle(&plane.tilt_2)?, angle(&plane.tilt_3)?],
+                    match &plane.amount {
+                        crate::BendAmount::Angle { angle: e } => (Kind::Angle, angle(e)?),
+                        crate::BendAmount::Radius { radius } => (Kind::Length, length(radius)?),
+                    },
+                )?;
+                // Flat: the bodies stay as they are.
+                let Some((towards, radius)) = at.axis_at() else { return Ok(()) };
+                (at.origin + towards * radius, at.axis, (at.origin, towards, true))
+            } else if let Some(ring) = ring {
                 let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
                 let at = bend_ring(
                     bend_ring_box(doc, st, f.component, &names)?,

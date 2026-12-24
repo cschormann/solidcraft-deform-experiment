@@ -6,33 +6,61 @@ use serde::Deserialize;
 
 use super::types::{AngleExpr, BendNeutral, LengthExpr, RevolveAxis, StringList};
 
-/// A bend set round the bodies themselves: a centre line runs along `direction` through the middle
-/// of their box, worked out again whenever they change.
+/// A bend set by a neutral plane placed on the bodies themselves: through the middle of their box,
+/// moved and turned from there, and worked out again whenever they change.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
-pub struct BendRingParams {
-    /// The centre line's direction, as `axis` takes one (only its direction counts). Left out: the
-    /// longest side of the bodies' box as it is now, kept as X, Y or Z.
+pub struct BendPlaneParams {
+    /// The way the plane runs along the bodies, as `axis` takes one (only its direction counts).
+    /// Left out: the longest side of their box as it is now, kept as X, Y or Z.
     #[serde(default)]
     pub direction: Option<RevolveAxis>,
-    /// Where the body stays put, along the centre line from the bodies' middle (length, default 0).
+    /// Which of the two directions across `direction` the plane faces before it is turned; a bend
+    /// above zero goes that way. For a direction along X they are Y and Z, along Y they are Z and X,
+    /// along Z they are X and Y. Left out: the one the bodies are thinnest along.
     #[serde(default)]
-    pub position: Option<LengthExpr>,
-    /// The bend axis's distance from the centre line. Left out: the bodies' length along it now.
+    pub facing: Option<PlaneFacing>,
+    /// The turn from one end of the bodies to the other: 0 bends nothing, below zero bends the other
+    /// way, and a full turn is refused. Give this or `radius`.
     #[serde(default)]
-    pub distance: Option<LengthExpr>,
-    /// The neutral plane's distance from the centre line, towards the axis (length, default 0).
-    /// The bend radius is `distance` less this.
+    pub angle: Option<AngleExpr>,
+    /// Instead of `angle`: the plane's radius once bent; below zero bends the other way.
     #[serde(default)]
-    pub offset: Option<LengthExpr>,
-    /// Which side of the centre line the axis is on (angle round it, default 0).
+    pub radius: Option<LengthExpr>,
+    /// The point of the plane that stays put, from the bodies' middle: how far along the first
+    /// direction across (default 0).
     #[serde(default)]
-    pub turn: Option<AngleExpr>,
+    pub offset_1: Option<LengthExpr>,
+    /// How far along the second (default 0).
+    #[serde(default)]
+    pub offset_2: Option<LengthExpr>,
+    /// How far along `direction` (default 0).
+    #[serde(default)]
+    pub offset_3: Option<LengthExpr>,
+    /// The plane's turn about the first direction at that point, made last (default 0).
+    #[serde(default)]
+    pub tilt_1: Option<AngleExpr>,
+    /// Its turn about the second, made after `tilt_3` (default 0).
+    #[serde(default)]
+    pub tilt_2: Option<AngleExpr>,
+    /// Its turn about `direction`, made first (default 0).
+    #[serde(default)]
+    pub tilt_3: Option<AngleExpr>,
+}
+
+/// One of the two directions across a bend's own.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PlaneFacing {
+    /// The first of the two.
+    First,
+    /// The second.
+    Second,
 }
 
 /// Bend bodies round an axis line, keeping lengths on a neutral plane parallel to it. The radius
 /// is the axis's distance from the neutral plane, and the bend goes towards the axis. Give either
-/// `axis` and `neutral`, or `ring`.
+/// `axis` and `neutral`, or `plane`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct BendBodyParams {
@@ -49,9 +77,9 @@ pub struct BendBodyParams {
     /// or a line of a sketch (`{curve, sketch}`: the plane through it along the axis).
     #[serde(default)]
     pub neutral: Option<BendNeutral>,
-    /// The bend set round the bodies instead of by an axis and a plane.
+    /// The bend set by a plane on the bodies instead of by an axis and a neutral plane.
     #[serde(default)]
-    pub ring: Option<BendRingParams>,
+    pub plane: Option<BendPlaneParams>,
     /// Refitting tolerance (length, default `0.005 mm`).
     #[serde(default)]
     pub tolerance: Option<LengthExpr>,

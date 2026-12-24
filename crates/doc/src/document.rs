@@ -1184,6 +1184,10 @@ fn no_offset() -> Expr {
     Expr::from("0 mm")
 }
 
+fn no_tilt() -> Expr {
+    Expr::from("0 deg")
+}
+
 /// Where a twist's or taper's axis runs instead of straight through the middle of the bodies' box:
 /// through a point given from there, tilted about the two directions square to its own
 /// ([`crate::place_across`]), so it
@@ -1208,7 +1212,8 @@ pub struct AxisPlacement {
     pub tilt_2: Expr,
 }
 
-/// A bend set by a ring round the bodies instead of by an axis and a neutral plane
+/// A bend set by a ring round the bodies, as the dialog made it before [`BendPlane`]; designs saved
+/// with one go on working, and Edit Feature turns it into a plane
 /// ([`FeatureKind::BendBody`], whose `axis` then gives only the ring's direction): a centre line
 /// along that direction through the middle of the bodies' box, worked out from the bodies the bend
 /// takes on every evaluation, so the bend follows them. [`crate::bend_ring`] works out the bend.
@@ -1227,6 +1232,60 @@ pub struct BendRing {
     /// ([`crate::ring_across`]).
     #[walk(angle = "Turn")]
     pub turn: Expr,
+}
+
+/// A bend set by a neutral plane placed on the bodies ([`FeatureKind::BendBody`], whose `axis` then
+/// gives only the way the plane runs along them): through the middle of the bodies' box, moved and
+/// turned from there, and worked out from the bodies the bend takes on every evaluation, so it
+/// follows them. The point it is moved to stays put. [`crate::bend_plane`] works out the bend.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+pub struct BendPlane {
+    /// How far it bends.
+    pub amount: BendAmount,
+    /// Before it is turned the plane faces the second direction across `axis`
+    /// ([`crate::place_across`]), else the first. The bend goes towards the way it faces.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub faces_second: bool,
+    /// How far the plane's point lies from the bodies' middle along the first direction.
+    #[serde(default = "no_offset")]
+    #[walk(length = "Plane offset 1")]
+    pub offset_1: Expr,
+    /// How far along the second.
+    #[serde(default = "no_offset")]
+    #[walk(length = "Plane offset 2")]
+    pub offset_2: Expr,
+    /// How far along `axis`.
+    #[serde(default = "no_offset")]
+    #[walk(length = "Plane offset 3")]
+    pub offset_3: Expr,
+    /// Its turn about the first direction, made last.
+    #[serde(default = "no_tilt")]
+    #[walk(angle = "Plane tilt 1")]
+    pub tilt_1: Expr,
+    /// Its turn about the second, made after the third.
+    #[serde(default = "no_tilt")]
+    #[walk(angle = "Plane tilt 2")]
+    pub tilt_2: Expr,
+    /// Its turn about `axis`, made first.
+    #[serde(default = "no_tilt")]
+    #[walk(angle = "Plane tilt 3")]
+    pub tilt_3: Expr,
+}
+
+/// How far a [`BendPlane`] bends; below zero, the other way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum BendAmount {
+    /// The turn from one end of the bodies to the other, 0 for none: a longer body bends more gently.
+    Angle {
+        #[walk(angle = "Bend angle")]
+        angle: Expr,
+    },
+    /// The neutral plane's radius: a longer body bends further round.
+    Radius {
+        #[walk(length = "Bend radius")]
+        radius: Expr,
+    },
 }
 
 /// The surface whose lengths a bend keeps ([`FeatureKind::BendBody`]).
@@ -4591,6 +4650,9 @@ pub enum FeatureKind {
         /// The bend's ring; `axis` is then the ring's direction, and `neutral` is not used.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ring: Option<BendRing>,
+        /// The bend's plane on the bodies; `axis` is then the way it runs, and `neutral` is not used.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        placed: Option<BendPlane>,
     },
     /// Twist bodies about an axis (`body.twist`): from the point `start` along `axis` from the
     /// axis's own origin, each slice square to the axis turns about it by an angle growing to

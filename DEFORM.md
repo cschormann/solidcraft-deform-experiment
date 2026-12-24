@@ -120,15 +120,31 @@ Patterns in `crates/ui-egui/src` to follow for the handles:
   still for 200 ms, and takes its place. A bend the kernel refuses keeps the fast preview, with
   the reason in the dialog. It is only drawn in a component at the identity placement; elsewhere
   the exact preview comes alone.
-- **Interactive** (the default): a ring round the bodies, square to a centre line through their
-  middle along the picked direction, else their longest side (settled when the bend is made).
-  *Bend position* slides the bend along the centre line, *Axis distance* and *Neutral plane
-  offset* are measured from the centre line on the side *Turn* gives. Bend radius = axis distance
-  - offset. Moving the plane along the bend axis changes nothing, so there is no value for it.
-- The feature keeps these values (`BendBody::ring`), not the axis and plane they give, and works
-  them out from the incoming bodies' exact box at every rebuild (`bend_ring` in
-  `eval_surface.rs`), so the bend follows a body that changes.
+- **Interactive** (the default): Bend is set by its neutral plane, through the bodies' middle along
+  the picked direction, else their longest side, facing the way they are thinnest (both settled when
+  the bend is made). The amount is an *angle* from one end of the bodies' box along the plane to the
+  other: 0 is flat (the feature then leaves the bodies as they are) and below zero is the other way. A
+  new bend starts at 10°, so that the dot shows what it does. *Set bend by* makes it the *radius*
+  instead, which is what is stored then: the angle keeps the ends' directions when the bodies grow,
+  the radius keeps the curve.
+- The dot on the end of the plane's bent middle line follows the arc that end takes. The line from the
+  plane's point to that end always lies at half the end's turn, so the pointer's direction from there
+  gives the turn, past 180° too (`turn_at`). It stops at 355° (the kernel refuses a full turn) and
+  2 % short of where the axis would meet the material (`most_turn`).
+- By radius, and in Explicit, the view shows the circle the plane is bent round: the axis in its
+  centre, touching the plane at its point. That is jamnut's picture of a bend.
+- A click on the plane shows the move gizmo, now with three rings: the arrows stay along the bodies, the
+  rings turn with the plane. The three tilts are kept as turns about the bodies' directions
+  (`plane_turned`), worked out again from each ring drag (`turned_by`), so one ring can change more
+  than one. While the Direction box takes the picks, a click goes through the plane.
+- The feature keeps these values (`BendBody::placed`), not the axis and plane they give, and works
+  them out from the incoming bodies' exact box at every rebuild (`bend_plane` in `eval_surface.rs`),
+  so the bend follows a body that changes. Bends of earlier test builds kept a *ring* round the
+  bodies (`BendBody::ring`); they still work, and Edit Feature opens them as a plane by radius. That
+  reading can go before any of this is proposed upstream.
 - **Explicit**: the axis and the neutral plane are picked, and followed as references.
+- **Direction** (all three): the empty box names what is used, *Default (longest: Z)*. A direction picked
+  while the axis or plane is tilted takes the tilt away and keeps the point (`follow_direction`).
 - **Switching modes** (all three): each mode has its own values and picks while the dialog is open.
   Explicit starts from the defaults with nothing picked, and does nothing until it is; either mode
   comes back as it was left. The bodies and the tolerance are for both. OK stores the mode shown and
@@ -150,10 +166,9 @@ Twist and Taper work the same way:
   stays picked (`deform_handles::dismiss`). The offsets, tilts and *Reset axis* are in a foldout,
   *Axis*, closed to begin with and called *Axis (moved)* while any is set. Only a click on it opens
   or closes it, and that shows or hides the gizmo too. *Formula* and *Tolerance* are in *Advanced*.
-- The dots off the axis sit at a slant, so that in the standard views none hides another: Bend's
-  distance dot 35° round the ring from where the axis touches it, its neutral plane's dot a quarter of
-  the length up, Twist's angle measured from 25° off the first direction, Taper's size dot 25° round
-  its ring. Dots on the axis itself still meet when looking along it.
+- The dots off the axis sit at a slant, so that in the standard views none hides another: Twist's angle
+  is measured from 25° off the first direction, and Taper's size dot sits 25° round its ring. Dots on
+  the axis itself still meet when looking along it.
 - A handle under a resting pointer shows the name of its field for two seconds, by SolidCraft's own
   tooltip (`brief_tip`), as Loft's points and the placement handles have one.
 - Angles are dragged in 5° steps and Taper's size in steps of 0.05, free while the key that frees
@@ -310,14 +325,11 @@ Found by hand in the app (build `eab60f7c63`):
 
 Behaviour that may need cleaning up:
 
-- **Bend's Axis distance left empty** is stored on OK as the bodies' length at that moment, and does
-  not follow the body afterwards.
 - **Direction left empty** is stored on OK as the longest side at that moment. It was meant to adapt
   when another side becomes the longest.
 - **Undo in the dialog**: by the code, typing a value clears the list of drags and picks it can take
   back.
-- **Labels** that may confuse a new user: "Turn" (reads as the bend angle), "Axis distance" (does not
-  say it sets how tight the bend is), "Even (G0)" (means no easing), "Formula in u" (`u` is not
+- **Labels** that may confuse a new user: "Even (G0)" (means no easing), "Formula in u" (`u` is not
   explained).
 - **Inflate, inward corners**: at a reflex corner (an L, a square hole) the surface is pinched a little
   and lies up to about 0.1 mm off at the default tolerance. Seen when zoomed in.
@@ -337,6 +349,8 @@ Recorded, not started: feedback on what is there comes first.
 - **Easing sliders**: per end a slider from -100 % to +100 % in place of the G1 choice, with
   "Continuity G2" for the curvature one.
 - **Non-circular bend**.
+- **Start and end limits for Bend**, as handles on the plane's two ends: jamnut's `body.bend` has them
+  (`first_limit`, `second_limit`, with the kernel's pieces before, within and after).
 - **Snapping the axis's location to the body**: its edges, corners, planes and so on.
 - **Set insets to body size**.
 - **Arrows in place of the dots**, showing which way each handle is dragged, as Extrude and Fillet
