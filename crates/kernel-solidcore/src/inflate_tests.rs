@@ -66,7 +66,32 @@ fn every_outline_and_option_closes() {
             arc(r, r, r, 180.0),
         ],
     };
+    // Sides curving inwards to sharp tips (from a user's sketch), and tips sharper still.
+    let curve = |p: [[f64; 2]; 4]| {
+        let [p0, p1, p2, p3] = p.map(|q| v(q[0], q[1]));
+        Seg2::Cubic { p0, p1, p2, p3 }
+    };
+    let star = Loop2 {
+        segs: vec![
+            curve([[-20.5386, -13.0139], [-3.1519, -10.9653], [14.4548, -13.7571], [32.2815, -21.3893]]),
+            curve([[32.2815, -21.3893], [26.1937, -4.9971], [24.5959, 12.2115], [27.4882, 30.2365]]),
+            curve([[27.4882, 30.2365], [12.2038, 24.6104], [-3.6958, 22.2649], [-20.2104, 23.1999]]),
+            curve([[-20.2104, 23.1999], [-16.8063, 10.2040], [-16.9157, -1.8673], [-20.5386, -13.0139]]),
+        ],
+    };
+    let tips = [[30.0, 0.0], [0.0, 30.0], [-30.0, 0.0], [0.0, -30.0]];
+    let sharp = Loop2 {
+        segs: (0..4)
+            .map(|i| {
+                let (a, b): ([f64; 2], [f64; 2]) = (tips[i], tips[(i + 1) % 4]);
+                curve([a, [a[0] * 0.5, a[1] * 0.5], [b[0] * 0.5, b[1] * 0.5], b])
+            })
+            .collect(),
+    };
     let list = [
+        ("star", plain(star)),
+        ("sharp", plain(sharp)),
+        ("needle", plain(poly(&[[0.0, 0.0], [60.0, 0.0], [0.0, 12.0]]))),
         ("square", plain(poly(&[[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [0.0, 30.0]]))),
         ("cell", plain(poly(&[[0.0, 0.0], [22.0, -6.0], [38.0, 8.0], [30.0, 27.0], [9.0, 25.0], [-3.0, 12.0]]))),
         ("plate", plain(plate(10.0))),
@@ -84,6 +109,9 @@ fn every_outline_and_option_closes() {
         ("flat, round", InflateOptions { middle: 4.0, rounding: 1.0, both_sides: false, ..LENS }),
         ("flat, crisp back", InflateOptions { middle: 4.0, rounding: 0.5, both_sides: false, round_back: false, flip: true, ..LENS }),
         ("soft", InflateOptions { roundness: 1.0, ..LENS }),
+        ("flat top", InflateOptions { roundness: 0.3, ..LENS }),
+        ("coarse", InflateOptions { height: 7.0, middle: 5.0, rounding: 1.0, tolerance: 0.1, ..LENS }),
+        ("reported", InflateOptions { height: 7.0, middle: 5.0, rounding: 1.0, ..LENS }),
     ];
     // Each outline on its own thread.
     let bad: Vec<String> = std::thread::scope(|s| {

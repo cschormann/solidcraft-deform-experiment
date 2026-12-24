@@ -146,3 +146,28 @@ fn the_side_follows_the_slopes_too() {
         }
     }
 }
+
+/// Four sides curving inwards to sharp tips.
+fn star() -> Region2 {
+    let sides = [
+        [[-20.5386, -13.0139], [-3.1519, -10.9653], [14.4548, -13.7571], [32.2815, -21.3893]],
+        [[32.2815, -21.3893], [26.1937, -4.9971], [24.5959, 12.2115], [27.4882, 30.2365]],
+        [[27.4882, 30.2365], [12.2038, 24.6104], [-3.6958, 22.2649], [-20.2104, 23.1999]],
+        [[-20.2104, 23.1999], [-16.8063, 10.2040], [-16.9157, -1.8673], [-20.5386, -13.0139]],
+    ];
+    let segs = sides.map(|s| s.map(|p| v(p[0], p[1]))).map(|[p0, p1, p2, p3]| Seg2::Cubic { p0, p1, p2, p3 });
+    region(Loop2 { segs: segs.to_vec() }, vec![])
+}
+
+/// Upright edges curl back past sharp tips: the net is straightened there and the side stays as close.
+#[test]
+fn sharp_tips_leave_no_fold() {
+    let f = Field::solve(&star()).unwrap();
+    for spans in [24, 36, 54, 80] {
+        for (height, round) in [(7.0, 0.0), (7.0, 2.5), (0.0, 2.5)] {
+            let p = f.fit_with(&Shape { height, round, ..LENS }, f.max(), &Frame::PLANE, spans).unwrap();
+            assert!(!p.folded && p.folds().is_empty(), "{spans} {height} {round}");
+            assert!(p.off_edge < 0.02 && p.off < 0.2, "{spans} {height} {round}: {} {}", p.off_edge, p.off);
+        }
+    }
+}

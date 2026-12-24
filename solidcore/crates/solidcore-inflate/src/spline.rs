@@ -127,6 +127,7 @@ impl Grid {
 }
 
 /// Normal equations over a grid's functions: symmetric, a band below the diagonal.
+#[derive(Clone)]
 pub(crate) struct Normal {
     size: usize,
     wide: usize,
@@ -228,6 +229,21 @@ impl Normal {
         }
     }
 
+    /// Holds the control points `at` and those beside them along the same line straight, weighing `w`
+    /// of a point's full weight: where the net would fold ([`Patch::folds`]).
+    pub fn straighten(&mut self, at: &[Fold], w: f64) {
+        for f in at {
+            let step = if f.along_u { self.across } else { 1 };
+            let mid = f.i * self.across + f.j;
+            let row = [(mid - step, 1.0), (mid, -2.0), (mid + step, 1.0)];
+            for (i, x) in row {
+                for (j, y) in row {
+                    self.put(i, j, w * x * y);
+                }
+            }
+        }
+    }
+
     /// The solution for each right side, by Cholesky's factors.
     pub fn solve(mut self) -> Option<Vec<Vec<f64>>> {
         let (n, w) = (self.size, self.wide);
@@ -284,6 +300,30 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     sum.iter().sum::<f64>() + rest
 }
 
+/// A control point where the net turns back on itself, between its neighbours along `u` or `v`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Fold {
+    i: usize,
+    j: usize,
+    along_u: bool,
+}
+
+/// The cosine of the sharpest turn between two steps of the net. SMLib refuses a surface whose net
+/// turns by more than 170 degrees.
+const TURN: f64 = -0.95;
+
+/// Whether the net turns back at `b`, between `a` and `c`.
+fn turns(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> bool {
+    let (mut dot, mut x, mut y) = (0.0, 0.0, 0.0);
+    for ((a, b), c) in a.into_iter().zip(b).zip(c) {
+        let (d, e) = (b - a, c - b);
+        dot += d * e;
+        x += d * d;
+        y += e * e;
+    }
+    dot < TURN * (x * y).sqrt()
+}
+
 /// A cubic B-spline surface, in the plane's coordinates and the height above it.
 #[derive(Clone, Debug)]
 pub struct Patch {
@@ -298,13 +338,37 @@ pub struct Patch {
     pub off: f64,
     /// The same along the outline.
     pub off_edge: f64,
+    /// Its net still turns back on itself somewhere, so the kernel may refuse it.
+    pub folded: bool,
 }
 
 impl Patch {
     pub(crate) fn new(grid: Grid, c: &[Vec<f64>]) -> Patch {
         let [a, b] = grid.across();
         let points = (0..a).map(|i| (0..b).map(|j| std::array::from_fn(|k| c[k][i * b + j])).collect()).collect();
-        Patch { u_knots: grid.knots(0), v_knots: grid.knots(1), grid, points, off: 0.0, off_edge: 0.0 }
+        Patch { u_knots: grid.knots(0), v_knots: grid.knots(1), grid, points, off: 0.0, off_edge: 0.0, folded: false }
+    }
+
+    /// Where the net turns back on itself.
+    pub(crate) fn folds(&self) -> Vec<Fold> {
+        let mut out = Vec::new();
+        for (i, row) in self.points.iter().enumerate() {
+            for (k, w) in row.windows(3).enumerate() {
+                if matches!(w, [a, b, c] if turns(*a, *b, *c)) {
+                    out.push(Fold { i, j: k + 1, along_u: false });
+                }
+            }
+        }
+        for (k, w) in self.points.windows(3).enumerate() {
+            if let [a, b, c] = w {
+                for (j, ((a, b), c)) in a.iter().zip(b).zip(c).enumerate() {
+                    if turns(*a, *b, *c) {
+                        out.push(Fold { i: k + 1, j, along_u: true });
+                    }
+                }
+            }
+        }
+        out
     }
 
     #[must_use]

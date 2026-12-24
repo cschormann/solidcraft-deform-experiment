@@ -237,13 +237,13 @@ impl Field {
             }
             let made = self.fit_with(shape, max, frame, spans)?;
             let worst = made.off_edge.max(made.off);
-            if worst <= tolerance {
+            if worst <= tolerance && !made.folded {
                 return Ok(made);
             }
             want = f64::from(spans as u32) * (worst / tolerance).cbrt();
             // More spans help no further at a reflex corner's crease.
             stalled = if best.as_ref().is_some_and(|b| made.off_edge <= tolerance && made.off > b.off * 0.8) { stalled + 1 } else { 0 };
-            if best.as_ref().is_none_or(|b| made.off_edge + made.off < b.off_edge + b.off) {
+            if best.as_ref().is_none_or(|b| (made.folded, made.off_edge + made.off) < (b.folded, b.off_edge + b.off)) {
                 best = Some(made);
             }
             if stalled == 2 {
@@ -295,8 +295,21 @@ impl Field {
             edge.push((uv, [p.x, p.y, 0.0]));
         }
         n.smooth(&grid, 1e-7, 1e-3);
-        let coefficients = n.solve().ok_or(Refusal::Singular)?;
-        let mut patch = Patch::new(grid, &coefficients);
+        // Past an upright edge the surface curls back, which nobody sees but the kernel refuses where
+        // it folds: near sharp tips. There the net is held straight, ever more firmly.
+        let mut patch = Patch::new(grid.clone(), &n.clone().solve().ok_or(Refusal::Singular)?);
+        let mut folds = patch.folds();
+        let mut firm = 1e-2;
+        for _ in 0..UNFOLD {
+            if folds.is_empty() {
+                break;
+            }
+            n.straighten(&folds, firm);
+            firm *= 2.0;
+            patch = Patch::new(grid.clone(), &n.clone().solve().ok_or(Refusal::Singular)?);
+            folds = patch.folds();
+        }
+        patch.folded = !folds.is_empty();
         let off = |list: &[(Vec2, [f64; 3])]| list.iter().map(|(uv, s)| gap3(patch.at(*uv), *s)).fold(0.0, f64::max);
         let between: Vec<(Vec2, [f64; 3])> = self.outline.walk(gap / 2.7).into_iter().map(|p| (frame.of_plane(p), [p.x, p.y, 0.0])).collect();
         // Inside, all but the worst hundredth: a crease at a reflex corner is always rounded off.
@@ -342,6 +355,9 @@ impl Frame {
         self.u.length().max(self.v.length())
     }
 }
+
+/// How often a folded net is straightened and solved again.
+const UNFOLD: usize = 12;
 
 /// How much the fit follows the side's slopes next to its points: ripples show in its shading.
 const SLOPES: f64 = 1.0;
