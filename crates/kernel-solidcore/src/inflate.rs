@@ -255,26 +255,37 @@ impl Plan<'_> {
             parts.faces[back_face].0 = z;
             (parts, (0..r.faces.len()).map(|f| prism.history().and_then(|h| h.faces.get(f).cloned())).collect())
         } else {
-            let mut parts = Parts::of(r, &[(front_face, false), (front_face, true)])?;
+            // The cap faces the plane's way: a pillow going the other way needs it turned round.
+            let turned = !self.front.up;
+            let mut parts = Parts::of(r, &[(front_face, turned), (front_face, !turned)])?;
             parts.faces[0].0 = a;
             parts.faces[1].0 = z;
             (parts, vec![Some(end(true)), Some(end(false))])
         };
-        // An edge is as wide as the surfaces are off it.
+        // An edge is as wide as the surfaces are off it, with room. The kernel's check holds an edge
+        // to half its tolerance and a corner to a quarter of it.
         let mut widen = |face: usize, off: f64| {
             let edges: Vec<u32> = Parts::uses_of(&parts.faces[face].0).collect();
             for e in edges {
                 let edge = &mut parts.edges[e as usize];
-                edge.tolerance = edge.tolerance.max(1.5 * off + 1e-6);
+                edge.tolerance = edge.tolerance.max(2.5 * off + 1e-6);
                 for v in edge.vertices {
                     let v = &mut parts.vertices[v as usize];
-                    v.tolerance = v.tolerance.max(1.5 * off + 1e-6);
+                    v.tolerance = v.tolerance.max(5.0 * off + 1e-6);
                 }
             }
         };
         let (i, j) = if wall { (front_face, back_face) } else { (0, 1) };
         widen(i, off_a);
         widen(j, off_z);
+        // It refuses a tolerance a thousand times the body's: the body's own, and every smaller one,
+        // follows the widest.
+        let widest = parts.edges.iter().map(|e| e.tolerance).chain(parts.vertices.iter().map(|v| v.tolerance)).fold(0.0, f64::max);
+        let least = parts.tolerance.max(widest / 900.0);
+        parts.tolerance = least;
+        for t in parts.edges.iter_mut().map(|e| &mut e.tolerance).chain(parts.vertices.iter_mut().map(|v| &mut v.tolerance)) {
+            *t = t.max(least);
+        }
         let c = parts.canonical()?;
         let faces: Option<Vec<FaceProv>> = c.faces.iter().map(|p| provenance.get(*p).cloned().flatten()).collect();
         let body = Body::from_record(c.brep)?;

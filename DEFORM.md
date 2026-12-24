@@ -360,6 +360,17 @@ Behaviour that may need cleaning up:
   The window and the command start with a flat back on a face, which joins at every tolerance tried.
 - **Inflate, icon**: the button shows the placeholder; `inflate` is in the list of requested icons.
 
+- **Twisting or bending an inflated body with an inward corner** (an L) takes over a minute.
+
+Before a pull request, SolidCraft's repository checks (`cargo xtask ...`, run in its CI beside Clippy)
+still want, as of 0.71.0:
+
+- `app-geometry`: 44 places where our code outside the kernel computes geometry (mostly
+  `eval_surface.rs`, `deform_handles.rs`, `deform_preview.rs`, `inflate.rs`); it belongs in solidcore.
+- `assets`: attribution rows for the icons `body_bend`, `body_taper` and `body_twist`.
+- `icons`: artwork for the two buttons that still show a placeholder.
+- The French and other translations of our texts (two tests in `ui-egui` say which).
+
 ## Requested, for later
 
 Recorded, not started: feedback on what is there comes first.
