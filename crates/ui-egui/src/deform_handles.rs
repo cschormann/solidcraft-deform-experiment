@@ -103,6 +103,9 @@ fn shown(app: &SolveApp, proj: &Proj, d: &Dialog) -> Option<Shown> {
             let sc = value(app, &k.scale, ValueKind::Unitless).unwrap_or(1.0);
             let (from, per) = scale_way(&g, e, e2);
             grips.push(("deform:scale", from + e1 * (per * sc)));
+            // A picked end is not dragged.
+            let picked = k.limits;
+            grips.retain(|(name, _)| !(picked[0] && *name == "deform:start" || picked[1] && *name == "deform:end"));
         }
     }
     Some(Shown::Range(g, grips))
@@ -651,6 +654,14 @@ fn range_handles(
     let ways = cross_ways(proj, g);
     for s in [g.start, g.start + g.length] {
         cross_at(painter, proj, at(s), ways, range_arm(g), (3.5, Stroke::new(1.5, t.manipulator)));
+    }
+    // Nor is a taper's picked start or end: the same mark.
+    if k.op == Op::Taper {
+        for (s, _) in [g.start, g.start + g.length].into_iter().zip(k.limits).filter(|(_, on)| *on) {
+            if let Some(p) = proj.to_screen(at(s)) {
+                painter.circle(p, 3.5, egui::Color32::WHITE, Stroke::new(1.5, t.accent));
+            }
+        }
     }
     // A picked zero is not dragged: a plain mark on the axis.
     if let Some((_, zero, true)) = g.twist.and_then(|t| t.rate)

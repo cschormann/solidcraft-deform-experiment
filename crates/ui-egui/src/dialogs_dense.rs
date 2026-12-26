@@ -1009,6 +1009,10 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         for rows in crate::dialogs_shaft_spline::shown_picks(&d.inputs) {
             picks_range(host, d, &app.session, rows, PickLayout::Inline);
         }
+    } else if matches!(&d.kind, Kind::DeformBody(k) if k.op == crate::dialogs_deform_body::Op::Taper) {
+        // No modes: each value's own row says whether it is placed or picked.
+        d.taper_picks();
+        picks_range(host, d, &app.session, 0..1, PickLayout::Inline);
     } else if let Some(mode) = crate::dialogs_deform_body::deform_mode(d) {
         // Bodies, then the mode, then the picks it chooses.
         use crate::dialogs_deform_body::BendMode;

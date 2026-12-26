@@ -53,38 +53,108 @@ fn twist_and_taper_run_round_the_body_without_an_axis() {
     }
 }
 
-/// Each mode has its own values and picks while the dialog is open: Explicit starts from the
-/// defaults with no axis, and either comes back as it was left. Only the one shown is sent.
+/// Taper has no modes: its axis, its start and its end are each placed or picked by the buttons
+/// at the end of their rows, in any mix, and each comes back as it was left.
 #[test]
-fn each_mode_keeps_its_own_values() {
-    use crate::dialogs_deform_body::{BendMode, switch_mode};
+fn a_tapers_axis_start_and_end_are_each_placed_or_picked() {
     let mut h = bar();
-    h.app.run("construct.axis.two_points", json!({"a": {"point": [10, 10, 0]}, "b": {"point": [10, 0, 0]}, "name": "Pin"})).unwrap();
+    h.app.run("construct.axis.two_points", json!({"a": {"point": [10, 0, 0]}, "b": {"point": [10, 0, 10]}, "name": "Pin"})).unwrap();
+    h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 30, "name": "High"})).unwrap();
+    h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 10, "name": "Low"})).unwrap();
     let mut d = dialog(&h, "body.taper", vec![vec![body("Bar")]]);
     let k = bend(&mut d);
-    (k.start, k.end, k.scale, k.tolerance) = ("5 mm".into(), "8 mm".into(), "0.7".into(), "0.02 mm".into());
+    (k.start, k.end) = ("5 mm".into(), "8 mm".into());
     k.place = ["4 mm", "0 mm", "3 mm", "10 deg", "0 deg", "0 deg"].map(Into::into);
-    d.inputs[1].items = vec![axis("Z")];
-    d.inputs[2].items = vec![axis("X")];
-    let interactive = params(&h, &d);
+    let placed = params(&h, &d);
+    h.app.dialog = Some(d);
+    h.frames(4);
+    let press = |h: &mut Harness, row: &str, which: &str| {
+        let button = json!({"click": {"handle": format!("dialog:deform_{row}_from:{which}")}});
+        h.step(&button).unwrap_or_else(|e| panic!("{button}: {e}"));
+        h.frames(3);
+    };
+    let labels = |h: &Harness| h.app.dialog.as_ref().unwrap().inputs.iter().map(|i| i.label).collect::<Vec<_>>();
+    let set = |h: &mut Harness, label: &str, pick: Sel| {
+        h.app.dialog.as_mut().unwrap().inputs.iter_mut().find(|i| i.label == label).unwrap().items = vec![pick];
+        h.frames(2);
+    };
+    let sent = |h: &Harness| params(h, h.app.dialog.as_ref().unwrap());
+    let wedge = "Scale only along";
+    assert_eq!(labels(&h), ["Bodies", "Direction", wedge]);
+    assert!(h.at(&json!({"handle": "deform:end"})).is_ok());
 
-    switch_mode(&mut d, BendMode::Explicit);
-    assert_eq!(d.inputs.iter().map(|i| i.label).collect::<Vec<_>>(), ["Bodies", "Axis", "Scale only along (optional)"]);
-    assert!(d.inputs[1].items.is_empty() && d.inputs[2].items.is_empty());
-    assert!(dialogs::apply_commands(&h.app, &d).is_err(), "no axis picked, nothing to do");
-    d.inputs[1].items = vec![axis("Pin")];
-    let p = params(&h, &d);
-    assert_eq!((&p["axis"], &p["range"], &p["scale"]), (&json!("Pin"), &json!({"start": "0 mm", "end": "0 mm"}), &json!("0.5")));
-    assert!(p.get("direction").is_none_or(Value::is_null), "{p}");
-    assert_eq!((&p["bodies"], &p["tolerance"]), (&json!(["Bar"]), &json!("0.02 mm")), "both modes share these");
-    bend(&mut d).scale = "0.6".into();
-    let explicit = params(&h, &d);
+    // The end picked, the rest still placed: its handle goes, its box takes the next click.
+    press(&mut h, "end", "pick");
+    assert_eq!(labels(&h), ["Bodies", "Direction", wedge, "End at"]);
+    assert_eq!(h.app.dialog.as_ref().unwrap().active, 3);
+    assert!(h.at(&json!({"handle": "deform:end"})).is_err() && h.at(&json!({"handle": "deform:start"})).is_ok());
+    assert!(dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).is_err(), "nothing picked for the end");
+    set(&mut h, "End at", Sel::Plane { name: "High".into(), feature: None });
+    let p = sent(&h);
+    assert_eq!((&p["range"]["start"], p["range"].get("end")), (&json!("5 mm"), None), "{p}");
+    assert_eq!((&p["range"]["placement"], p.get("first_limit")), (&placed["range"]["placement"], None), "{p}");
+    assert!(!p["second_limit"].is_null(), "{p}");
 
-    for _ in 0..2 {
-        switch_mode(&mut d, BendMode::Interactive);
-        assert_eq!(params(&h, &d), interactive);
-        switch_mode(&mut d, BendMode::Explicit);
-        assert_eq!(params(&h, &d), explicit);
+    // The axis picked: its gizmo and its position go.
+    press(&mut h, "axis", "pick");
+    assert_eq!(labels(&h)[1], "Axis");
+    assert!(h.widget("Position (moved)").is_none());
+    set(&mut h, "Axis", axis("Pin"));
+    let p = sent(&h);
+    assert_eq!((&p["axis"], &p["range"]), (&json!("Pin"), &json!({"start": "5 mm"})));
+
+    // Placed again, everything is as it was, and so are the picks.
+    press(&mut h, "axis", "place");
+    press(&mut h, "end", "place");
+    assert_eq!(sent(&h), placed);
+    press(&mut h, "axis", "pick");
+    press(&mut h, "end", "pick");
+    assert_eq!(sent(&h), p);
+
+    // Made and reopened, each value is set the way it was.
+    let d = h.app.dialog.take().unwrap();
+    dialogs::run_dialog(&mut h.app, &d).expect("the taper runs");
+    let id = h.app.session.doc.features.last().unwrap().id;
+    let mut d = dialogs::for_feature(&h.app, id, None).expect("taper reopens");
+    assert_eq!(bend(&mut d).limits, [false, true]);
+    // The same picks, now named by their features' ids.
+    let again = params(&h, &d);
+    assert_eq!((&again["range"], &again["scale"], again.get("first_limit")), (&p["range"], &p["scale"], None), "{again}");
+    assert!(!again["axis"].is_null() && !again["second_limit"].is_null(), "{again}");
+    assert_eq!(d.inputs.iter().find(|i| i.label == "End at").unwrap().items.len(), 1);
+}
+
+/// The way a placed axis runs is chosen by name; the longest side is the default.
+#[test]
+fn a_tapers_direction_is_chosen_by_name() {
+    let mut h = bar();
+    h.app.dialog = Some(dialog(&h, "body.taper", vec![vec![body("Bar")]]));
+    h.frames(3);
+    assert!(h.widget("Auto (Z)").is_some());
+    for (choice, sent) in [(Some("X"), "X"), (None, "Z")] {
+        bend(h.app.dialog.as_mut().unwrap()).new_direction = Some(choice);
+        h.frames(2);
+        assert_eq!(params(&h, h.app.dialog.as_ref().unwrap())["range"]["direction"], json!(sent));
+    }
+}
+
+/// A start picked past the end tapers the other way, in the preview as in the kernel's solid.
+#[test]
+fn a_tapers_picked_ends_match_the_kernel_either_way_round() {
+    for (first, last) in [("Low", "High"), ("High", "Low")] {
+        let mut h = bar();
+        for (name, z) in [("Low", 10), ("High", 30)] {
+            h.app.run("construct.plane.offset", json!({"base": "XY", "offset": z, "name": name})).unwrap();
+        }
+        let mut d = dialog(&h, "body.taper", vec![vec![body("Bar")]]);
+        bend(&mut d).limits = [true, true];
+        d.taper_picks();
+        for (label, name) in [("Start at", first), ("End at", last)] {
+            d.inputs.iter_mut().find(|i| i.label == label).unwrap().items = vec![Sel::Plane { name: name.into(), feature: None }];
+        }
+        let Kind::DeformBody(k) = &d.kind else { panic!("deform dialog") };
+        let map = crate::deform_preview::axis_map(&h.app, k, &d.inputs, &d.extra).expect("a map");
+        fast_matches_kernel(&mut h, &d, &map, 2e-3);
     }
 }
 

@@ -52,7 +52,14 @@
     "ui.deform_body.axis_group": "Axis",
     "ui.deform_body.axis_moved": "Axis (moved)",
     "ui.deform_body.advanced": "Advanced",
-    "ui.deform_body.advanced_formula": "Advanced (formula)"
+    "ui.deform_body.advanced_formula": "Advanced (formula)",
+    "ui.deform_body.place_tip": "Place it here, following the body",
+    "ui.deform_body.pick_tip": "Pick geometry it follows",
+    "ui.deform_body.axis_position": "Position",
+    "ui.deform_body.axis_position_moved": "Position (moved)",
+    "ui.deform_body.pick_place": "Pick where it starts and ends",
+    "ui.deform_body.longest": "Auto",
+    "ui.deform_body.longest_axis": "Auto ({axis})"
   },
   "ar": {
     "help.body.twist": "يلف الجسم تدريجيًا حول محور بين بداية ونهاية. استخدمه للأعمدة الملتوية والمقابض والشفرات.",
@@ -107,7 +114,14 @@
     "ui.deform_body.axis_group": "المحور",
     "ui.deform_body.axis_moved": "المحور (منقول)",
     "ui.deform_body.advanced": "متقدم",
-    "ui.deform_body.advanced_formula": "متقدم (صيغة)"
+    "ui.deform_body.advanced_formula": "متقدم (صيغة)",
+    "ui.deform_body.place_tip": "ضعه هنا ليتبع الجسم",
+    "ui.deform_body.pick_tip": "حدد شكلاً هندسيًا يتبعه",
+    "ui.deform_body.axis_position": "الموضع",
+    "ui.deform_body.axis_position_moved": "الموضع (منقول)",
+    "ui.deform_body.pick_place": "حدد مكان البداية والنهاية",
+    "ui.deform_body.longest": "تلقائي",
+    "ui.deform_body.longest_axis": "تلقائي ({axis})"
   },
   "de": {
     "help.body.twist": "Verdreht einen Körper zwischen Anfang und Ende zunehmend um eine Achse. Geeignet für gedrehte Säulen, Griffe und Klingen.",
@@ -162,7 +176,14 @@
     "ui.deform_body.axis_group": "Achse",
     "ui.deform_body.axis_moved": "Achse (verschoben)",
     "ui.deform_body.advanced": "Erweitert",
-    "ui.deform_body.advanced_formula": "Erweitert (Formel)"
+    "ui.deform_body.advanced_formula": "Erweitert (Formel)",
+    "ui.deform_body.place_tip": "Hier platzieren, dem Körper folgend",
+    "ui.deform_body.pick_tip": "Geometrie wählen, der es folgt",
+    "ui.deform_body.axis_position": "Position",
+    "ui.deform_body.axis_position_moved": "Position (verschoben)",
+    "ui.deform_body.pick_place": "Wählen, wo Anfang und Ende liegen",
+    "ui.deform_body.longest": "Auto",
+    "ui.deform_body.longest_axis": "Auto ({axis})"
   },
   "he": {
     "help.body.twist": "מסובב גוף בהדרגה סביב ציר בין התחלה לסוף. מתאים לעמודים מפותלים, לידיות וללהבים.",
@@ -217,7 +238,14 @@
     "ui.deform_body.axis_group": "ציר",
     "ui.deform_body.axis_moved": "ציר (הוזז)",
     "ui.deform_body.advanced": "מתקדם",
-    "ui.deform_body.advanced_formula": "מתקדם (נוסחה)"
+    "ui.deform_body.advanced_formula": "מתקדם (נוסחה)",
+    "ui.deform_body.place_tip": "מקם כאן, בעקבות הגוף",
+    "ui.deform_body.pick_tip": "בחר גאומטריה למעקב",
+    "ui.deform_body.axis_position": "מיקום",
+    "ui.deform_body.axis_position_moved": "מיקום (הוזז)",
+    "ui.deform_body.pick_place": "בחר היכן ההתחלה והסוף",
+    "ui.deform_body.longest": "אוטומטי",
+    "ui.deform_body.longest_axis": "אוטומטי ({axis})"
   },
   "ja": {
     "help.body.twist": "ボディを軸のまわりに、始点から終点まで徐々にねじります。ねじれた柱、取っ手、羽根に使います。",
@@ -272,7 +300,14 @@
     "ui.deform_body.axis_group": "軸",
     "ui.deform_body.axis_moved": "軸 (移動済み)",
     "ui.deform_body.advanced": "詳細",
-    "ui.deform_body.advanced_formula": "詳細 (数式)"
+    "ui.deform_body.advanced_formula": "詳細 (数式)",
+    "ui.deform_body.place_tip": "ここに配置 (ボディに追従)",
+    "ui.deform_body.pick_tip": "追従するジオメトリを選択",
+    "ui.deform_body.axis_position": "位置",
+    "ui.deform_body.axis_position_moved": "位置 (移動済み)",
+    "ui.deform_body.pick_place": "開始と終了の場所を選択",
+    "ui.deform_body.longest": "自動",
+    "ui.deform_body.longest_axis": "自動 ({axis})"
   },
   "ko": {
     "help.body.twist": "시작과 끝 사이에서 바디를 축을 중심으로 점진적으로 비틉니다. 꼬인 기둥, 손잡이, 날개에 사용합니다.",
@@ -327,7 +362,14 @@
     "ui.deform_body.axis_group": "축",
     "ui.deform_body.axis_moved": "축 (이동됨)",
     "ui.deform_body.advanced": "고급",
-    "ui.deform_body.advanced_formula": "고급 (수식)"
+    "ui.deform_body.advanced_formula": "고급 (수식)",
+    "ui.deform_body.place_tip": "여기에 배치 (본체를 따름)",
+    "ui.deform_body.pick_tip": "따라갈 형상 선택",
+    "ui.deform_body.axis_position": "위치",
+    "ui.deform_body.axis_position_moved": "위치 (이동됨)",
+    "ui.deform_body.pick_place": "시작과 끝 위치를 선택",
+    "ui.deform_body.longest": "자동",
+    "ui.deform_body.longest_axis": "자동 ({axis})"
   },
   "vi": {
     "help.body.twist": "Xoắn thân dần quanh một trục giữa điểm đầu và điểm cuối. Dùng cho cột xoắn, tay cầm và lưỡi cắt.",
@@ -382,7 +424,14 @@
     "ui.deform_body.axis_group": "Trục",
     "ui.deform_body.axis_moved": "Trục (đã di chuyển)",
     "ui.deform_body.advanced": "Nâng cao",
-    "ui.deform_body.advanced_formula": "Nâng cao (công thức)"
+    "ui.deform_body.advanced_formula": "Nâng cao (công thức)",
+    "ui.deform_body.place_tip": "Đặt tại đây, theo khối",
+    "ui.deform_body.pick_tip": "Chọn hình học để bám theo",
+    "ui.deform_body.axis_position": "Vị trí",
+    "ui.deform_body.axis_position_moved": "Vị trí (đã di chuyển)",
+    "ui.deform_body.pick_place": "Chọn nơi bắt đầu và kết thúc",
+    "ui.deform_body.longest": "Tự động",
+    "ui.deform_body.longest_axis": "Tự động ({axis})"
   },
   "zh": {
     "help.body.twist": "将实体绕轴从起点到终点逐渐扭转。用于扭转的立柱、手柄和叶片。",
@@ -437,6 +486,13 @@
     "ui.deform_body.axis_group": "轴",
     "ui.deform_body.axis_moved": "轴（已移动）",
     "ui.deform_body.advanced": "高级",
-    "ui.deform_body.advanced_formula": "高级（公式）"
+    "ui.deform_body.advanced_formula": "高级（公式）",
+    "ui.deform_body.place_tip": "放置在此处，跟随实体",
+    "ui.deform_body.pick_tip": "选择要跟随的几何",
+    "ui.deform_body.axis_position": "位置",
+    "ui.deform_body.axis_position_moved": "位置（已移动）",
+    "ui.deform_body.pick_place": "选择起点和终点位置",
+    "ui.deform_body.longest": "自动",
+    "ui.deform_body.longest_axis": "自动 ({axis})"
   }
 }

@@ -105,6 +105,21 @@ pub trait ToolBody {
     }
 
     fn separator(&mut self) {}
+
+    /// The row of a value that is either placed or picked, with the button for each at its end
+    /// (`tips` names them), the one in use (`picked`) lit: the pick box labelled `pick`, else
+    /// `fields`. Returns the keyboard commit intent and the button clicked, `true` for the pick's.
+    fn placed_or_picked<'a>(
+        &mut self,
+        _id: &str,
+        _picked: bool,
+        _tips: [&str; 2],
+        _pick: Option<&'static str>,
+        fields: impl IntoIterator<Item = Field<'a>>,
+    ) -> (bool, Option<bool>) {
+        (self.show(fields), None)
+    }
+
     fn highlighted<'a>(&mut self, _name: &str, _lit: bool, fields: impl IntoIterator<Item = Field<'a>>) -> bool {
         self.show(fields)
     }

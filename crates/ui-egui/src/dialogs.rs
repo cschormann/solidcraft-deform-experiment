@@ -6923,6 +6923,16 @@ impl PickSlots {
         result
     }
 
+    /// Present the box `label` with `show`, where it is; `None` where there is none.
+    pub(crate) fn present_one<R>(&mut self, label: &str, show: impl FnOnce(crate::tool_form::Field<'_>) -> R) -> Option<R> {
+        let slot = self.take(label)?;
+        let mut outcome = solidcraft_ui_intent::form::PickOutcome::default();
+        let pick = slot.pick();
+        let result = show(slot.field(&pick, &mut outcome));
+        self.put(slot, &outcome);
+        Some(result)
+    }
+
     /// The controls keep these boxes out of sight for now.
     pub(crate) fn hide(&mut self, labels: &[&'static str]) {
         self.hidden.extend_from_slice(labels);
@@ -9963,6 +9973,39 @@ impl Dialog {
             input.follows_control = false;
         }
         self.active = 1.min(self.inputs.len().saturating_sub(1));
+    }
+
+    /// Taper Body: shows the picks its values are set to take now (`dialogs_deform_body::rows`
+    /// presents each in its value's row), with what was picked while each was last shown.
+    pub(crate) fn taper_picks(&mut self) {
+        use crate::dialogs_deform_body as deform;
+        let Kind::DeformBody(k) = &mut self.kind else { return };
+        let (picked, limits, direction) = (k.mode == deform::BendMode::Explicit, k.limits, k.new_direction.take());
+        let labels: Vec<&str> = self.inputs.iter().map(|i| i.label).collect();
+        if let Some(input) = self.inputs.get_mut(1) {
+            let was = input.label;
+            self.mode_drafts.replace_pick(input, if picked { deform::BEND_AXIS } else { deform::DIRECTION }, deform::DIRECTION_PICKS);
+            if picked && input.label != was {
+                self.active = 1;
+            }
+            if let Some(name) = direction {
+                input.items = name.map(|name| Sel::Axis { name: name.into(), feature: None }).into_iter().collect();
+                self.extra.remove(deform::RING_DIR);
+            }
+        }
+        for ((label, ..), on) in deform::TAPER_PLACES.into_iter().zip(limits) {
+            self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, deform::PLACE_PICKS, on);
+        }
+        for input in self.inputs.iter_mut().skip(1) {
+            input.follows_control = true;
+        }
+        // A pick just asked for takes the next click, unless it came back with what it had.
+        if !self.inputs.iter().map(|i| i.label).eq(labels.iter().copied()) {
+            if self.inputs.get(self.active).is_some_and(|i| !i.items.is_empty()) {
+                self.advance();
+            }
+            self.awaiting_pick = self.inputs.get(self.active).is_some_and(|i| i.items.is_empty());
+        }
     }
 }
 

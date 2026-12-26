@@ -27,7 +27,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.taper", "Taper Bo
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(
-        "bodies: [body names]; axis: X|Y|Z, a construction axis, {origin?, dir}, {sketch, curve} (a line of a sketch) or {edge: [x,y,z]} (the taper axis, a line); start?: length or expr (where the taper starts, along the axis from its origin; default 0); length: length or expr (how far along the axis it runs); range?: instead of start and length, {direction?, start?, end?, placement?} measured from the bodies' own ends, which it follows: start and end are how far inside each end it runs (default 0), direction?, instead of axis, is the direction of an axis through the middle of the bodies' box (default its longest side), placement?: {offset_1?, offset_2?, offset_3?, tilt_1?, tilt_2?} moves that axis off the middle and tilts it about the point moved to, by the two directions square to it (Y and Z for X, Z and X for Y, X and Y for Z); offset_3 is along its own direction; scale: number or expr (the end slice's size as a ratio of the start's, above zero; past the end the body stays scaled by it); direction?: an axis as `axis` takes, square to it (a wedge: only that way across the axis is scaled; default both ways); tolerance?: length or expr (default 0.005 mm); start_continuity?, end_continuity?: g0|g1|g2 (how smoothly the taper starts and ends: g0 position, an even taper, the default; g1 tangent; g2 curvature); formula?: an expression in u, 0 at the start to 1 at the end, giving the share of the change from 1 to `scale` made there (`u` is the even taper); smooth functions only (sin, cos, tan, exp, ln, log, sqrt, sinh, cosh, tanh, atan, asinh, pow, ^); it sets the continuity aside; rigid?: [body name | {body, anchor?}] (bodies carried along without being deformed: moved and turned as the deformation moves and turns space at the anchor, a frame as solid.align's from_frame takes one, default the body's centre of mass; never also in bodies)",
+        "bodies: [body names]; axis: X|Y|Z, a construction axis, {origin?, dir}, {sketch, curve} (a line of a sketch) or {edge: [x,y,z]} (the taper axis, a line); start?: length or expr (where the taper starts, along the axis from its origin; default 0); length: length or expr (how far along the axis it runs); range?: instead of start and length, {direction?, start?, end?, placement?} measured from the bodies' own ends, which it follows: start and end are how far inside each end it runs (default 0), direction?, instead of axis, is the direction of an axis through the middle of the bodies' box (default its longest side), placement?: {offset_1?, offset_2?, offset_3?, tilt_1?, tilt_2?} moves that axis off the middle and tilts it about the point moved to, by the two directions square to it (Y and Z for X, Z and X for Y, X and Y for Z); offset_3 is along its own direction; first_limit?, second_limit?: with range, places picked for the start and the end instead of the bodies' own ends (each instead of the range's start or end inset): a flat face {face: [x,y,z]} or a plane {plane: XY|name|{origin, normal}}, a line in such a plane ({edge: [x,y,z]}, {sketch, curve} or {axis: name}), or a point ({vertex|point: [x,y,z]}, {sketch, point} or {construct_point: name}); a start past the end tapers the other way along the axis; scale: number or expr (the end slice's size as a ratio of the start's, above zero; past the end the body stays scaled by it); direction?: an axis as `axis` takes, square to it (a wedge: only that way across the axis is scaled; default both ways); tolerance?: length or expr (default 0.005 mm); start_continuity?, end_continuity?: g0|g1|g2 (how smoothly the taper starts and ends: g0 position, an even taper, the default; g1 tangent; g2 curvature); formula?: an expression in u, 0 at the start to 1 at the end, giving the share of the change from 1 to `scale` made there (`u` is the even taper); smooth functions only (sin, cos, tan, exp, ln, log, sqrt, sinh, cosh, tanh, atan, asinh, pow, ^); it sets the continuity aside; rigid?: [body name | {body, anchor?}] (bodies carried along without being deformed: moved and turned as the deformation moves and turns space at the anchor, a frame as solid.align's from_frame takes one, default the body's centre of mass; never also in bodies)",
     )];
 
 /// The axis forms a deform feature takes: not a sketch line without its sketch, nor a sketch axis.
@@ -53,6 +53,13 @@ fn taper_body(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     let Run { axis, start, length, range } = run_params(s, p, cmd, &bodies)?;
+    let pick = |key: &str, inset: &str| match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) if range.is_none() => Err(bad(cmd, format!("`{key}` goes with `range`, not with `start` and `length`"))),
+        Some(_) if p["range"].get(inset).is_some_and(|v| !v.is_null()) => Err(bad(cmd, format!("give either `{key}` or `range.{inset}`"))),
+        Some(v) => super::construct::geo(s, Some(v), cmd, key).map(Some),
+    };
+    let (first_limit, second_limit) = (pick("first_limit", "start")?, pick("second_limit", "end")?);
     let direction = match p.get("direction") {
         None | Some(Value::Null) => None,
         Some(d) => Some(line_axis(axis_param(s, 0, &json!({ "axis": d }), cmd)?, cmd, "direction")?),
@@ -88,8 +95,25 @@ fn taper_body(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(|(law, k)| k.to_kind(Kind::Unitless).ok().map(|k| taper_report(&law, k)));
     let rigid = super::features_more::rigid_param(s, p, cmd, &bodies)?;
     let bodies = bodies.into_iter().map(BodyName::from).collect();
-    let mut out =
-        add_feature(s, p, FeatureKind::TaperBody { bodies, axis, start, length, scale, tolerance, direction, continuity, formula, range, rigid })?;
+    let mut out = add_feature(
+        s,
+        p,
+        FeatureKind::TaperBody {
+            bodies,
+            axis,
+            start,
+            length,
+            scale,
+            tolerance,
+            direction,
+            continuity,
+            formula,
+            range,
+            first_limit,
+            second_limit,
+            rigid,
+        },
+    )?;
     if let (Some(note), Some(o)) = (note, out.as_object_mut())
         && o.get("note").is_none_or(Value::is_null)
     {
@@ -276,6 +300,42 @@ mod tests {
             let want = 160.0 + 16.0 * 10.0 * (1.0 + k + k * k) / 3.0 + 16.0 * k * k * 10.0 - hole;
             let (v, ..) = measure(&s, "Bar");
             assert!((v - want).abs() < want * 1e-5, "scale {k}: volume {v}, expected {want}");
+        }
+    }
+
+    /// Picked places stand in for the bar's ends, one or both; a start past the end tapers the
+    /// other way, and an inset still counts from the end left as it is.
+    #[test]
+    fn body_taper_runs_between_picked_places() {
+        // Straight below `lo`, halved from `lo` to `hi`, a 2 x 2 bar above.
+        let up = |lo: f64, hi: f64| 16.0 * lo + 16.0 * (hi - lo) * 1.75 / 3.0 + 4.0 * (30.0 - hi);
+        let plane = |z: f64| json!({"plane": {"origin": [0, 0, z], "normal": [0, 0, 1]}});
+        for (picks, want) in [
+            (json!({"range": {}, "first_limit": plane(10.0), "second_limit": plane(20.0)}), up(10.0, 20.0)),
+            (json!({"range": {}, "first_limit": plane(20.0), "second_limit": plane(10.0)}), up(10.0, 20.0)),
+            (json!({"range": {}, "first_limit": plane(25.0), "second_limit": plane(10.0)}), up(5.0, 20.0)),
+            (json!({"range": {"start": 5}, "second_limit": plane(20.0)}), up(5.0, 20.0)),
+            (json!({"range": {"end": 5}, "first_limit": {"point": [2, 2, 10]}}), up(10.0, 25.0)),
+        ] {
+            let mut s = Session::new(solidcraft_doc::Document::new("test"));
+            run(&mut s, "solid.box", json!({"corner": [-2, -2, 0], "length": 4, "width": 4, "height": 30, "body_name": "Bar"}));
+            let mut p = json!({"bodies": ["Bar"], "axis": "Z", "scale": 0.5});
+            p.as_object_mut().unwrap().extend(picks.as_object().unwrap().clone());
+            run(&mut s, "body.taper", p);
+            let (v, ..) = measure(&s, "Bar");
+            assert!((v - want).abs() < want * 1e-5, "{picks}: volume {v}, expected {want}");
+        }
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "solid.box", json!({"corner": [-2, -2, 0], "length": 4, "width": 4, "height": 30, "body_name": "Bar"}));
+        for picks in [
+            json!({"length": 10, "first_limit": plane(10.0)}),
+            json!({"range": {"start": 5}, "first_limit": plane(10.0)}),
+            json!({"range": {}, "first_limit": plane(10.0), "second_limit": plane(10.0)}),
+            json!({"range": {}, "first_limit": {"plane": {"origin": [0, 0, 10], "normal": [0, 1, 1]}}}),
+        ] {
+            let mut p = json!({"bodies": ["Bar"], "axis": "Z", "scale": 0.5});
+            p.as_object_mut().unwrap().extend(picks.as_object().unwrap().clone());
+            assert!(s.execute("body.taper", &p).is_err(), "accepted {picks}");
         }
     }
 

@@ -140,6 +140,38 @@ impl ToolBody for DesktopToolBody<'_> {
         !fields && self.ui.max_rect().x_range().contains(p.x) && self.ui.ctx().layer_id_at(p) == Some(self.ui.layer_id())
     }
 
+    fn placed_or_picked<'a>(
+        &mut self,
+        id: &str,
+        picked: bool,
+        tips: [&str; 2],
+        pick: Option<&'static str>,
+        fields: impl IntoIterator<Item = Field<'a>>,
+    ) -> (bool, Option<bool>) {
+        use crate::ui_kit::{self as kit, BackingTooltipExt as _};
+        let side = solidcraft_theme::Tokens::get().space_24;
+        let (top, right) = (self.ui.cursor().top(), self.ui.max_rect().right());
+        let picks = &mut self.picks;
+        let enter = kit::with_row_trailing(self.ui, 2.0 * side, |ui| match (pick, picks) {
+            (Some(label), Some(picks)) => picks.present_one(label, |field| render(ui, [field])).unwrap_or(false),
+            _ => render(ui, fields),
+        });
+        let middle = top + kit::row_height() / 2.0;
+        let mut clicked = None;
+        for (at, ((icon, tip), picks)) in ["move", "link"].into_iter().zip(tips).zip([false, true]).enumerate() {
+            let centre = egui::pos2(right - side * (1.5 - at as f32), middle);
+            let rect = egui::Rect::from_center_size(centre, egui::Vec2::splat(side));
+            // In a child of its own, so the row's height stays that of the others.
+            let mut child = self.ui.new_child(egui::UiBuilder::new().id_salt((id, picks)).max_rect(rect));
+            let button = kit::icon_toggle_at(&mut child, rect, icon, tip, picks == picked);
+            crate::scenario::publish_handle(&format!("dialog:{id}:{}", if picks { "pick" } else { "place" }), rect.center());
+            if button.backing_on_hover_text(tip).clicked() {
+                clicked = Some(picks);
+            }
+        }
+        (enter, clicked)
+    }
+
     fn separator(&mut self) {
         self.ui.separator();
     }

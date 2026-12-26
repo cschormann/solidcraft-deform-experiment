@@ -5199,6 +5199,13 @@ pub enum FeatureKind {
         /// The range measured from the bodies' own ends instead of by `start` and `length`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<DeformRange>,
+        /// Places picked for the start and the end instead of the bodies' own ends, as a twist's
+        /// limits; with a `range`, whose inset at that end is then 0. A start picked past the end
+        /// tapers the other way along the axis.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first_limit: Option<GeoRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        second_limit: Option<GeoRef>,
         /// Bodies carried along without being deformed ([`RigidBody`]); none in designs saved
         /// before Rigid (`format/pending/rigid-deform-bodies.rs`).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::body_twist::{DeformRangeParams, TwistEnd};
-use super::types::{LengthExpr, NumberExpr, RevolveAxis, StringList};
+use super::types::{GeoRefParam, LengthExpr, NumberExpr, RevolveAxis, StringList};
 
 /// Taper bodies along an axis, each slice square to it scaled about it by a factor changing
 /// from 1 to `scale` over a length: evenly, eased at either end, or as a formula in `u` says.
@@ -32,6 +32,14 @@ pub struct TaperBodyParams {
     /// then follows the bodies when they change.
     #[serde(default)]
     pub range: Option<DeformRangeParams>,
+    /// Where the taper starts instead of the bodies' first end, with `range` and without its
+    /// `start`: a flat face or plane square to the axis, a line in such a plane, or a point it
+    /// goes through. A start past the end tapers the other way along the axis.
+    #[serde(default)]
+    pub first_limit: Option<GeoRefParam>,
+    /// Where it ends instead of the bodies' last end, as `first_limit`, without `range.end`.
+    #[serde(default)]
+    pub second_limit: Option<GeoRefParam>,
     /// The end slice's size as a ratio of the start slice's, above zero: `0.5` is half size,
     /// `1.5` half again. Past the end the body stays scaled by it.
     pub scale: NumberExpr,

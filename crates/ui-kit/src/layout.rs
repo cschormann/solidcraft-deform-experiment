@@ -14,6 +14,7 @@ pub(super) const HANDLE: &str = "sc_form_handle";
 pub(super) const FIXED_LABEL: &str = "sc_fixed_label_width";
 pub(super) const GROW_LABEL: &str = "sc_grow_label_column";
 const LABEL_TOOLTIP: &str = "sc_row_label_tooltip";
+const TRAILING: &str = "sc_row_trailing";
 
 /// State inherited by rows inside [`scope_grow`]: where to publish label growth, and the row
 /// width before growth so widening a card never changes its own narrow-vs-wide label baseline.
@@ -239,6 +240,12 @@ pub fn row<R>(ui: &mut Ui, text: &str, control: impl FnOnce(&mut Ui) -> R) -> R 
 /// Controls retain their own tooltips. Tokens: the enclosed rows' tokens.
 pub fn with_row_label_tooltip<R>(ui: &mut Ui, tip: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.scope_builder(egui::UiBuilder::new().ui_stack_info(egui::UiStackInfo::default().with_tag_value(LABEL_TOOLTIP, tip.to_owned())), add).inner
+}
+
+/// Keep `width` free at the right end of the rows drawn in `add`, for a button beside their
+/// controls; the labels stay in line with the other rows'. Tokens: the enclosed rows' tokens.
+pub fn with_row_trailing<R>(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope_builder(egui::UiBuilder::new().ui_stack_info(egui::UiStackInfo::default().with_tag_value(TRAILING, width)), add).inner
 }
 
 /// Aligned label/value row for read-only text (what a sketch is on now): the value wraps in the
@@ -498,7 +505,9 @@ fn sized_row_body<R>(ui: &mut Ui, text: &str, height: f32, scrub: bool, control:
     // Pointer-only scrub drag; keep labels out of keyboard Tab order.
     let drag = (scrub && scrub_width > 0.0).then(|| ui.interact(scrub_rect, ui.scope_id().with(("sc_row_scrub", text)), egui::Sense::DRAG));
     let gutter = if label_width > 0.0 { label_gap(ui, width) } else { 0.0 };
-    let control_rect = egui::Rect::from_min_max(egui::pos2((label_rect.right() + gutter).min(rect.right()), rect.top()), rect.max);
+    let trailing = ui.stack().iter().find_map(|node| node.tags().get_downcast::<f32>(TRAILING)).copied().unwrap_or(0.0);
+    let left = (label_rect.right() + gutter).min(rect.right());
+    let control_rect = egui::Rect::from_min_max(egui::pos2(left, rect.top()), egui::pos2((rect.right() - trailing).max(left), rect.bottom()));
     let result = ui
         .scope_builder(
             egui::UiBuilder::new()

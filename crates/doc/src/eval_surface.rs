@@ -2210,7 +2210,21 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             Ok(())
         }
-        FeatureKind::TaperBody { bodies, axis, start, length, scale, tolerance, direction, continuity, formula, range, rigid } => {
+        FeatureKind::TaperBody {
+            bodies,
+            axis,
+            start,
+            length,
+            scale,
+            tolerance,
+            direction,
+            continuity,
+            formula,
+            range,
+            first_limit,
+            second_limit,
+            rigid,
+        } => {
             let scale = val(vals, scale, Kind::Unitless)?;
             let tol = val(vals, tolerance, Kind::Length)?;
             if !(scale.is_finite() && scale > 0.0) {
@@ -2225,7 +2239,27 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             let profile = crate::expr::twist_law::taper_profile(vals, continuity, formula.as_deref())?;
             // The axis line and the wedge's direction, in the feature's component frame.
             let line = deform_axis_line(doc, vals, f, st, axis, "Taper")?;
-            let (axis_dir, first, len) = deform_run(doc, vals, f, st, bodies, line, (Some(start), length), range.as_ref(), "Taper")?;
+            let (axis_dir, first, len) = if first_limit.is_some() || second_limit.is_some() {
+                let Some(range) = range else {
+                    return Err(DocError::Invalid("Taper: a picked start or end needs the range it stands in for".into()));
+                };
+                let (origin, dir, ends) = deform_ends(doc, vals, f, st, bodies, line, range, "Taper")?;
+                let mut picked = [None, None];
+                for (slot, limit) in picked.iter_mut().zip([first_limit, second_limit]) {
+                    if let Some(at) = deform_places(doc, vals, st, f.component, "Taper: a limit", limit.as_ref())?.first() {
+                        *slot = Some(limit_station(at, origin, dir)?);
+                    }
+                }
+                let (ends, back) = taper_ends(ends, picked);
+                let dir = if back { dir * -1.0 } else { dir };
+                if ends.1 - ends.0 <= 1e-9 {
+                    return Err(DocError::Invalid("Taper: the start must lie before the end along the axis".into()));
+                }
+                let (start, len) = inset_run(ends, [val(vals, &range.start, Kind::Length)?, val(vals, &range.end, Kind::Length)?], "Taper")?;
+                (dir, origin + dir * start, len)
+            } else {
+                deform_run(doc, vals, f, st, bodies, line, (Some(start), length), range.as_ref(), "Taper")?
+            };
             let across = match direction {
                 Some(d) => Some(deform_axis_line(doc, vals, f, st, d, "Taper")?.1),
                 None => None,
@@ -2522,6 +2556,31 @@ pub fn twist_ends((lo, hi): (f64, f64), picked: [Option<f64>; 2]) -> (f64, f64) 
     let (a, b) = (picked[0].unwrap_or(lo), picked[1].unwrap_or(hi));
     // Only two picks may be the wrong way round: one past the bodies leaves nothing to twist.
     if picked.iter().all(Option::is_some) && a > b { (b, a) } else { (a, b) }
+}
+
+/// Where a taper is measured from along its axis: the bodies' ends, or the places picked for them
+/// (`picked`, the start and the end). The start keeps its size, so when both are picked and the
+/// start lies past the end the taper runs back along the axis: `true`, with the ends measured
+/// along the axis turned round.
+#[must_use]
+pub fn taper_ends((lo, hi): (f64, f64), picked: [Option<f64>; 2]) -> ((f64, f64), bool) {
+    match picked {
+        [Some(a), Some(b)] if a > b => ((-a, -b), true),
+        [a, b] => ((a.unwrap_or(lo), b.unwrap_or(hi)), false),
+    }
+}
+
+/// How far along the axis through `origin` the plane square to it that `limit` gives lies.
+fn limit_station(limit: &BendLimitAt, origin: Vec3, dir: Vec3) -> Result<f64> {
+    use kernel::services::twist::Limit;
+    let arr = |v: Vec3| [v.x, v.y, v.z];
+    let limit = match *limit {
+        BendLimitAt::Plane(o, n) => Limit::Plane { origin: arr(o), normal: arr(n) },
+        BendLimitAt::Line(o, d) => Limit::Line { origin: arr(o), dir: arr(d) },
+        BendLimitAt::Point(p) => Limit::Point { at: arr(p) },
+    };
+    kernel::services::twist::twist_station(arr(origin), arr(dir), &limit)
+        .map_err(|_| DocError::Invalid("Taper: a picked start or end must be a plane or line square to the taper's axis, or a point".into()))
 }
 
 /// The share of a twist's turn, as its `law` gives it, at its zero, `at` of the way along its range
