@@ -9967,7 +9967,7 @@ impl Dialog {
         let fits = [k.fits[0], k.fits[1] && k.unlinked];
         rows.extend(deform::FITS.into_iter().zip(fits).map(|((label, ..), on)| (label, deform::FIT_PICKS, on)));
         if bend {
-            rows.extend([(deform::NEUTRAL, deform::NEUTRAL_PICKS, picked), (deform::BEND_AXIS, deform::DIRECTION_PICKS, k.round)]);
+            rows.extend([(deform::BEND_AXIS, deform::DIRECTION_PICKS, picked), (deform::NEUTRAL, deform::NEUTRAL_PICKS, picked)]);
         }
         let labels: Vec<&str> = self.inputs.iter().map(|i| i.label).collect();
         if let Some(input) = self.inputs.get_mut(1) {
@@ -9999,10 +9999,17 @@ impl Dialog {
         }
         for input in self.inputs.iter_mut().skip(1) {
             input.follows_control = true;
+            input.tip = match input.label {
+                deform::BEND_AXIS if bend => Some("ui.deform_body.bend_pick_tip"),
+                deform::NEUTRAL => Some("ui.deform_body.plane_pick_tip"),
+                deform::DIRECTION if bend => Some("ui.deform_body.align_pick_tip"),
+                _ => input.tip,
+            };
         }
         // A pick just asked for takes the next click, unless it came back with what it had.
         if !self.inputs.iter().map(|i| i.label).eq(labels.iter().copied()) {
-            if self.inputs.get(self.active).is_some_and(|i| !i.items.is_empty()) {
+            // Bend's axis comes before its plane.
+            if bend || self.inputs.get(self.active).is_some_and(|i| !i.items.is_empty()) {
                 self.advance();
             }
             self.awaiting_pick = self.inputs.get(self.active).is_some_and(|i| i.items.is_empty());
@@ -13709,7 +13716,11 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
         // with the picks in the view and the weld it replaces: OK places what the preview shows
         Kind::Weld(_) => return crate::dialogs_weld::request(d).map(|p| vec![("weld.create".into(), p)]),
         Kind::Dogbone(k) => return crate::dialogs_dogbone::commands(app, k, &d.inputs, &d.extra),
-        Kind::DeformBody(k) => return crate::dialogs_deform_body::commands(app, k, &d.inputs, &d.extra),
+        Kind::DeformBody(k) => {
+            // The preview stays as it was while a pick is awaited; OK waits for it.
+            let needed = if preview { None } else { crate::dialogs_deform_body::picks_needed(app, k, &d.inputs, &d.extra) };
+            return needed.map_or_else(|| crate::dialogs_deform_body::commands(app, k, &d.inputs, &d.extra), Err);
+        }
         Kind::LatticeBody(k) => return crate::dialogs_lattice::commands(app, k, &d.inputs),
         Kind::TabSlot(k) => return crate::dialogs_tab_slot::commands(app, k, &d.inputs, &d.extra),
         Kind::CellGrid(k) => return crate::dialogs_cell_grid::commands(app, k, &d.inputs, &d.extra),

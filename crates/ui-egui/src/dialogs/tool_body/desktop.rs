@@ -173,9 +173,9 @@ impl ToolBody for DesktopToolBody<'_> {
         (enter, clicked)
     }
 
-    fn pick_row(&mut self, label: &'static str) -> bool {
+    fn pick_row(&mut self, label: &'static str, shown: &str) -> bool {
         let Some(picks) = &mut self.picks else { return false };
-        picks.present_as(label, label, |field| render(self.ui, [field])).unwrap_or(false)
+        picks.present_as(label, shown, |field| render(self.ui, [field])).unwrap_or(false)
     }
 
     fn expanded_with_eye(&mut self, id: &str, label: &str, shown: bool, tip: &str) -> (bool, bool) {
@@ -186,15 +186,17 @@ impl ToolBody for DesktopToolBody<'_> {
         // The heading ends before the eye.
         let mut heading = self.ui.available_rect_before_wrap();
         heading.max.x = right - side;
-        let open =
-            self.ui.scope_builder(egui::UiBuilder::new().max_rect(heading), |ui| kit::section_with_key(ui, key, label, false, |_| ()).is_some());
-        let middle = (top + open.response.rect.bottom()) / 2.0;
+        let mut child = self.ui.new_child(egui::UiBuilder::new().id_salt((id, "heading")).max_rect(heading));
+        let open = kit::section_with_key(&mut child, key, label, false, |_| ()).is_some();
+        let heading = child.min_rect();
+        self.ui.advance_cursor_after_rect(heading);
+        let middle = (top + heading.bottom()) / 2.0;
         let rect = egui::Rect::from_center_size(egui::pos2(right - side / 2.0, middle), egui::Vec2::splat(side));
         // In a child of its own, so the row's height stays that of the others.
         let mut child = self.ui.new_child(egui::UiBuilder::new().id_salt((id, "eye")).max_rect(rect));
         let button = kit::icon_toggle_at(&mut child, rect, "eye", tip, shown);
         crate::scenario::publish_handle(&format!("dialog:{id}:eye"), rect.center());
-        (open.inner, button.clicked())
+        (open, button.clicked())
     }
 
     fn separator(&mut self) {

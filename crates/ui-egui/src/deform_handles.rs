@@ -97,7 +97,7 @@ fn shown(app: &SolveApp, proj: &Proj, d: &Dialog) -> Option<Shown> {
     if k.op == Op::Bend {
         let v = bend_view(app, k, &d.inputs, &d.extra)?;
         let mut grips = vec![("deform:start", limit_dot(&v, true)), ("deform:end", limit_dot(&v, false))];
-        if !k.round {
+        if !k.picked {
             if let Some((towards, radius)) = v.at.axis_at().filter(|_| k.by_radius) {
                 grips.push(("deform:radius", v.at.origin + towards * radius));
             }
@@ -863,7 +863,7 @@ fn bend_handles(
         painter.add(Shape::line(line.clone(), Stroke::new(width + 2.0, HALO)));
         painter.add(Shape::line(line, Stroke::new(width, t.manipulator)));
     }
-    if !k.round {
+    if !k.picked {
         painter.add(Shape::line(bent(v.far_end(), v.grip()), Stroke::new(1.2, t.manipulator)));
     }
     for arm in [true, false].into_iter().flat_map(|first| limit_cross(v, first)) {

@@ -356,9 +356,11 @@ fn each_dialog_asks_for_what_its_command_needs() {
         let mut d = dialog(&h, command, vec![vec![body("Bar")]]);
         let placed = params(&h, &d);
         let k = bend(&mut d);
-        (k.picked, k.limits, k.zero, k.align, k.round) = (true, [true; 2], true, true, true);
+        (k.picked, k.limits, k.zero, k.align) = (true, [true; 2], true, true);
         d.deform_picks();
-        assert_eq!(params(&h, &d), placed, "{command}");
+        assert_eq!(dialogs::preview_commands(&h.app, &d).unwrap()[0].1, placed, "{command}");
+        // Bend's OK waits for its axis and plane.
+        assert_eq!(dialogs::apply_commands(&h.app, &d).is_ok(), command != "body.bend", "{command}");
     }
     let no_bodies = dialog(&h, "body.bend", vec![vec![]]);
     assert!(dialogs::apply_commands(&h.app, &no_bodies).is_err());
@@ -501,7 +503,7 @@ fn a_bend_takes_its_picks_and_reopens_on_them() {
     h.app.run("construct.axis.two_points", json!({"a": {"point": [50, 0, 20]}, "b": {"point": [50, 10, 20]}, "name": "Pin"})).unwrap();
     let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
     let k = bend(&mut d);
-    (k.picked, k.round) = (true, true);
+    k.picked = true;
     pick(&mut d, "Axis", axis("Pin"));
     pick(&mut d, "Neutral plane", plane("YZ"));
     let f = frame_of(&h, &d);
@@ -513,16 +515,17 @@ fn a_bend_takes_its_picks_and_reopens_on_them() {
     h.app.run("timeline.rollback", json!({"feature": id})).ok();
     let mut again = dialogs::for_feature(&h.app, id, None).expect("bend reopens");
     let k = bend(&mut again);
-    assert!(k.picked && k.round);
+    assert!(k.picked);
     let filled: Vec<_> = again.inputs.iter().filter(|i| !i.items.is_empty()).map(|i| i.label).collect();
     assert_eq!(filled, ["Bodies", "Axis", "Neutral plane"]);
     assert!(same_bend(&f, &frame_of(&h, &again)));
 }
 
-/// Bend's neutral plane, its amount, its start and its end are each placed or picked by the buttons at
-/// the end of their rows. Every mix bends in the view as its feature does, and comes back as it was left.
+/// Bend's axis and neutral plane are both picked or both placed, as the toggle says, and its start and end
+/// each by the buttons in their rows. Every mix bends in the view as its feature does, and comes back as it
+/// was left.
 #[test]
-fn a_bends_values_are_each_placed_or_picked() {
+fn a_bend_is_placed_or_goes_by_reference_geometry() {
     let mut h = Harness::new();
     h.app.run("solid.box", json!({"corner": [0, 0, 0], "length": 80, "width": 16, "height": 12, "body_name": "Bar"})).unwrap();
     h.app.run("construct.axis.two_points", json!({"a": {"point": [30, 0, 66]}, "b": {"point": [30, 10, 66]}, "name": "Pin"})).unwrap();
@@ -541,31 +544,47 @@ fn a_bends_values_are_each_placed_or_picked() {
         h.app.dialog.as_mut().unwrap().inputs.iter_mut().find(|i| i.label == label).unwrap().items = vec![sel];
         h.frames(2);
     };
-    let rows = [
-        ("axis", "Neutral plane", plane("Layer")),
-        ("bend", "Axis", axis("Pin")),
-        ("start", "Start at", plane("Low")),
-        ("end", "End at", plane("High")),
-    ];
-    for mix in 0..16_u32 {
+    let active = |h: &Harness| h.app.dialog.as_ref().map(|d| d.inputs[d.active].label).unwrap();
+    let filled = |h: &Harness, label: &str| h.app.dialog.as_ref().unwrap().inputs.iter().any(|i| i.label == label && !i.items.is_empty());
+    let toggle = |h: &mut Harness, side: &str| {
+        h.step(&json!({"click": {"handle": format!("dialog::{side}")}})).unwrap_or_else(|e| panic!("{side}: {e}"));
+        h.frames(3);
+    };
+    let rows = [("start", "Start at", plane("Low")), ("end", "End at", plane("High"))];
+    for mix in 0..8_u32 {
+        let picked = mix & 4 != 0;
+        if picked {
+            let before = sent(&h);
+            toggle(&mut h, "Reference geometry");
+            if !filled(&h, "Axis") {
+                assert_eq!(active(&h), "Axis");
+                let shown = |h: &Harness| dialogs::preview_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap()[0].1.clone();
+                assert_eq!(shown(&h), before, "nothing changes yet");
+                set(&mut h, "Axis", axis("Pin"));
+                assert_eq!(shown(&h), before, "nothing changes until both are picked");
+                assert!(dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).is_err(), "OK waits for the plane");
+                set(&mut h, "Neutral plane", plane("Layer"));
+            }
+        }
         let on: Vec<_> = rows.iter().enumerate().filter(|(i, _)| mix & (1 << i) != 0).map(|(_, r)| r.clone()).collect();
         for (row, label, sel) in &on {
             let before = sent(&h);
             press(&mut h, row, "pick");
-            assert_eq!(h.app.dialog.as_ref().unwrap().inputs[h.app.dialog.as_ref().unwrap().active].label, *label);
             // What an earlier mix picked is still there.
-            if h.app.dialog.as_ref().unwrap().inputs.iter().any(|i| i.label == *label && i.items.is_empty()) {
+            if !filled(&h, label) {
+                assert_eq!(active(&h), *label);
                 assert_eq!(sent(&h), before, "nothing changes until {label} is picked");
             }
             set(&mut h, label, sel.clone());
         }
         let p = sent(&h);
-        for (row, key) in [("axis", "neutral"), ("bend", "axis"), ("start", "first_limit"), ("end", "second_limit")] {
-            assert_eq!(p.get(key).is_some(), on.iter().any(|(r, ..)| *r == row), "{mix} {key}: {p}");
+        let has = |row: &str| if row == "bend" { picked } else { on.iter().any(|(r, ..)| *r == row) };
+        for (row, key) in [("bend", "neutral"), ("bend", "axis"), ("start", "first_limit"), ("end", "second_limit")] {
+            assert_eq!(p.get(key).is_some(), has(row), "{mix} {key}: {p}");
         }
         // The dots of what is picked are gone, the others there.
         for (handle, row) in [("deform:bend", "bend"), ("deform:start", "start"), ("deform:end", "end")] {
-            assert_eq!(h.at(&json!({"handle": handle})).is_ok(), on.iter().all(|(r, ..)| *r != row), "{mix} {handle}");
+            assert_eq!(h.at(&json!({"handle": handle})).is_ok(), !has(row), "{mix} {handle}");
         }
         let d = h.app.dialog.take().unwrap();
         let shown = frame_of(&h, &d);
@@ -588,7 +607,7 @@ fn a_bends_values_are_each_placed_or_picked() {
         let again = dialogs::for_feature(&h.app, id, None).expect("reopens");
         assert!(same_bend(&shown, &frame_of(&h, &again)), "{mix}: {shown:?} {:?}", frame_of(&h, &again));
         let Kind::DeformBody(k) = &again.kind else { panic!("deform dialog") };
-        assert_eq!([k.picked, k.round, k.limits[0], k.limits[1]], [0, 1, 2, 3].map(|i| mix & (1 << i) != 0));
+        assert_eq!([k.limits[0], k.limits[1], k.picked], [0, 1, 2].map(|i| mix & (1 << i) != 0));
         assert_eq!(k.beside, [false; 2]);
         // The step back and the bend.
         for _ in 0..2 {
@@ -600,6 +619,11 @@ fn a_bends_values_are_each_placed_or_picked() {
         h.frames(3);
         for (row, ..) in &on {
             press(&mut h, row, "place");
+        }
+        if picked {
+            toggle(&mut h, "Interactive");
+            assert!(bend(h.app.dialog.as_mut().unwrap()).placing, "the gizmo shows");
+            bend(h.app.dialog.as_mut().unwrap()).placing = false;
         }
         assert_eq!(sent(&h), placed, "{mix}");
     }
@@ -1170,7 +1194,7 @@ fn a_bends_start_and_end_are_dragged() {
     h.app.run("construct.axis.two_points", json!({"a": {"point": [10, 0, 40]}, "b": {"point": [10, -10, 40]}, "name": "Pin"})).unwrap();
     let mut d = dialog(&h, "body.bend", vec![vec![body("Strip")]]);
     let k = bend(&mut d);
-    (k.picked, k.round) = (true, true);
+    k.picked = true;
     pick(&mut d, "Axis", axis("Pin"));
     pick(&mut d, "Neutral plane", plane("XY"));
     h.app.dialog = Some(d);
@@ -1215,18 +1239,18 @@ fn a_ring_turns_the_plane_about_its_own_direction() {
 /// where it was; the choice of directions names the side used while none is chosen.
 #[test]
 fn a_picked_direction_starts_the_placement_afresh() {
-    for command in ["body.bend", "body.twist"] {
+    for (command, longest) in [("body.bend", "Default (longest: Z)"), ("body.twist", "Auto (Z)")] {
         let mut h = bar();
         h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")]]));
         h.frames(4);
-        assert!(h.widget("Auto (Z)").is_some(), "{command}");
+        assert!(h.widget(longest).is_some(), "{command}");
         let d = h.app.dialog.as_mut().unwrap();
         bend(d).place = ["1 mm", "2 mm", "3 mm", "10 deg", "20 deg", "0 deg"].map(Into::into);
         d.inputs[1].items = vec![axis("X")];
         h.frames(2);
         // Along Z the offsets were by X, Y and Z; along X they are by Y, Z and X.
         assert_eq!(bend(h.app.dialog.as_mut().unwrap()).place, ["2 mm", "3 mm", "1 mm", "0 deg", "0 deg", "0 deg"], "{command}");
-        assert!(h.widget("Auto (Z)").is_none(), "{command}");
+        assert!(h.widget(longest).is_none(), "{command}");
     }
 }
 

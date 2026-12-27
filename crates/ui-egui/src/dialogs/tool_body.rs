@@ -126,8 +126,8 @@ pub trait ToolBody {
         (self.show(fields), None)
     }
 
-    /// The held pick box `label` in a row of its own, here.
-    fn pick_row(&mut self, _label: &'static str) -> bool {
+    /// The held pick box `label` in a row of its own, here, called `shown`.
+    fn pick_row(&mut self, _label: &'static str, _shown: &str) -> bool {
         false
     }
 
