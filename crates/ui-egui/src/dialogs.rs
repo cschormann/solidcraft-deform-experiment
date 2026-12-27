@@ -10006,6 +10006,7 @@ impl Dialog {
             input.tip = match input.label {
                 deform::BEND_AXIS if bend => Some("ui.deform_body.bend_pick_tip"),
                 deform::NEUTRAL => Some("ui.deform_body.plane_pick_tip"),
+                deform::ALIGN if !bend => Some("ui.deform_body.rate_pick_tip"),
                 deform::DIRECTION if bend => Some("ui.deform_body.align_pick_tip"),
                 _ => input.tip,
             };
@@ -10016,10 +10017,10 @@ impl Dialog {
             if bend || self.inputs.get(self.active).is_some_and(|i| !i.items.is_empty()) {
                 self.advance();
             }
-            // Bend set the other way with nothing left to pick: a click goes to the bodies, on either side.
-            // Align to takes one only once it is chosen.
-            let switched = bend && labels.contains(&deform::BEND_AXIS) != picked;
-            if switched && (!picked || self.inputs.get(self.active).is_some_and(|i| !i.items.is_empty())) {
+            // With nothing newly asked for, a click goes to the bodies: the placed direction and the
+            // side to align take one only once they are chosen.
+            let asks = |i: &SelInput| i.items.is_empty() && ![deform::DIRECTION, deform::SIDE].contains(&i.label) && !labels.contains(&i.label);
+            if !self.inputs.iter().any(asks) {
                 self.active = 0;
             }
             self.awaiting_pick = self.inputs.get(self.active).is_some_and(|i| i.items.is_empty());

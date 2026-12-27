@@ -1307,6 +1307,38 @@ fn align_to_turns_the_neutral_plane() {
     assert!(same_bend(&shown, &frame_of(&h, &dialogs::for_feature(&h.app, id, None).expect("reopens"))));
 }
 
+/// Twist's rate is given or comes from picked geometry, as the toggle says. Each side keeps what it had, and
+/// with nothing left to pick a click goes to the bodies.
+#[test]
+fn a_twists_rate_is_given_or_aligned() {
+    let mut h = bar();
+    let mut d = dialog(&h, "body.twist", vec![vec![body("Bar")]]);
+    bend(&mut d).angle = "25 deg".into();
+    h.app.dialog = Some(d);
+    h.frames(4);
+    let toggle = |h: &mut Harness, side: &str| {
+        h.step(&json!({"click": {"handle": format!("dialog::{side}")}})).unwrap_or_else(|e| panic!("{side}: {e}"));
+        h.frames(3);
+    };
+    let active = |h: &Harness| h.app.dialog.as_ref().map(|d| d.inputs[d.active].label).unwrap();
+    let sent = |h: &Harness| params(h, h.app.dialog.as_ref().unwrap());
+    let given = sent(&h);
+    assert!(h.widget("Twist rate").is_some());
+    toggle(&mut h, "Reference geo");
+    assert!(h.widget("Twist rate").is_none());
+    assert_eq!((active(&h), sent(&h)), ("Align to", given.clone()), "nothing changes until a line is picked");
+    h.app.dialog.as_mut().unwrap().inputs.iter_mut().find(|i| i.label == "Align to").unwrap().items = vec![axis("Y")];
+    h.frames(2);
+    let aligned = sent(&h);
+    assert_ne!(aligned, given);
+    for _ in 0..2 {
+        toggle(&mut h, "Interactive");
+        assert_eq!((active(&h), sent(&h)), ("Bodies", given.clone()));
+        toggle(&mut h, "Reference geo");
+        assert_eq!((active(&h), sent(&h)), ("Bodies", aligned.clone()));
+    }
+}
+
 /// Bodies a script had carried rigidly are not shown in the dialogs, and an edit through them keeps
 /// them.
 #[test]

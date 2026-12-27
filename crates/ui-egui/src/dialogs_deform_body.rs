@@ -1256,14 +1256,16 @@ fn rate_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, input
         rate.per = per_text(app, rate, g.bodies.1 - g.bodies.0);
     }
     let was = rate.per.clone();
-    let tips = [tr!(app, "ui.deform_body.rate_place_tip"), tr!(app, "ui.deform_body.rate_pick_tip")];
-    let (mut enter, line) = if k.align {
-        host.placed_or_picked("deform_angle_from", true, tips, Some((ALIGN, ALIGN)), [])
+    let mut given = !k.align;
+    let sides = [tr!(app, "ui.deform_body.from_reference"), tr!(app, "ui.deform_body.from_view")];
+    let mut enter = host.show([
+        Field::content("deform_rate_from_heading", crate::tool_form::Content::Heading(tr!(app, "ui.deform_body.rate_from"))),
+        Field::binary("deform_rate_from", "", &mut given, sides),
+    ]);
+    if !k.align {
+        enter |= host.show([Field::expr("deform_angle", tr!(app, "ui.deform_body.rate"), &mut k.angle, "")]);
     } else {
-        let field = Field::expr("deform_angle", tr!(app, "ui.deform_body.rate"), &mut k.angle, "");
-        host.placed_or_picked("deform_angle_from", false, tips, None, [field])
-    };
-    if k.align {
+        enter |= host.pick_row(ALIGN, tr!(app, "ui.deform_body.align_to"));
         enter |= host.pick_row(SIDE, SIDE);
         if let Some((_, angle)) = twist.and_then(|t| t.aligned) {
             enter |= host.show([Field::hint("deform_align_note", &tr!(app, "ui.deform_body.align_note", angle = &degrees(angle)))]);
@@ -1281,11 +1283,13 @@ fn rate_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, input
         let field = Field::expr("deform_zero", tr!(app, "ui.deform_body.zero_at"), &mut rate.zero_at, "");
         host.placed_or_picked("deform_zero_from", false, tips, None, [field])
     };
-    for (on, clicked) in [(&mut k.align, line), (&mut k.zero, zero)] {
-        if let Some(pick) = clicked {
-            *on = pick;
-            k.placing = false;
-        }
+    if given == k.align {
+        k.align = !given;
+        k.placing = false;
+    }
+    if let Some(pick) = zero {
+        k.zero = pick;
+        k.placing = false;
     }
     enter | done
 }
