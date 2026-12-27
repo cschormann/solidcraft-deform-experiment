@@ -1253,11 +1253,11 @@ fn rate_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, input
 /// The rows of Bend's axis and neutral plane, which go together: both picked, or both placed by the plane's
 /// gizmo and how far it bends.
 fn bend_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
-    let mut side = usize::from(!k.picked);
+    let mut placed = !k.picked;
     let sides = [tr!(app, "ui.deform_body.from_reference"), tr!(app, "ui.deform_body.from_view")];
     let mut enter = host.show([
         Field::content("deform_bend_from_heading", crate::tool_form::Content::Heading(tr!(app, "ui.deform_body.bend_from"))),
-        Field::segments("deform_bend_from", "", &mut side, &sides, &[]),
+        Field::binary("deform_bend_from", "", &mut placed, sides),
     ]);
     if k.picked {
         enter |= host.pick_row(BEND_AXIS, tr!(app, "ui.deform_body.bend_axis"));
@@ -1272,7 +1272,6 @@ fn bend_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, input
         enter |= place_rows(app, host, k, inputs, extra, top);
         enter |= host.pick_row(DIRECTION, tr!(app, "ui.deform_body.align_to"));
     }
-    let placed = side == 1;
     if placed == k.picked {
         k.picked = !placed;
         k.placing = placed;

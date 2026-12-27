@@ -10012,6 +10012,10 @@ impl Dialog {
             if bend || self.inputs.get(self.active).is_some_and(|i| !i.items.is_empty()) {
                 self.advance();
             }
+            // Placed again, nothing is asked for: Align to takes a click only once it is chosen.
+            if bend && !picked && labels.contains(&deform::BEND_AXIS) {
+                self.active = 0;
+            }
             self.awaiting_pick = self.inputs.get(self.active).is_some_and(|i| i.items.is_empty());
         }
     }

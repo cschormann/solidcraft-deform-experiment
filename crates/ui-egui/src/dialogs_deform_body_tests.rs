@@ -555,7 +555,7 @@ fn a_bend_is_placed_or_goes_by_reference_geometry() {
         let picked = mix & 4 != 0;
         if picked {
             let before = sent(&h);
-            toggle(&mut h, "Reference geometry");
+            toggle(&mut h, "Reference geo");
             if !filled(&h, "Axis") {
                 assert_eq!(active(&h), "Axis");
                 let shown = |h: &Harness| dialogs::preview_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap()[0].1.clone();
@@ -622,6 +622,7 @@ fn a_bend_is_placed_or_goes_by_reference_geometry() {
         }
         if picked {
             toggle(&mut h, "Interactive");
+            assert_eq!(active(&h), "Bodies", "Align to does not take the next click");
             assert!(bend(h.app.dialog.as_mut().unwrap()).placing, "the gizmo shows");
             bend(h.app.dialog.as_mut().unwrap()).placing = false;
         }
