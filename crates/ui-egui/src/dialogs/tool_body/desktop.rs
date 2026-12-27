@@ -148,7 +148,7 @@ impl ToolBody for DesktopToolBody<'_> {
         pick: Option<(&'static str, &str)>,
         fields: impl IntoIterator<Item = Field<'a>>,
     ) -> (bool, Option<bool>) {
-        use crate::ui_kit::{self as kit, BackingTooltipExt as _};
+        use crate::ui_kit as kit;
         let side = solidcraft_theme::Tokens::get().space_24;
         let (top, right) = (self.ui.cursor().top(), self.ui.max_rect().right());
         let picks = &mut self.picks;
@@ -165,7 +165,8 @@ impl ToolBody for DesktopToolBody<'_> {
             let mut child = self.ui.new_child(egui::UiBuilder::new().id_salt((id, picks)).max_rect(rect));
             let button = kit::icon_toggle_at(&mut child, rect, icon, tip, picks == picked);
             crate::scenario::publish_handle(&format!("dialog:{id}:{}", if picks { "pick" } else { "place" }), rect.center());
-            if button.backing_on_hover_text(tip).clicked() {
+            // The button shows the tip itself.
+            if button.clicked() {
                 clicked = Some(picks);
             }
         }
@@ -178,7 +179,7 @@ impl ToolBody for DesktopToolBody<'_> {
     }
 
     fn expanded_with_eye(&mut self, id: &str, label: &str, shown: bool, tip: &str) -> (bool, bool) {
-        use crate::ui_kit::{self as kit, BackingTooltipExt as _};
+        use crate::ui_kit as kit;
         let side = solidcraft_theme::Tokens::get().space_24;
         let (top, right) = (self.ui.cursor().top(), self.ui.max_rect().right());
         let key = self.ui.make_persistent_id(id);
@@ -193,7 +194,7 @@ impl ToolBody for DesktopToolBody<'_> {
         let mut child = self.ui.new_child(egui::UiBuilder::new().id_salt((id, "eye")).max_rect(rect));
         let button = kit::icon_toggle_at(&mut child, rect, "eye", tip, shown);
         crate::scenario::publish_handle(&format!("dialog:{id}:eye"), rect.center());
-        (open.inner, button.backing_on_hover_text(tip).clicked())
+        (open.inner, button.clicked())
     }
 
     fn separator(&mut self) {
