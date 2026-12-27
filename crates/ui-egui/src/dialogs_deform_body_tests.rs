@@ -1323,9 +1323,9 @@ fn a_twists_rate_is_given_or_aligned() {
     let active = |h: &Harness| h.app.dialog.as_ref().map(|d| d.inputs[d.active].label).unwrap();
     let sent = |h: &Harness| params(h, h.app.dialog.as_ref().unwrap());
     let given = sent(&h);
-    assert!(h.widget("Twist rate").is_some());
+    assert!(h.widget("Twist rate").is_some() && h.widget("Per").is_some());
     toggle(&mut h, "Reference geo");
-    assert!(h.widget("Twist rate").is_none());
+    assert!(h.widget("Twist rate").is_none() && h.widget("Per").is_none());
     assert_eq!((active(&h), sent(&h)), ("Align to", given.clone()), "nothing changes until a line is picked");
     h.app.dialog.as_mut().unwrap().inputs.iter_mut().find(|i| i.label == "Align to").unwrap().items = vec![axis("Y")];
     h.frames(2);
@@ -1572,7 +1572,7 @@ fn a_twist_aligns_to_a_picked_line() {
     pick(&mut d, "Align to", axis("Line 40"));
     h.app.dialog = Some(d);
     h.frames(4);
-    assert!(h.widget("Twist rate").is_none() && h.widget("Per").is_some());
+    assert!(h.widget("Twist rate").is_none() && h.widget("Per").is_none());
     assert!(h.at(&json!({"handle": "deform:rate"})).is_err());
     let d = h.app.dialog.take().unwrap();
     dialogs::run_dialog(&mut h.app, &d).expect("the twist runs");

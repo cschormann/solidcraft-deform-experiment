@@ -1264,14 +1264,15 @@ fn rate_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, input
     ]);
     if !k.align {
         enter |= host.show([Field::expr("deform_angle", tr!(app, "ui.deform_body.rate"), &mut k.angle, "")]);
+        enter |= host.show([Field::expr("deform_per_length", tr!(app, "ui.deform_body.per_length"), &mut rate.per, "")]);
     } else {
+        // How long a length the rate is over changes nothing here, so it is only said.
         enter |= host.pick_row(ALIGN, tr!(app, "ui.deform_body.align_to"));
         enter |= host.pick_row(SIDE, SIDE);
         if let Some((_, angle)) = twist.and_then(|t| t.aligned) {
-            enter |= host.show([Field::hint("deform_align_note", &tr!(app, "ui.deform_body.align_note", angle = &degrees(angle)))]);
+            enter |= host.show([Field::hint("deform_align_note", &tr!(app, "ui.deform_body.align_note", angle = &degrees(angle), per = &rate.per))]);
         }
     }
-    enter |= host.show([Field::expr("deform_per_length", tr!(app, "ui.deform_body.per_length"), &mut rate.per, "")]);
     rate.per_set |= rate.per != was;
     if let Some(turns) = turns {
         enter |= host.show([Field::hint("deform_turns_note", &tr!(app, "ui.deform_body.turns_note", angle = &turns))]);
