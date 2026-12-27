@@ -24,7 +24,7 @@
 //! names its field for a moment ([`brief_tip`]).
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};
-use crate::dialogs_deform_body::{BendMode, BendView, DIRECTION, DeformBody, Op, Placed, Range, bend_view, degrees, range};
+use crate::dialogs_deform_body::{BendMode, BendView, DIRECTION, DeformBody, Op, Placed, Range, bend_view, degrees, range, scale_name, scale_text};
 use crate::ui_kit::BackingTooltipExt as _;
 use crate::viewport::Proj;
 use cad_geom::axis_geom::{is_square_to, span_along_axis, turn_near};
@@ -64,10 +64,32 @@ const LIMIT_ARM: f64 = 0.05;
 /// The most a bend can turn (radians): the kernel refuses bodies that close on themselves.
 const FULL_TURN: f64 = 359.0 * std::f64::consts::PI / 180.0;
 
-/// Where Taper's size dot is dragged from, and by how much it moves out per unit of scale: along
-/// `e1` on the end ring. One-way, only `e1` scales, so the dot keeps its place along `e2`.
-fn scale_way(g: &Range, end: Vec3, e2: Vec3) -> (Vec3, f64) {
-    if g.across.is_some() { (end + e2 * (g.reach * DOT_TURN.det_sin()), g.reach * DOT_TURN.det_cos()) } else { (end, g.reach) }
+/// The dots for Taper's scale: linked the first alone, else one for each way across the axis.
+const SCALE_DOTS: [&str; 2] = ["deform:scale", "deform:scale_2"];
+
+/// Where the dot of Taper's scale `way` is dragged from, the direction it moves out in, and by how
+/// much per unit of scale. It lies on the end's ring, an ellipse with a scale each way: there it
+/// moves by its own scale alone and keeps its place the other way.
+fn scale_way(g: &Range, end: Vec3, way: usize) -> (Vec3, Vec3, f64) {
+    let (e1, e2) = across(g);
+    let [s1, s2] = g.scales.unwrap_or([1.0; 2]);
+    let (sin, cos) = (g.reach * DOT_TURN.det_sin(), g.reach * DOT_TURN.det_cos());
+    match (g.across, way) {
+        (None, _) => (end, e1, g.reach),
+        (Some(_), 0) => (end + e2 * (sin * s2), e1, cos),
+        (Some(_), _) => (end + e1 * (sin * s1), e2, cos),
+    }
+}
+
+/// Where the dots of Taper's scales are, each with whether its scale is picked, and so not dragged.
+fn scale_dots(k: &DeformBody, g: &Range, end: Vec3) -> impl Iterator<Item = (&'static str, Vec3, bool)> {
+    let count = if g.across.is_some() { 2 } else { 1 };
+    let scales = g.scales.unwrap_or([1.0; 2]);
+    let dots: [_; 2] = std::array::from_fn(|way| {
+        let (from, dir, per) = scale_way(g, end, way);
+        (SCALE_DOTS[way], from + dir * (per * scales[way]), k.fits[way])
+    });
+    dots.into_iter().take(count)
 }
 
 fn shown(app: &SolveApp, proj: &Proj, d: &Dialog) -> Option<Shown> {
@@ -100,9 +122,7 @@ fn shown(app: &SolveApp, proj: &Proj, d: &Dialog) -> Option<Shown> {
             }
         }
         _ => {
-            let sc = value(app, &k.scale, ValueKind::Unitless).unwrap_or(1.0);
-            let (from, per) = scale_way(&g, e, e2);
-            grips.push(("deform:scale", from + e1 * (per * sc)));
+            grips.extend(scale_dots(k, &g, e).filter(|(.., picked)| !picked).map(|(name, at, _)| (name, at)));
             // A picked end is not dragged.
             let picked = k.limits;
             grips.retain(|(name, _)| !(picked[0] && *name == "deform:start" || picked[1] && *name == "deform:end"));
@@ -139,7 +159,7 @@ fn cross_at(painter: &egui::Painter, proj: &Proj, at: Vec3, ways: [Vec3; 2], arm
     }
 }
 
-/// The two directions across the axis the handles use: Taper's one way first, where it has one,
+/// The two directions across the axis the handles use: Taper's two ways, where each has its own scale,
 /// else turned by [`DOT_TURN`].
 fn across(g: &Range) -> (Vec3, Vec3) {
     across_from(g.dir, g.across, DOT_TURN)
@@ -221,12 +241,6 @@ fn on_neutral(proj: &Proj, v: &BendView, p: Pos2) -> bool {
 /// edges may lie behind it.
 fn plane_takes_clicks(d: &Dialog) -> bool {
     d.inputs.get(d.active).is_none_or(|i| i.label != DIRECTION)
-}
-
-use solidcraft_engine::doc::expr::Kind as ValueKind;
-
-fn value(app: &SolveApp, text: &str, kind: ValueKind) -> Option<f64> {
-    crate::length_input::eval(&app.session.doc, text, kind).ok().filter(|v| v.is_finite())
 }
 
 /// Whether a press at `p` takes one of the handles (so it does not turn the view).
@@ -337,10 +351,10 @@ pub(crate) fn turned_by(from: [f64; 3], axis: usize, angle: f64, now: [f64; 3]) 
 
 /// Leaves out the dots under the gizmo's centre ball, which would take its drags: with the axis's
 /// point at an end of the bodies, the range's dot there lies exactly on it. They are back once the
-/// gizmo goes.
+/// gizmo goes. Taper's scale dots stay: seen along the axis one may pass there at any size.
 fn clear_of_gizmo(proj: &Proj, at: &Placed, grips: &mut Vec<(&'static str, Vec3)>) {
     let Some(ball) = proj.to_screen(place_triads(at, [0.0; 3], false)[0].center) else { return };
-    grips.retain(|(_, w)| px_from(proj, *w, ball).is_none_or(|d| d > 14.0));
+    grips.retain(|(name, w)| SCALE_DOTS.contains(name) || px_from(proj, *w, ball).is_none_or(|d| d > 14.0));
 }
 
 /// The size of the spots a click on the axis is taken by, and how far apart they lie at most (px).
@@ -498,7 +512,6 @@ fn dot_label(app: &SolveApp, name: &str) -> &'static str {
         "deform:angle" => tr!(app, "ui.deform_body.angle"),
         "deform:rate" => tr!(app, "ui.deform_body.rate"),
         "deform:zero" => tr!(app, "ui.deform_body.zero_at"),
-        "deform:scale" => tr!(app, "ui.deform_body.scale"),
         "deform:radius" => tr!(app, "ui.deform_body.radius"),
         _ => tr!(app, "ui.deform_body.bend"),
     }
@@ -521,16 +534,16 @@ fn gizmo_label(app: &SolveApp, at: &Placed, h: crate::gizmo::Handle, bend: bool)
     }
 }
 
-/// A dot handle at `at`: drawn, published for scenarios, and while pressed `Some`, with the pointer
+/// The dot handle `name` at `at`, its field `label`: drawn, published for scenarios, and while pressed `Some`, with the pointer
 /// once that has moved.
-fn grip(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, name: &'static str, at: Vec3) -> Option<Option<Pos2>> {
+fn grip(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, (name, label): (&'static str, String), at: Vec3) -> Option<Option<Pos2>> {
     let t = Tokens::get();
     let s = proj.to_screen(at)?;
     crate::scenario::publish_handle(name, s);
     let r = crate::motion::handle(ui, egui::Rect::from_center_size(s, vec2(18.0, 18.0)), egui::Id::unique(("sc_deform", name)), egui::Sense::DRAG);
     let hot = r.hovered() || r.dragged();
     let resting = r.hovered() && !ui.input(|i| i.pointer.any_down());
-    brief_tip(ui, Some(&r), name, resting.then(|| dot_label(app, name).to_string()));
+    brief_tip(ui, Some(&r), name, resting.then_some(label));
     let col = if hot { t.accent } else { t.manipulator };
     let size = if hot { 6.5 } else { 5.0 };
     painter.circle(s, size, col, Stroke::new(1.5, egui::Color32::WHITE));
@@ -642,23 +655,21 @@ fn range_handles(
             painter.add(Shape::line(arc, Stroke::new(2.0, t.manipulator)));
         }
         _ => {
-            let sc = value(app, &k.scale, ValueKind::Unitless).unwrap_or(1.0);
+            let [s1, s2] = g.scales.unwrap_or([1.0; 2]);
             let start = at(g.start);
             painter.add(Shape::line(circle(proj, start, e1, e2, g.reach), Stroke::new(1.0, t.manipulator.gamma_multiply(0.5))));
-            painter.add(Shape::line(
-                circle(proj, end, e1 * sc.abs(), if g.across.is_some() { e2 } else { e2 * sc.abs() }, g.reach),
-                Stroke::new(1.5, t.manipulator),
-            ));
+            painter.add(Shape::line(circle(proj, end, e1 * s1, e2 * s2, g.reach), Stroke::new(1.5, t.manipulator)));
         }
     }
     let ways = cross_ways(proj, g);
     for s in [g.start, g.start + g.length] {
         cross_at(painter, proj, at(s), ways, range_arm(g), (3.5, Stroke::new(1.5, t.manipulator)));
     }
-    // Nor is a taper's picked start or end: the same mark.
+    // Nor is a taper's picked start, end or scale: the same mark.
     if k.op == Op::Taper {
-        for (s, _) in [g.start, g.start + g.length].into_iter().zip(k.limits).filter(|(_, on)| *on) {
-            if let Some(p) = proj.to_screen(at(s)) {
+        let ends = [g.start, g.start + g.length].into_iter().zip(k.limits).map(|(s, picked)| (at(s), picked));
+        for (at, _) in ends.chain(scale_dots(k, g, end).map(|(_, at, picked)| (at, picked))).filter(|(_, picked)| *picked) {
+            if let Some(p) = proj.to_screen(at) {
                 painter.circle(p, 3.5, egui::Color32::WHITE, Stroke::new(1.5, t.accent));
             }
         }
@@ -670,7 +681,11 @@ fn range_handles(
         painter.circle(p, 3.5, egui::Color32::WHITE, Stroke::new(1.5, t.accent));
     }
     for (name, w) in grips {
-        let Some(p) = grip(app, ui, painter, proj, name, *w) else { continue };
+        let label = match SCALE_DOTS.iter().position(|dot| dot == name) {
+            Some(way) => scale_name(app, g.across.and_then(|_| g.ways.get(way).copied())),
+            None => dot_label(app, name).to_string(),
+        };
+        let Some(p) = grip(ui, painter, proj, (name, label), *w) else { continue };
         // On to another handle: done with the axis.
         k.placing = false;
         let Some(p) = p else { continue };
@@ -703,15 +718,20 @@ fn range_handles(
                     rate.zero_at = format!("{percent}");
                 }
             }
-            "deform:scale" => {
-                let (from, per) = scale_way(g, end, e2);
-                if let Some(s) = crate::canvas::along(proj, p, from, e1) {
+            "deform:scale" | "deform:scale_2" => {
+                let way = usize::from(*name != SCALE_DOTS[0]);
+                let (from, dir, per) = scale_way(g, end, way);
+                if let Some(s) = crate::canvas::along(proj, p, from, dir) {
                     let mut sc = (s / per).max(0.01);
                     if !crate::tool_modifiers::manipulator_free() {
                         sc = ((sc / 0.05).round() * 0.05).max(0.05);
                     }
-                    let text = format!("{sc:.3}");
-                    k.scale = text.trim_end_matches('0').trim_end_matches('.').to_string();
+                    let text = scale_text(sc);
+                    if way == 0 {
+                        k.scale = text;
+                    } else {
+                        k.scale_2 = text;
+                    }
                 }
             }
             _ => {}
@@ -853,7 +873,7 @@ fn bend_handles(
         if *name == "deform:bend" {
             bend_arrows(painter, proj, v, *w);
         }
-        let Some(p) = grip(app, ui, painter, proj, name, *w) else { continue };
+        let Some(p) = grip(ui, painter, proj, (name, dot_label(app, name).to_string()), *w) else { continue };
         // On to another handle: done with the plane.
         k.placing = false;
         let Some(p) = p else { continue };

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Gizmo</title>
+  <path d="M27 39L27 16M27 39L46.05 50M27 39L13.14 47M35.21 16.45A24 24 0 0 1 50.96 37.33" fill="none" stroke="currentColor" stroke-width="5.6" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M27 4L35 17L19 17ZM56.44 56L41.18 56.43L49.18 42.57ZM3.62 52.5L9.88 39.34L17.38 52.33Z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

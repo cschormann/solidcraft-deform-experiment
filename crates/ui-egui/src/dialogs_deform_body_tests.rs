@@ -79,26 +79,29 @@ fn a_tapers_axis_start_and_end_are_each_placed_or_picked() {
         h.frames(2);
     };
     let sent = |h: &Harness| params(h, h.app.dialog.as_ref().unwrap());
-    let wedge = "Scale only along";
-    assert_eq!(labels(&h), ["Bodies", "Direction", wedge]);
+    assert_eq!(labels(&h), ["Bodies", "Direction"]);
     assert!(h.at(&json!({"handle": "deform:end"})).is_ok());
 
-    // The end picked, the rest still placed: its handle goes, its box takes the next click.
+    // The end picked, the rest still placed: its handle goes, its box takes the next click, and until
+    // then all stays as it is.
     press(&mut h, "end", "pick");
-    assert_eq!(labels(&h), ["Bodies", "Direction", wedge, "End at"]);
-    assert_eq!(h.app.dialog.as_ref().unwrap().active, 3);
+    assert_eq!(labels(&h), ["Bodies", "Direction", "End at"]);
+    assert_eq!(h.app.dialog.as_ref().unwrap().active, 2);
     assert!(h.at(&json!({"handle": "deform:end"})).is_err() && h.at(&json!({"handle": "deform:start"})).is_ok());
-    assert!(dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).is_err(), "nothing picked for the end");
+    assert_eq!(sent(&h), placed);
     set(&mut h, "End at", Sel::Plane { name: "High".into(), feature: None });
     let p = sent(&h);
     assert_eq!((&p["range"]["start"], p["range"].get("end")), (&json!("5 mm"), None), "{p}");
     assert_eq!((&p["range"]["placement"], p.get("first_limit")), (&placed["range"]["placement"], None), "{p}");
     assert!(!p["second_limit"].is_null(), "{p}");
 
-    // The axis picked: its gizmo and its position go.
+    // The axis to be picked: its gizmo and its position go, and it stays where it was placed until it is.
+    let before = p;
+    assert!(h.widget("Interactive axis position (moved)").is_some());
     press(&mut h, "axis", "pick");
     assert_eq!(labels(&h)[1], "Axis");
-    assert!(h.widget("Position (moved)").is_none());
+    assert!(h.widget("Interactive axis position (moved)").is_none());
+    assert_eq!(sent(&h), before);
     set(&mut h, "Axis", axis("Pin"));
     let p = sent(&h);
     assert_eq!((&p["axis"], &p["range"]), (&json!("Pin"), &json!({"start": "5 mm"})));
@@ -122,6 +125,124 @@ fn a_tapers_axis_start_and_end_are_each_placed_or_picked() {
     assert_eq!((&again["range"], &again["scale"], again.get("first_limit")), (&p["range"], &p["scale"], None), "{again}");
     assert!(!again["axis"].is_null() && !again["second_limit"].is_null(), "{again}");
     assert_eq!(d.inputs.iter().find(|i| i.label == "End at").unwrap().items.len(), 1);
+}
+
+/// The axis's gizmo shows whenever its button is pressed, again too, when its position opens and when
+/// the axis is clicked.
+#[test]
+fn a_tapers_axis_button_always_shows_the_gizmo() {
+    let mut h = bar();
+    h.app.dialog = Some(dialog(&h, "body.taper", vec![vec![body("Bar")]]));
+    h.app.cam.fit(&solidcraft_engine::render::view_bounds(&solidcraft_engine::product_scene::extract(&h.app.session).unwrap().bounds));
+    h.app.cam.distance *= 2.0;
+    h.frames(4);
+    let mut placing = |step: Value| {
+        h.step(&step).unwrap_or_else(|e| panic!("{step}: {e}"));
+        h.frames(3);
+        bend(h.app.dialog.as_mut().unwrap()).placing
+    };
+    let button = |which: &str| json!({"click": {"handle": format!("dialog:deform_axis_from:{which}")}});
+    let away = json!({"click": {"world": [0, 0, -20]}});
+    assert!(placing(button("place")) && placing(button("place")));
+    assert!(!placing(away.clone()) && placing(button("place")));
+    assert!(!placing(button("pick")) && placing(button("place")));
+    assert!(!placing(away.clone()) && placing(json!({"widget": "Interactive axis position"})));
+    assert!(!placing(away) && placing(json!({"click": {"world": [0, 0, 8]}})));
+}
+
+/// One scale by default; unlinked, one for each way across the axis, the second starting as the first,
+/// each placed or picked: what is picked gives the scale, and until then it stays.
+#[test]
+fn a_tapers_scale_unlinks_and_fits_what_is_picked() {
+    let mut h = bar();
+    let size = bend_box_of(&h);
+    h.app.run("solid.box", json!({"corner": [100, 0, 0], "length": 5, "width": 30, "height": 5, "body_name": "Pad"})).unwrap();
+    h.app.dialog = Some(dialog(&h, "body.taper", vec![vec![body("Bar")]]));
+    h.frames(4);
+    let run = |h: &mut Harness, step: Value| {
+        h.step(&step).unwrap_or_else(|e| panic!("{step}: {e}"));
+        h.frames(3);
+    };
+    let press = |which: &str| json!({"click": {"handle": format!("dialog:deform_{which}")}});
+    let sent = |h: &Harness| {
+        let p = params(h, h.app.dialog.as_ref().unwrap());
+        ["scale", "fit", "scale_across", "fit_across", "direction"].map(|key| p.get(key).cloned().unwrap_or_default())
+    };
+    let none = Value::Null;
+    let dots = |h: &mut Harness| ["deform:scale", "deform:scale_2"].map(|name| h.at(&json!({"handle": name})).is_ok());
+    assert_eq!((sent(&h), dots(&mut h)), ([json!("0.5"), none.clone(), none.clone(), none.clone(), none.clone()], [true, false]));
+    run(&mut h, press("scale_from:pick"));
+    assert_eq!((&sent(&h)[0], dots(&mut h)), (&json!("0.5"), [false; 2]), "nothing picked yet");
+    run(&mut h, press("scale_from:place"));
+    run(&mut h, json!({"widget": "Unlink directions"}));
+    assert_eq!((sent(&h), dots(&mut h)), ([json!("0.5"), none.clone(), json!("0.5"), none.clone(), none.clone()], [true; 2]));
+    assert!(h.widget("End scale X").is_some() && h.widget("End scale Y").is_some());
+
+    // The second to the pad's top.
+    run(&mut h, press("scale_2_from:pick"));
+    let top = top_face(&h, "Pad");
+    h.app.dialog.as_mut().unwrap().inputs.iter_mut().find(|i| i.label == "Scale the other way to").unwrap().items = vec![top];
+    h.frames(3);
+    let now = sent(&h);
+    assert!(now[2].is_null() && !now[3].is_null(), "{now:?}");
+    let scales = |h: &Harness| {
+        let d = h.app.dialog.as_ref().unwrap();
+        let Kind::DeformBody(k) = &d.kind else { panic!("deform dialog") };
+        crate::dialogs_deform_body::range(&h.app, k, &d.inputs, &d.extra).unwrap().scales.unwrap()
+    };
+    assert!((scales(&h)[1] - 30.0 / size.y).abs() < 1e-9 && scales(&h)[0] == 0.5, "{:?}", scales(&h));
+    assert_eq!(dots(&mut h), [true, false]);
+
+    // The preview is the kernel's solid, and it reopens as it was.
+    let d = h.app.dialog.take().unwrap();
+    let Kind::DeformBody(k) = &d.kind else { panic!("deform dialog") };
+    let map = crate::deform_preview::axis_map(&h.app, k, &d.inputs, &d.extra).expect("a map");
+    fast_matches_kernel(&mut h, &d, &map, 2e-3);
+    dialogs::run_dialog(&mut h.app, &d).expect("the taper runs");
+    let id = h.app.session.doc.features.last().unwrap().id;
+    let mut again = dialogs::for_feature(&h.app, id, None).expect("taper reopens");
+    let k = bend(&mut again);
+    assert_eq!((k.unlinked, k.fits, k.scale.as_str()), (true, [false, true], "0.5"));
+
+    // Linked, the larger of the two ratios; unlinked from a picked one, both ways take it.
+    let mut d = dialog(&h, "body.taper", vec![vec![body("Pad")]]);
+    bend(&mut d).fits[0] = true;
+    d.taper_picks();
+    d.inputs.iter_mut().find(|i| i.label == "Scale to").unwrap().items = vec![top_face(&h, "Pad")];
+    h.app.dialog = Some(d);
+    h.frames(3);
+    run(&mut h, json!({"widget": "Unlink directions"}));
+    let now = sent(&h);
+    assert!(!now[1].is_null() && now[1] == now[3], "{now:?}");
+}
+
+/// The top face of a box, as picked in its middle.
+fn top_face(h: &Harness, name: &str) -> Sel {
+    let state = h.app.session.model.state();
+    let mb = state.body(name).unwrap();
+    let mesh = mb.mesh();
+    let b = mesh.bounds();
+    let point = cad_values::Vec3::new(0.5 * (b.min.x + b.max.x), 0.5 * (b.min.y + b.max.y), b.max.z);
+    let index = (0..mb.body.face_count())
+        .find(|i| dialogs::planar_face(&h.app.session, name, *i).is_some_and(|(o, n)| n.z > 0.99 && (o.z - point.z).abs() < 1e-6))
+        .unwrap();
+    Sel::Face { body: name.into(), index, point }
+}
+
+fn bend_box_of(h: &Harness) -> cad_values::Vec3 {
+    let (min, max) = crate::dialogs_deform_body::bounds(&h.app, &["Bar".to_string()]).unwrap();
+    max - min
+}
+
+/// A taper that scaled one way only opens as one with a scale each way, the other 1, and stays the same.
+#[test]
+fn a_one_way_taper_reopens_unlinked() {
+    let mut h = bar();
+    h.app.run("body.taper", json!({"bodies": ["Bar"], "axis": "Z", "length": 20, "scale": 0.5, "direction": "Y"})).unwrap();
+    let id = h.app.session.doc.features.last().unwrap().id;
+    let d = dialogs::for_feature(&h.app, id, None).expect("taper reopens");
+    let p = params(&h, &d);
+    assert_eq!((&p["scale"], &p["scale_across"], &p["direction"]), (&json!("0.5"), &json!("1"), &json!("Y")), "{p}");
 }
 
 /// The way a placed axis runs is chosen by name; the longest side is the default.
@@ -502,7 +623,7 @@ fn the_fast_bend_preview_matches_the_kernel() {
     }
 }
 
-/// Over part of the bar, eased or by a formula, both ways across and as a wedge, and about an axis
+/// Over part of the bar, eased or by a formula, both ways across alike and each by its own, and about an axis
 /// moved to the bar's side and tilted.
 #[test]
 fn the_fast_twist_and_taper_previews_match_the_kernel() {
@@ -511,16 +632,17 @@ fn the_fast_twist_and_taper_previews_match_the_kernel() {
         ("body.twist", "70 deg", [0, 0], "", None, straight),
         ("body.twist", "-50 deg", [1, 2], "", None, straight),
         ("body.taper", "0.5", [0, 0], "", None, straight),
-        ("body.taper", "1.6", [1, 1], "", Some("Y"), straight),
+        ("body.taper", "1.6", [1, 1], "", Some("1.3"), straight),
         ("body.taper", "0.6", [0, 0], "u^2", None, straight),
         ("body.twist", "40 deg", [0, 0], "", None, ["10 mm", "0 mm", "4 mm", "10 deg", "-15 deg", "0 deg"]),
         ("body.taper", "0.7", [0, 0], "", None, ["10 mm", "-3 mm", "-20 mm", "20 deg", "0 deg", "0 deg"]),
-        ("body.taper", "0.7", [0, 0], "", Some("Y"), ["0 mm", "0 mm", "0 mm", "20 deg", "5 deg", "0 deg"]),
+        ("body.taper", "0.7", [0, 0], "", Some("1"), ["0 mm", "0 mm", "0 mm", "20 deg", "5 deg", "0 deg"]),
     ];
-    for (command, amount, ends, formula, wedge, place) in cases {
+    for (command, amount, ends, formula, other, place) in cases {
         let mut h = bar();
-        let mut d = dialog(&h, command, vec![vec![body("Bar")], vec![], wedge.map(axis).into_iter().collect()]);
+        let mut d = dialog(&h, command, vec![vec![body("Bar")]]);
         let k = bend(&mut d);
+        (k.unlinked, k.scale_2) = (other.is_some(), other.unwrap_or_default().into());
         (k.start, k.end, k.angle, k.scale, k.ends, k.formula) = ("6 mm".into(), "9 mm".into(), amount.into(), amount.into(), ends, formula.into());
         k.place = place.map(Into::into);
         if let Some(rate) = &mut k.rate {
@@ -693,26 +815,28 @@ fn the_handles_keep_clear_of_each_other_in_the_standard_views() {
     for (command, names) in [
         ("body.bend", vec!["deform:start", "deform:end", "deform:bend", "deform:radius"]),
         ("body.twist", vec!["deform:start", "deform:end", "deform:rate", "deform:zero"]),
-        ("body.taper", vec!["deform:start", "deform:end", "deform:scale"]),
+        ("body.taper", vec!["deform:start", "deform:end", "deform:scale", "deform:scale_2"]),
     ] {
-        for wedge in [false, true] {
-            if wedge && command != "body.taper" {
+        for unlinked in [false, true] {
+            if unlinked && command != "body.taper" {
                 continue;
             }
             for view in [StandardView::Top, StandardView::Front, StandardView::Right] {
                 let mut h = bar();
-                h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")], vec![], if wedge { vec![axis("X")] } else { vec![] }]));
+                h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")]]));
                 let k = bend(h.app.dialog.as_mut().unwrap());
+                (k.unlinked, k.scale_2) = (unlinked, "0.8".into());
                 (k.by_radius, k.radius) = (true, "40 mm".into());
                 h.app.cam.set_view(view);
                 h.app.cam.fit(&solidcraft_engine::render::view_bounds(&solidcraft_engine::product_scene::extract(&h.app.session).unwrap().bounds));
                 h.app.cam.distance *= 2.0;
                 h.frames(4);
-                let at: Vec<_> = names.iter().map(|n| (*n, h.at(&json!({"handle": n})).unwrap())).collect();
+                let names = names.iter().filter(|n| unlinked || **n != "deform:scale_2");
+                let at: Vec<_> = names.map(|n| (*n, h.at(&json!({"handle": n})).unwrap())).collect();
                 for (i, (a, p)) in at.iter().enumerate() {
                     for (b, q) in &at[i + 1..] {
                         let apart = cad_geom::det::hypot(p[0] - q[0], p[1] - q[1]);
-                        assert!(meet(view, a, b) || apart > 12.0, "{command} {view:?} wedge {wedge}: {a} {b} {apart:.1} px");
+                        assert!(meet(view, a, b) || apart > 12.0, "{command} {view:?} unlinked {unlinked}: {a} {b} {apart:.1} px");
                     }
                 }
             }
@@ -720,24 +844,32 @@ fn the_handles_keep_clear_of_each_other_in_the_standard_views() {
     }
 }
 
-/// Taper's size follows a drag of its slanted dot, both ways across and one.
+/// Taper's size follows a drag of its slanted dot, linked and each way by its own.
 #[test]
 fn the_slanted_dots_follow_their_drag() {
-    for (command, name, wedge) in [("body.taper", "deform:scale", None), ("body.taper", "deform:scale", Some("X"))] {
+    for (command, name, unlinked) in
+        [("body.taper", "deform:scale", false), ("body.taper", "deform:scale", true), ("body.taper", "deform:scale_2", true)]
+    {
         let mut h = bar();
-        h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")], vec![], wedge.map(axis).into_iter().collect()]));
+        h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")]]));
+        let k = bend(h.app.dialog.as_mut().unwrap());
+        (k.unlinked, k.scale_2) = (unlinked, "0.5".into());
         h.app.cam.set_view(solidcraft_viewport::StandardView::Top);
         h.app.cam.fit(&solidcraft_engine::render::view_bounds(&solidcraft_engine::product_scene::extract(&h.app.session).unwrap().bounds));
         h.app.cam.distance *= 4.0;
         h.frames(4);
         let at = |h: &mut Harness| h.at(&json!({"handle": name})).unwrap();
         let from = at(&mut h);
-        // Straight right on the screen, a way each of them moves by.
-        let to = [from[0] + 40.0, from[1]];
+        // Straight right on the screen, a way the first ones move by; the second moves up.
+        let up = name == "deform:scale_2";
+        let to = if up { [from[0], from[1] - 40.0] } else { [from[0] + 40.0, from[1]] };
         h.step(&json!({"drag": [from, to]})).unwrap();
         h.frames(3);
         let now = at(&mut h);
-        assert!(now[0] > from[0] + 10.0, "{command} {wedge:?}: {from:?} {now:?}");
+        assert!(if up { now[1] < from[1] - 10.0 } else { now[0] > from[0] + 10.0 }, "{command} {name} {unlinked}: {from:?} {now:?}");
+        // The other way's scale is as it was.
+        let k = bend(h.app.dialog.as_mut().unwrap());
+        assert_eq!(if up { &k.scale } else { &k.scale_2 }, "0.5");
     }
 }
 

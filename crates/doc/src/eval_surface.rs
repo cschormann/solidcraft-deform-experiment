@@ -5,7 +5,8 @@
 use super::*;
 use crate::{FaceAt, FilletTrim, RuledCorners, RuledMode, SheetSection};
 use cad_geom::{
-    deform_place::{TurnedPlane, box_along, ring_ways, square_across, tilted_axis, turned_plane},
+    axis_geom::span_along_axis,
+    deform_place::{TurnedPlane, box_along, ring_ways, square_across, tilted_axis, turn_to_xy, turned_plane, way_in_plane, ways_across},
     slice_map::bend_along,
 };
 use cad_values::Seg2;
@@ -2221,15 +2222,14 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             continuity,
             formula,
             range,
+            fit,
+            scale_across,
+            fit_across,
             first_limit,
             second_limit,
             rigid,
         } => {
-            let scale = val(vals, scale, Kind::Unitless)?;
             let tol = val(vals, tolerance, Kind::Length)?;
-            if !(scale.is_finite() && scale > 0.0) {
-                return Err(DocError::Invalid("Taper: the scale must be above zero".into()));
-            }
             if !(tol.is_finite() && tol > 0.0) {
                 return Err(DocError::Invalid("Taper: the tolerance must be above zero".into()));
             }
@@ -2262,7 +2262,8 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             };
             let across = match direction {
                 Some(d) => Some(deform_axis_line(doc, vals, f, st, d, "Taper")?.1),
-                None => None,
+                // Scaled each way by its own: along the first way the axis is placed by.
+                None => (scale_across.is_some() || fit_across.is_some()).then(|| ways_across(line.1, None)[0]),
             };
             // A tilted axis takes the direction with it: its share square to the axis.
             let across = match across {
@@ -2272,6 +2273,20 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 }
                 d => d,
             };
+            let scaled = |scale: Option<&crate::Expr>, fit: &Option<crate::construct::GeoRef>, way: usize| -> Result<Option<f64>> {
+                let scale = match (fit, scale) {
+                    (Some(to), _) => {
+                        let ways = ways_across(axis_dir, across);
+                        let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
+                        taper_fit(doc, vals, st, f.component, &names, to, ways, across.map(|_| way))?
+                    }
+                    (None, Some(scale)) => val(vals, scale, Kind::Unitless)?,
+                    (None, None) => return Ok(None),
+                };
+                if scale.is_finite() && scale > 0.0 { Ok(Some(scale)) } else { Err(DocError::Invalid("Taper: the scale must be above zero".into())) }
+            };
+            let scale = scaled(Some(scale), fit, 0)?.unwrap_or(1.0);
+            let scale_across = scaled(scale_across.as_ref(), fit_across, 1)?;
             let comp_world = doc.component_transform(f.component);
             let taper_options =
                 |to_body_point: &dyn Fn(Vec3) -> Vec3, to_body_vec: &dyn Fn(Vec3) -> Vec3| -> Result<kernel::services::taper::TaperOptions> {
@@ -2280,6 +2295,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                         origin: [o.x, o.y, o.z],
                         axis: [a.x, a.y, a.z],
                         direction: across.map(to_body_vec).map(|d| [d.x, d.y, d.z]),
+                        scale_across,
                         length: len,
                         scale,
                         profile: profile.clone(),
@@ -2304,6 +2320,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                     origin: [o.x, o.y, o.z],
                     axis: [a.x, a.y, a.z],
                     direction: d,
+                    scale_across,
                     length: len,
                     scale,
                     profile: profile.clone(),
@@ -2568,6 +2585,124 @@ pub fn taper_ends((lo, hi): (f64, f64), picked: [Option<f64>; 2]) -> ((f64, f64)
         [Some(a), Some(b)] if a > b => ((-a, -b), true),
         [a, b] => ((a.unwrap_or(lo), b.unwrap_or(hi)), false),
     }
+}
+
+/// The geometry a taper's end is scaled to the size of, where it is.
+pub(crate) fn taper_fits(kind: &FeatureKind) -> [&Option<crate::construct::GeoRef>; 2] {
+    match kind {
+        FeatureKind::TaperBody { fit, fit_across, .. } => [fit, fit_across],
+        _ => [&None, &None],
+    }
+}
+
+/// How finely a curved edge or sketch curve is followed to find how wide it is (mm).
+const FIT_SAG: f64 = 1e-4;
+
+/// The scale that brings `bodies` to the size of the picked `to` across a taper's axis, in
+/// component `component`: along the one of `across` (unit, square to the axis and each other)
+/// that `way` says, or both ways alike with none, the larger of the two, so that they just cover
+/// it (a line has a size one way only). The bodies' size is that of the whole of them, and `to`'s
+/// how far it reaches along that way, wherever along the axis it is.
+///
+/// # Errors
+///
+/// A pick that cannot be found or has no size that way, or a body that cannot be measured.
+#[allow(clippy::too_many_arguments)]
+pub fn taper_fit(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    st: &ModelState,
+    component: u64,
+    bodies: &[&str],
+    to: &crate::construct::GeoRef,
+    across: [Vec3; 2],
+    way: Option<usize>,
+) -> Result<f64> {
+    let (from, to) = (bodies_size(doc, st, component, bodies, across)?, reference_size(doc, vals, st, component, to, across)?);
+    let scales = from.iter().zip(to).map(|(from, to)| if *from > 1e-9 { to / from } else { 0.0 });
+    let scale = match way {
+        Some(way) => scales.into_iter().nth(way).unwrap_or(0.0),
+        None => scales.fold(0.0, f64::max),
+    };
+    if scale > 1e-6 {
+        Ok(scale)
+    } else {
+        Err(DocError::Invalid("Taper: the geometry picked for the scale has no size in the direction it is measured".into()))
+    }
+}
+
+/// Where the body `mb` stands in component `component`.
+fn body_in(doc: &Document, component: u64, mb: &ModelBody) -> Result<crate::Mat> {
+    let to_component = crate::mat_inverse(&doc.component_transform(component))
+        .ok_or_else(|| DocError::Invalid("Taper: the component's placement cannot be inverted".into()))?;
+    let world = doc.component_transform(doc.model_body_component(mb));
+    let world = doc.model_body_offset(mb).map(|o| crate::mat_mul(&world, o)).unwrap_or(world);
+    Ok(crate::mat_mul(&to_component, &world))
+}
+
+/// How far `bodies` together reach along each of `ways`, from their exact shapes.
+fn bodies_size(doc: &Document, st: &ModelState, component: u64, bodies: &[&str], ways: [Vec3; 2]) -> Result<[f64; 2]> {
+    // The bodies turned so that the two ways are X and Y.
+    let turn = turn_to_xy(ways);
+    let mut out = solidcraft_geom::Aabb3::EMPTY;
+    for name in bodies {
+        let mb = st.body(name).ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
+        let bounds = kernel::transform_matrix(&mb.body, crate::mat_mul(&turn, &body_in(doc, component, mb)?))?.exact_bounds()?;
+        out.add(bounds.min);
+        out.add(bounds.max);
+    }
+    let size = out.max - out.min;
+    Ok([size.x, size.y])
+}
+
+/// How far the picked `to` reaches along each of `ways`: a face by its edges, and a sketch curve
+/// that bounds a closed profile as the whole of the smallest such.
+fn reference_size(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    st: &ModelState,
+    component: u64,
+    to: &crate::construct::GeoRef,
+    ways: [Vec3; 2],
+) -> Result<[f64; 2]> {
+    use crate::construct::GeoRef;
+    let refused = || DocError::Invalid("Taper: the scale takes a flat face, an edge or a sketch curve".into());
+    if let GeoRef::SketchCurve { sketch, curve } = to {
+        let solved = sketch_in_feature_frame(doc, super::require_sketch(doc, st, *sketch, "sketch")?, component)?;
+        let bounds = |p: &&Profile| p.outer_curves.iter().chain(p.hole_curves.iter().flatten()).any(|c| c == curve);
+        if let Some(profile) = solved.profiles.iter().filter(bounds).min_by(|a, b| a.area.total_cmp(&b.area)) {
+            let size = |way: Vec3| {
+                let Some((d, share)) = way_in_plane(way, solved.plane.x, solved.plane.y) else { return Some(0.0) };
+                let (lo, hi) = kernel::affine::region_extent_along(&profile.region, d, 1e-9)?;
+                Some((hi - lo) * share)
+            };
+            if let [Some(a), Some(b)] = ways.map(size) {
+                return Ok([a, b]);
+            }
+        }
+        return Ok(points_size(&crate::construct::sketch_curve_points(&solved, curve)?, ways));
+    }
+    let ctx = crate::construct::Ctx { doc, vals, st, depth: 0, component };
+    let (mb, edges) = match to {
+        GeoRef::Face { .. } => {
+            crate::construct::plane(&ctx, to)?;
+            let (mb, face) = crate::construct::face_pick(st, to)?;
+            let q = kernel::query::Query::of(&mb.body);
+            (mb, (0..mb.body.edge_count()).filter(|e| q.edge_faces(*e).contains(&face)).collect::<Vec<_>>())
+        }
+        GeoRef::Edge { at, name } => {
+            let (body, edge) = crate::construct::saved_edge(st, *at, name).ok_or_else(refused)?;
+            (st.body(&body).ok_or_else(refused)?, vec![edge])
+        }
+        _ => return Err(refused()),
+    };
+    let (q, m) = (kernel::query::Query::of(&mb.body), body_in(doc, component, mb)?);
+    let points: Vec<Vec3> = edges.into_iter().filter_map(|e| q.edge_points(e, FIT_SAG)).flatten().map(|(_, p)| crate::apply_point(&m, p)).collect();
+    Ok(points_size(&points, ways))
+}
+
+fn points_size(points: &[Vec3], ways: [Vec3; 2]) -> [f64; 2] {
+    ways.map(|way| span_along_axis(points, Vec3::ZERO, way).map_or(0.0, |[lo, hi]| hi - lo))
 }
 
 /// How far along the axis through `origin` the plane square to it that `limit` gives lies.

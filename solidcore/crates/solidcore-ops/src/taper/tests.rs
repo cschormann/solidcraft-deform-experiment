@@ -20,6 +20,7 @@ fn half_over_10() -> TaperOptions {
         origin: [0.0; 3],
         axis: [0.0, 0.0, 1.0],
         direction: None,
+        scale_across: None,
         length: 10.0,
         scale: 0.5,
         profile: Law::even(),
@@ -59,6 +60,33 @@ fn a_square_bar_tapers_to_a_frustum() {
         assert!(has_vertex(&rec, [x / 2.0, y / 2.0, 10.0]));
         assert!(has_vertex(&rec, [x / 2.0, y / 2.0, 15.0]));
     }
+}
+
+/// A scale each way: the same bar narrows to half in x and widens to one and a half in y, a slice
+/// at `u` having the area 16 (1 - u/2) (1 + u/2): 80 + 160 (1 - 1/12) + 60. Without a direction
+/// there is no other way to scale.
+#[test]
+fn each_way_across_scales_by_its_own() {
+    let bar = make_box([-2.0, -2.0, -5.0], [4.0, 4.0, 20.0]).unwrap();
+    let options = TaperOptions {
+        direction: Some([1.0, 0.0, 0.0]),
+        scale_across: Some(1.5),
+        ..half_over_10()
+    };
+    let (r, rec) = tapered(&bar, &options);
+    valid("a scale each way", &r);
+    let want = 80.0 + 160.0 * 11.0 / 12.0 + 60.0;
+    let got = r.volume(1e-8).unwrap();
+    assert!(rel(got, want) < 1e-5, "volume {got} want {want}");
+    for (x, y) in [(1.0, 3.0), (1.0, -3.0), (-1.0, 3.0), (-1.0, -3.0)] {
+        assert!(has_vertex(&rec, [x, y, 15.0]));
+    }
+    let (rec, _) = bar.to_record().unwrap();
+    let no_way = TaperOptions {
+        direction: None,
+        ..options
+    };
+    assert!(taper_body(&rec, &no_way, Contract::Proved).is_err());
 }
 
 /// A wedge along x: the same bar keeps its width in y, and narrows to half in x; its volume is

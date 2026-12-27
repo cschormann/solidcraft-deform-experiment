@@ -145,6 +145,7 @@ mod thread_engagement;
 pub use annotation::PlaneNow;
 pub use annotation::plane_now as annotation_plane_now;
 pub use annotation::view_plane as annotation_view_plane;
+pub use body_taper::taper_fit;
 pub(crate) use bom::SAME_AS_COMPONENT;
 pub(crate) use bom::occurrence_bom_type;
 pub(crate) use bom::record_item_numbers;

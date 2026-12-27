@@ -5,16 +5,19 @@
 //! Twist and Taper run from `start` along the axis, measured from the axis's own origin, over
 //! `length`. Left empty, they cover the picked bodies along the axis: an empty Start begins where
 //! the bodies begin, an empty Length runs to where they end. The numbers found go to the command,
-//! so the feature keeps them. Taper may also take a direction across the axis (a wedge).
+//! so the feature keeps them.
 //!
 //! Twist turns at a rate ([`Rate`]): by its angle for each length along the axis. Where it turns by
 //! nothing is a place along its range, in percent, or in Explicit a picked one; Explicit may also
 //! pick the places its insets are measured from. A twist saved with the end's whole angle instead
 //! keeps that and has none of these.
 //!
-//! Taper has no modes: its axis, its start and its end are each placed (by its gizmo, handle or
-//! number, following the bodies) or picked, in any mix. Two buttons at the end of each one's row
-//! switch it, and it keeps both what was placed and what was picked while the dialog is open.
+//! Taper has no modes: its axis, its start, its end and how much it scales are each placed (by its
+//! gizmo, handle or number, following the bodies) or picked, in any mix. Two buttons at the end of
+//! each one's row switch it, and it keeps both what was placed and what was picked while the dialog
+//! is open. Until something is picked, one set to picking stays as it was placed. A picked scale
+//! brings the end to the size of what is picked ([`solidcraft_engine::cmd::taper_fit`]). Unlinked,
+//! the two ways across the axis have a scale each.
 //!
 //! Bend has two modes ([`BendMode`]). Interactive: a neutral plane through the bodies' middle, along
 //! the picked direction, else their longest side, and facing the way they are thinnest; moved and
@@ -26,11 +29,15 @@ use crate::dialogs::tool_body::ToolBody;
 use crate::{
     SolveApp,
     dialogs::{Kind, shown_expr},
-    selection::{AXES, AXIS_PICKS, BODIES, CONSTRUCTION_POINTS, CURVES, EDGES, PLANAR_FACES, PLANES, POINTS, SNAP_POINTS, SelInput, VERTICES},
+    selection::{
+        AXES, AXIS_PICKS, BODIES, CONSTRUCTION_POINTS, CURVES, EDGES, PLANAR_FACES, PLANES, POINTS, PROFILES, SNAP_POINTS, SelInput, VERTICES,
+    },
     tool_form::Field,
 };
-use cad_geom::axis_geom::seen_alike;
-use cad_geom::deform_place::{box_along, box_reach, components, place_across, ring_ways, square_across, thinnest_is_second, tilted_axis};
+use cad_geom::axis_geom::{is_square_to, seen_alike};
+use cad_geom::deform_place::{
+    box_along, box_reach, components, place_across, ring_ways, square_across, thinnest_is_second, tilted_axis, ways_across,
+};
 use cad_geom::det::DetMath;
 use cad_geom::slice_map::BendFrame;
 use cad_geom::vector::distance_along;
@@ -46,7 +53,6 @@ use solidcraft_engine::{
 /// The dialog's `extra` keys for a stored reference the view cannot show as a pick (a line, or an
 /// edge or face that is gone): sent to the command as stored until another is picked.
 const KEPT_AXIS: &str = "deform_axis";
-const KEPT_DIRECTION: &str = "deform_direction";
 
 /// Explicit, a twist at a rate: the pick where it turns by nothing, and those its insets are measured
 /// from instead of the bodies' ends. Each with the command's name for it, and the key its stored
@@ -61,7 +67,13 @@ pub(crate) const PLACES: [(&str, &str, &str); 3] = [
 pub(crate) const TAPER_PLACES: [(&str, &str, &str); 2] =
     [("Start at", "first_limit", "deform_first_limit"), ("End at", "second_limit", "deform_second_limit")];
 
-/// What those take: a plane or face square to the axis, a line in such a plane, or a point.
+/// Taper: the picks for its scale, or for each way across the axis its own.
+pub(crate) const FITS: [(&str, &str, &str); 2] = [("Scale to", "fit", "deform_fit"), ("Scale the other way to", "fit_across", "deform_fit_across")];
+
+/// What those take: geometry with a size.
+pub(crate) const FIT_PICKS: crate::selection::Accept = PLANAR_FACES | EDGES | CURVES | PROFILES;
+
+/// What a place takes: a plane or face square to the axis, a line in such a plane, or a point.
 pub(crate) const PLACE_PICKS: crate::selection::Accept =
     PLANES | PLANAR_FACES | AXES | EDGES | CURVES | VERTICES | POINTS | CONSTRUCTION_POINTS | SNAP_POINTS;
 
@@ -129,8 +141,18 @@ pub struct DeformBody {
     pub end: String,
     /// Twist: the end's turn.
     pub angle: String,
-    /// Taper: the end slice's size as a ratio of the start's.
+    /// Taper: the end slice's size as a ratio of the start's; `unlinked`, only the first way across
+    /// the axis, with `scale_2` for the other (empty until that is first shown).
     pub scale: String,
+    pub scale_2: String,
+    pub unlinked: bool,
+    /// Whether each of the two is picked, not placed.
+    pub fits: [bool; 2],
+    /// The other way's pick is to start as the first's ([`crate::dialogs::Dialog::taper_picks`] takes it).
+    pub copy_fit: bool,
+    /// The first way as Edit Feature found it stored, and where it points; `None` for the first the
+    /// axis is placed by.
+    first_way: Option<(Value, Vec3)>,
     pub tolerance: String,
     /// How smoothly the range starts and ends: 0 g0 (even), 1 g1, 2 g2.
     pub ends: [usize; 2],
@@ -154,8 +176,6 @@ pub struct DeformBody {
     direction: Option<(Option<Sel>, Vec3)>,
     /// The other mode's values, once it has been shown ([`switch_mode`]).
     other: Option<Box<DeformBody>>,
-    /// While this is `other`: its Taper direction, the pick and what is kept without one.
-    wedge: (Vec<Sel>, Option<Value>),
     /// Taper: whether its start and its end are picked places, not insets.
     pub limits: [bool; 2],
     /// Taper: the way its placed axis is to run from now, by name (`None` along the longest side),
@@ -192,6 +212,11 @@ impl DeformBody {
             end: "0 mm".into(),
             angle: "90 deg".into(),
             scale: "0.5".into(),
+            scale_2: String::new(),
+            unlinked: false,
+            fits: [false; 2],
+            copy_fit: false,
+            first_way: None,
             tolerance: "0.005 mm".into(),
             ends: [0, 0],
             formula: String::new(),
@@ -205,7 +230,6 @@ impl DeformBody {
             facing: None,
             direction: None,
             other: None,
-            wedge: (Vec::new(), None),
             limits: [false; 2],
             new_direction: None,
             rate: (op == Op::Twist).then(Rate::default),
@@ -224,9 +248,6 @@ pub(crate) const NEUTRAL: &str = "Neutral plane";
 pub(crate) const DIRECTION_PICKS: crate::selection::Accept = AXIS_PICKS | CURVES;
 pub(crate) const NEUTRAL_PICKS: crate::selection::Accept = PLANES | PLANAR_FACES | CURVES;
 
-/// Taper's one way across the axis to scale, always the pick after the axis or direction.
-pub(crate) const WEDGE: &str = "Scale only along";
-
 /// The picks of `op` in `mode`: the bodies, then the direction or the axis, then the operation's own
 /// (`rated`: a twist at a rate).
 fn inputs(op: Op, mode: BendMode, rated: bool) -> Vec<SelInput> {
@@ -239,7 +260,6 @@ fn inputs(op: Op, mode: BendMode, rated: bool) -> Vec<SelInput> {
         }
         Op::Twist => {}
         Op::Taper => {
-            v.push(SelInput::new(WEDGE, AXES | EDGES | CURVES, false));
             for input in v.iter_mut().skip(1) {
                 input.follows_control = true;
             }
@@ -328,8 +348,14 @@ pub(crate) struct Range {
     pub ends: (f64, f64),
     /// Twist: how it turns, where its values say.
     pub twist: Option<Twist>,
-    /// Taper: the one way it scales, if one is picked.
+    /// Taper, unlinked: the first way across the axis, whose scale is its own.
     pub across: Option<Vec3>,
+    /// The names of the two ways then: X, Y or Z, else 1 and 2.
+    pub ways: [&'static str; 2],
+    /// Whether the first way is the one stored ([`DeformBody::first_way`]).
+    stored_way: bool,
+    /// Taper: the end's scale each way, as placed or as what is picked gives it, where they make one.
+    pub scales: Option<[f64; 2]>,
     /// Interactive: what the axis's placement is measured from.
     pub placed: Option<Placed>,
 }
@@ -410,7 +436,7 @@ fn placed(app: &SolveApp, k: &DeformBody, b: (Vec3, Vec3), u: Vec3) -> Option<Pl
 /// Starts the placement afresh along a new direction: picked, or found from other bodies. The
 /// tilts go, which were about the old one, and the offsets keep the point where it was.
 fn follow_direction(app: &SolveApp, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) {
-    let Some(u) = bend_box(app, &picked_bodies(inputs)).and_then(|b| ring_dir(app, inputs, extra, b)) else { return };
+    let Some(u) = bend_box(app, &picked_bodies(inputs)).and_then(|b| ring_dir(app, k, inputs, extra, b)) else { return };
     let now = (crate::selection::items(inputs, 1).first().cloned(), u);
     let Some((pick, old)) = k.direction.replace(now.clone()) else { return };
     if (pick, old) == now {
@@ -459,17 +485,15 @@ fn longest(s: &solidcraft_engine::Session, inputs: &[SelInput]) -> Option<&'stat
 
 pub(crate) fn range(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<Range> {
     let b = bend_box(app, &picked_bodies(inputs))?;
-    let (origin, dir, placed) = match k.mode {
-        BendMode::Interactive => {
-            let (middle, u) = ((b.0 + b.1) * 0.5, ring_dir(app, inputs, extra, b)?);
-            let at = placed(app, k, b, u)?;
-            let (by, dir) = tilted_axis(u, at.offset, [at.tilt[0], at.tilt[1]]);
-            (middle + by, dir, Some(at))
-        }
-        BendMode::Explicit => {
-            let (o, d) = axis_line(app, inputs, extra)?;
-            (o, d, None)
-        }
+    let waiting = awaits_axis(k, inputs, extra);
+    let (origin, dir, placed, u) = if k.mode == BendMode::Interactive || waiting {
+        let (middle, u) = ((b.0 + b.1) * 0.5, ring_dir(app, k, inputs, extra, b)?);
+        let at = placed(app, k, b, u)?;
+        let (by, dir) = tilted_axis(u, at.offset, [at.tilt[0], at.tilt[1]]);
+        (middle + by, dir, Some(at), u)
+    } else {
+        let (o, d) = axis_line(app, inputs, extra)?;
+        (o, d, None, d)
     };
     let (mut dir, mut around) = (dir, box_along(b, origin, dir));
     let reach = box_reach(b, origin, dir);
@@ -480,8 +504,9 @@ pub(crate) fn range(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: 
     if k.op == Op::Taper {
         let mut limits = [None; 2];
         for (((at, (label, _, kept)), on), inset) in limits.iter_mut().zip(TAPER_PLACES).zip(k.limits).zip(&mut insets) {
-            if on {
-                *at = place_station(app, inputs, extra, (label, kept), (origin, dir))?;
+            // Until something is picked it stays where it was placed.
+            if on && let Some(station) = place_station(app, inputs, extra, (label, kept), (origin, dir))? {
+                *at = Some(station);
                 *inset = 0.0;
             }
         }
@@ -499,17 +524,91 @@ pub(crate) fn range(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: 
         Some(aligned) if k.op == Op::Twist => twist_at(app, k, places[0], aligned, hi - lo, (start, length)),
         _ => None,
     };
-    let across = match crate::selection::items(inputs, 2).first() {
-        _ if k.op != Op::Taper => None,
-        Some(sel) => Some(unit(crate::dialogs::axis_of(app, sel)?.1)?),
-        None => extra.get(KEPT_DIRECTION).and_then(|v| unit(vec3(v.get("dir"))?)),
+    // The first way, square to the axis before its tilt; a tilted one takes it with it, as the feature does.
+    let stored = k.first_way.as_ref().map(|(_, way)| *way).filter(|way| is_square_to(*way, u, 1e-6));
+    let [first, second] = ways_across(u, stored);
+    let across = if k.op != Op::Taper || !k.unlinked {
+        None
+    } else if placed.is_some_and(|p| p.tilt != [0.0; 3]) {
+        Some(square_across(first, dir)?)
+    } else {
+        Some(first)
     };
-    // A tilted axis takes the way a wedge scales with it, as the feature does.
-    let across = match across {
-        Some(w) if placed.is_some_and(|p| p.tilt != [0.0; 3]) => Some(square_across(w, dir)?),
-        w => w,
+    let mut g = Range {
+        origin,
+        dir,
+        start,
+        length,
+        reach: reach.max(1e-3 * (hi - lo).abs()).max(1e-3),
+        bodies: (lo, hi),
+        ends,
+        twist,
+        across,
+        ways: [(first, "1"), (second, "2")].map(|(way, other)| axis_name(way, other)),
+        stored_way: stored.is_some(),
+        scales: None,
+        // Nothing moves an axis that is to be picked.
+        placed: placed.filter(|_| !waiting),
     };
-    Some(Range { origin, dir, start, length, reach: reach.max(1e-3 * (hi - lo).abs()).max(1e-3), bodies: (lo, hi), ends, twist, across, placed })
+    if k.op == Op::Taper {
+        g.scales = taper_scales(app, k, inputs, extra, &g);
+    }
+    Some(g)
+}
+
+/// The name of the model axis along `way`, either way round, else `other`.
+fn axis_name(way: Vec3, other: &'static str) -> &'static str {
+    [("X", way.x), ("Y", way.y), ("Z", way.z)].into_iter().find(|(_, c)| c.abs() > 1.0 - 1e-9).map_or(other, |(n, _)| n)
+}
+
+/// Whether Taper's axis is set to be picked and nothing is yet: it stays where it was placed.
+fn awaits_axis(k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
+    k.op == Op::Taper && k.mode == BendMode::Explicit && crate::selection::items(inputs, 1).is_empty() && !extra.contains_key(KEPT_AXIS)
+}
+
+/// The end's scale each way across a taper's axis: its field's, or what the geometry picked for it
+/// comes to.
+fn taper_scales(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>, g: &Range) -> Option<[f64; 2]> {
+    let ways = ways_across(g.dir, g.across);
+    let one = |way: usize, text: &str| -> Option<f64> {
+        match fit_arg(app, k, inputs, extra, way).ok()? {
+            Some(to) => fitted(app, &to, &picked_bodies(inputs), ways, k.unlinked.then_some(way)),
+            None => value(app, text, ValueKind::Unitless).filter(|v| *v > 0.0),
+        }
+    };
+    let scale = one(0, &k.scale)?;
+    Some([scale, if k.unlinked { one(1, &k.scale_2)? } else { scale }])
+}
+
+/// What is picked for the scale `way`, as the command takes it; `None` while that is placed or nothing
+/// is picked yet.
+fn fit_arg(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>, way: usize) -> Result<Option<Value>, String> {
+    match (k.fits.get(way), FITS.get(way)) {
+        (Some(true), Some((label, _, kept))) => place_arg(app, inputs, extra, label, kept),
+        _ => Ok(None),
+    }
+}
+
+thread_local! {
+    /// The last scales [`fitted`] found, each with all that it depends on.
+    static FITTED: std::cell::RefCell<Vec<(String, Option<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The scale that brings `bodies` to the size of `to`, measured again only when something it is found
+/// from changes.
+fn fitted(app: &SolveApp, to: &Value, bodies: &[String], ways: [Vec3; 2], way: Option<usize>) -> Option<f64> {
+    let s = &app.session;
+    let design = std::sync::Arc::as_ptr(&s.doc) as usize;
+    let key = json!([to, bodies, ways.map(|w| [w.x, w.y, w.z]), way, s.active_component, design, s.revision]).to_string();
+    if let Some(found) = FITTED.with_borrow(|kept| kept.iter().find(|(was, _)| *was == key).map(|(_, scale)| *scale)) {
+        return found;
+    }
+    let scale = solidcraft_engine::cmd::taper_fit(s, to, bodies, ways, way).ok();
+    FITTED.with_borrow_mut(|kept| {
+        kept.insert(0, (key, scale));
+        kept.truncate(4);
+    });
+    scale
 }
 
 /// What an aligned twist lines up and by how much, for bodies in the box `b`; `Some(None)` where nothing
@@ -589,14 +688,27 @@ fn station(app: &SolveApp, sel: &Sel, (origin, dir): (Vec3, Vec3)) -> Option<f64
 /// A place as the command takes it: the pick, or the stored reference while that is what is picked.
 fn place_arg(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>, label: &str, kept: &str) -> Result<Option<Value>, String> {
     let Some(sel) = picked(inputs, label) else { return Ok(extra.get(kept).cloned()) };
-    match extra.get(&shown_key(kept)) {
-        Some(was) if was.get("pick") == Some(&json!(sel)) => Ok(was.get("stored").cloned()),
+    match (extra.get(&shown_key(kept)), sel) {
+        (Some(was), _) if was.get("pick") == Some(&json!(sel)) => Ok(was.get("stored").cloned()),
+        (_, Sel::Profile { sketch, index }) => profile_ref(app, *sketch, *index).map(Some),
         _ => crate::dialogs::construct_ref(app, sel).map(Some),
     }
 }
 
+/// A sketch's closed profile, as the curve of its outline that stands for it: one that bounds no
+/// smaller profile, where it has one.
+fn profile_ref(app: &SolveApp, sketch: u64, index: usize) -> Result<Value, String> {
+    let state = app.session.model.state();
+    let found = state.sketch(sketch).and_then(|solved| {
+        let profile = solved.profiles.get(index)?;
+        let smaller = |curve: &&String| solved.profiles.iter().any(|p| p.area < profile.area && p.outer_curves.contains(curve));
+        profile.outer_curves.iter().find(|c| !smaller(c)).or_else(|| profile.outer_curves.first()).cloned()
+    });
+    found.map(|curve| json!({"sketch": sketch, "curve": curve})).ok_or_else(|| tr!(app, "dialog.select").to_string())
+}
+
 /// The `extra` key of a stored place that is shown as a pick: both, so that it is sent back as it is.
-fn shown_key(kept: &str) -> String {
+pub(crate) fn shown_key(kept: &str) -> String {
     format!("{kept}:shown")
 }
 
@@ -657,12 +769,9 @@ pub(crate) fn profile(app: &SolveApp, k: &DeformBody) -> Option<Law> {
     Some(Box::new(move |u| law.at(u).map(|v| [v[0], v[1]])))
 }
 
-/// Twist's end angle (radians) or Taper's end scale.
-pub(crate) fn amount(app: &SolveApp, k: &DeformBody) -> Option<f64> {
-    match k.op {
-        Op::Twist => value(app, &k.angle, ValueKind::Angle),
-        _ => value(app, &k.scale, ValueKind::Unitless).filter(|v| *v > 0.0),
-    }
+/// Twist's end angle (radians).
+fn amount(app: &SolveApp, k: &DeformBody) -> Option<f64> {
+    value(app, &k.angle, ValueKind::Angle)
 }
 
 /// A Bend as the view shows it.
@@ -762,7 +871,7 @@ pub(crate) fn bend_view(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], ext
         let at = BendPlaneAt { origin, along: f.along, normal: f.towards, axis: f.axis, ends, run, curvature: 1.0 / f.radius };
         return Some(BendView { at, across: (0.5 * (lo - hi), 0.5 * (hi - lo)), swapped: false, placed: None }.dots_for(app));
     }
-    let u = ring_dir(app, inputs, extra, b)?;
+    let u = ring_dir(app, k, inputs, extra, b)?;
     let placed = placed(app, k, b, u)?;
     let at = solidcraft_engine::doc::bend_plane(b, u, faces_second(k, b, u), placed.offset, placed.tilt, bend_amount(app, k)?, bend_insets(app, k)?)
         .ok()?;
@@ -838,8 +947,8 @@ fn explicit_frame(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value
 
 /// The Interactive direction: the picked one, else the one carried over, else
 /// the bodies' box's longest side.
-fn ring_dir(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>, b: (Vec3, Vec3)) -> Option<Vec3> {
-    if let Some(sel) = crate::selection::items(inputs, 1).first() {
+fn ring_dir(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>, b: (Vec3, Vec3)) -> Option<Vec3> {
+    if let Some(sel) = direction_pick(k, inputs) {
         return unit(crate::dialogs::axis_of(app, sel)?.1);
     }
     if let Some(d) = extra.get(RING_DIR) {
@@ -852,12 +961,20 @@ fn ring_dir(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>, b: 
     })
 }
 
+/// The pick of the placed axis's direction: in its box, or, while an axis is to be picked there
+/// instead, as it last was.
+fn direction_pick<'a>(k: &'a DeformBody, inputs: &'a [SelInput]) -> Option<&'a Sel> {
+    match k.mode {
+        BendMode::Interactive => crate::selection::items(inputs, 1).first(),
+        BendMode::Explicit => k.direction.as_ref().and_then(|(pick, _)| pick.as_ref()),
+    }
+}
+
 /// Switches the dialog between its modes. Each has its own values and picks while the dialog is
 /// open: a mode shown for the first time starts from the defaults with no axis picked, and one
 /// shown before comes back as it was left. The bodies and the tolerance are for both. Only the
 /// mode shown is sent to the command ([`commands`]).
 pub(crate) fn switch_mode(d: &mut crate::dialogs::Dialog, to: BendMode) {
-    let wedge = d.inputs.iter().position(|i| i.label == WEDGE);
     let Kind::DeformBody(k) = &mut d.kind else { return };
     if k.mode == to {
         return;
@@ -869,18 +986,7 @@ pub(crate) fn switch_mode(d: &mut crate::dialogs::Dialog, to: BendMode) {
         next.rate = None;
     }
     next.tolerance.clone_from(&k.tolerance);
-    // Taper's one direction stands in both modes' rows, so its pick is put by here.
-    let mut picks = std::mem::take(&mut next.wedge);
-    if let Some(input) = wedge.and_then(|at| d.inputs.get_mut(at)) {
-        std::mem::swap(&mut input.items, &mut picks.0);
-    }
-    let kept = d.extra.remove(KEPT_DIRECTION);
-    if let Some(v) = picks.1.take() {
-        d.extra.insert(KEPT_DIRECTION.into(), v);
-    }
-    picks.1 = kept;
     let mut left = std::mem::replace(k, next);
-    left.wedge = picks;
     left.placing = false;
     k.other = Some(Box::new(left));
     d.deform_picks(to == BendMode::Explicit, op, rated);
@@ -889,7 +995,8 @@ pub(crate) fn switch_mode(d: &mut crate::dialogs::Dialog, to: BendMode) {
 /// Whether the dialog makes its feature without a pick in the box `label`.
 pub(crate) fn optional_pick(kind: &Kind, label: &str) -> bool {
     if matches!(kind, Kind::DeformBody(k) if k.op == Op::Taper) {
-        return [DIRECTION, WEDGE].contains(&label);
+        // One to be picked stays as it was placed until something is.
+        return label == DIRECTION || label == BEND_AXIS || TAPER_PLACES.iter().chain(&FITS).any(|(place, ..)| *place == label);
     }
     matches!(kind, Kind::DeformBody(_)) && ([ALIGN, SIDE].contains(&label) || PLACES.iter().any(|(place, ..)| *place == label))
 }
@@ -915,10 +1022,9 @@ pub(crate) fn kept_key(label: &str) -> Option<&'static str> {
         BEND_AXIS => Some(KEPT_AXIS),
         NEUTRAL => Some(KEPT_NEUTRAL),
         DIRECTION => Some(RING_DIR),
-        WEDGE => Some(KEPT_DIRECTION),
         ALIGN => Some(KEPT_ALIGN),
         SIDE => Some(KEPT_SIDE),
-        _ => PLACES.iter().chain(&TAPER_PLACES).find(|(place, ..)| *place == label).map(|(.., kept)| *kept),
+        _ => PLACES.iter().chain(&TAPER_PLACES).chain(&FITS).find(|(place, ..)| *place == label).map(|(.., kept)| *kept),
     }
 }
 
@@ -946,15 +1052,15 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs
     enter | ease_rows(app, host, k)
 }
 
-/// Taper's rows: the axis, the start and the end, each placed or picked, then how much it scales.
+/// Taper's rows: the axis, the start, the end and how much it scales, each placed or picked.
 fn taper_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
-    let tips = [tr!(app, "ui.deform_body.place_tip"), tr!(app, "ui.deform_body.pick_tip")];
+    let tips = [tr!(app, "ui.deform_body.axis_place_tip"), tr!(app, "ui.deform_body.axis_pick_tip")];
     let top = host.next_top();
     let picked_axis = k.mode == BendMode::Explicit;
     let mut enter;
     let clicked;
     if picked_axis {
-        (enter, clicked) = host.placed_or_picked("deform_axis_from", true, tips, Some(BEND_AXIS), []);
+        (enter, clicked) = host.placed_or_picked("deform_axis_from", true, tips, Some((BEND_AXIS, BEND_AXIS)), []);
     } else {
         // The way it runs: the longest side, X, Y or Z, or one picked before, which stays listed.
         let default = longest(&app.session, inputs)
@@ -981,21 +1087,23 @@ fn taper_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inpu
             k.mode = BendMode::Explicit;
             k.placing = false;
         }
-        // Again while it is placed: shows its gizmo, or puts it away.
+        // Again while it is placed too: its gizmo may have been put away.
         Some(false) => {
-            k.placing = picked_axis || !k.placing;
+            k.placing = true;
             k.mode = BendMode::Interactive;
         }
         None => {}
     }
     enter |= place_rows(app, host, k, inputs, extra, top);
     let [first, last] = &mut k.limits;
-    let labels = [tr!(app, "ui.deform_body.start"), tr!(app, "ui.deform_body.end")];
-    for ((((on, text), (place, ..)), label), id) in
-        [first, last].into_iter().zip([&mut k.start, &mut k.end]).zip(TAPER_PLACES).zip(labels).zip(["deform_start", "deform_end"])
+    let start =
+        ("deform_start", tr!(app, "ui.deform_body.start"), [tr!(app, "ui.deform_body.start_place_tip"), tr!(app, "ui.deform_body.start_pick_tip")]);
+    let end = ("deform_end", tr!(app, "ui.deform_body.end"), [tr!(app, "ui.deform_body.end_place_tip"), tr!(app, "ui.deform_body.end_pick_tip")]);
+    for (((on, text), (place, ..)), (id, label, tips)) in
+        [first, last].into_iter().zip([&mut k.start, &mut k.end]).zip(TAPER_PLACES).zip([start, end])
     {
         let (done, clicked) = if *on {
-            host.placed_or_picked(&format!("{id}_from"), true, tips, Some(place), [])
+            host.placed_or_picked(&format!("{id}_from"), true, tips, Some((place, place)), [])
         } else {
             host.placed_or_picked(&format!("{id}_from"), false, tips, None, [Field::expr(id, label, text, "")])
         };
@@ -1005,8 +1113,64 @@ fn taper_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inpu
             k.placing = false;
         }
     }
-    enter |= host.show([Field::expr("deform_scale", tr!(app, "ui.deform_body.scale"), &mut k.scale, "").reveals(&[WEDGE])]);
+    enter |= scale_rows(app, host, k, inputs, extra);
     enter | ease_rows(app, host, k)
+}
+
+/// Taper's scale, or unlinked the one of each way across the axis, each placed or picked.
+fn scale_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
+    let mut unlinked = k.unlinked;
+    let mut enter = host.show([Field::toggle("deform_unlink", tr!(app, "ui.deform_body.unlink"), &mut unlinked)]);
+    if unlinked != k.unlinked {
+        k.unlinked = unlinked;
+        // The other way starts as they both were.
+        if unlinked && k.scale_2.is_empty() {
+            k.scale_2.clone_from(&k.scale);
+            k.fits[1] = k.fits[0];
+            k.copy_fit = k.fits[0];
+        }
+    }
+    let now = range(app, k, inputs, extra);
+    let found = [0, 1].map(|way| {
+        let given = fit_arg(app, k, inputs, extra, way).ok().flatten().is_some();
+        now.as_ref().and_then(|g| g.scales?.get(way).copied()).filter(|_| given)
+    });
+    let names = now.map_or(["1", "2"], |g| g.ways);
+    let tips = [tr!(app, "ui.deform_body.scale_place_tip"), tr!(app, "ui.deform_body.scale_pick_tip")];
+    let [first, second] = &mut k.fits;
+    let rows = [(first, &mut k.scale, "deform_scale"), (second, &mut k.scale_2, "deform_scale_2")];
+    for ((((on, text, id), name), (place, ..)), found) in rows.into_iter().zip(names).zip(FITS).zip(found).take(if unlinked { 2 } else { 1 }) {
+        let from = format!("{id}_from");
+        let (done, clicked) = if *on {
+            let label =
+                if unlinked { tr!(app, "ui.deform_body.scale_axis_to", axis = name) } else { tr!(app, "ui.deform_body.scale_to").to_string() };
+            host.placed_or_picked(&from, true, tips, Some((place, &label)), [])
+        } else {
+            let label = scale_name(app, unlinked.then_some(name));
+            host.placed_or_picked(&from, false, tips, None, [Field::expr(id, &label, text, "")])
+        };
+        enter |= done;
+        if let Some(scale) = found {
+            let note = tr!(app, "ui.deform_body.scale_note", scale = &scale_text(scale));
+            enter |= host.show([Field::hint(&format!("{id}_note"), &note)]);
+        }
+        if let Some(pick) = clicked {
+            *on = pick;
+            k.placing = false;
+        }
+    }
+    enter
+}
+
+/// The name of the end's scale, or of the one along the axis `way`.
+pub(crate) fn scale_name(app: &SolveApp, way: Option<&str>) -> String {
+    way.map_or_else(|| tr!(app, "ui.deform_body.scale").to_string(), |way| tr!(app, "ui.deform_body.scale_axis", axis = way))
+}
+
+/// A scale as a field shows it, to a thousandth.
+pub(crate) fn scale_text(scale: f64) -> String {
+    let text = format!("{scale:.3}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// How a twist or taper starts and ends, and the rest under Advanced.
@@ -1150,7 +1314,7 @@ fn place_rows(
     }
     k.axis_open = Some(open);
     if open {
-        let u = bend_box(app, &picked_bodies(inputs)).and_then(|b| ring_dir(app, inputs, extra, b));
+        let u = bend_box(app, &picked_bodies(inputs)).and_then(|b| ring_dir(app, k, inputs, extra, b));
         let [a, b, c] = u.map_or(["1", "2", "3"], place_names);
         let [o1, o2, o3, t1, t2, t3] = &mut k.place;
         // The point it tilts about, in the order X, Y, Z whichever way the axis runs; then the tilts.
@@ -1198,14 +1362,6 @@ fn value(app: &SolveApp, text: &str, kind: ValueKind) -> Option<f64> {
     crate::length_input::eval(&app.session.doc, text, kind).ok()
 }
 
-/// The axis as the command takes it: the pick, else the reference Edit Feature kept.
-fn axis_arg(app: &SolveApp, picks: &[Sel], extra: &Map<String, Value>, kept: &str) -> Result<Option<Value>, String> {
-    match picks.first() {
-        Some(sel) => crate::dialogs::axis_param(app, sel).map(Some),
-        None => Ok(extra.get(kept).cloned()),
-    }
-}
-
 /// An axis or direction as a reference that follows the model: an edge, a face or a sketch's
 /// line as itself, where [`crate::dialogs::axis_param`] sends a straight one as numbers.
 fn followed_axis(app: &SolveApp, sel: &Sel) -> Result<Value, String> {
@@ -1221,8 +1377,8 @@ fn followed_axis(app: &SolveApp, sel: &Sel) -> Result<Value, String> {
 
 /// The Interactive direction as the command takes it: the pick, the one carried over, else the
 /// longest side now.
-fn direction_arg(app: &SolveApp, bodies: &[String], picks: &[Sel], extra: &Map<String, Value>) -> Result<Value, String> {
-    Ok(match (picks.first(), extra.get(RING_DIR)) {
+fn direction_arg(app: &SolveApp, k: &DeformBody, bodies: &[String], inputs: &[SelInput], extra: &Map<String, Value>) -> Result<Value, String> {
+    Ok(match (direction_pick(k, inputs), extra.get(RING_DIR)) {
         (Some(sel), _) => followed_axis(app, sel)?,
         (None, Some(d)) => json!({"origin": [0, 0, 0], "dir": d}),
         (None, None) => {
@@ -1258,9 +1414,9 @@ pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map
             return Ok(vec![(k.op.command().into(), p)]);
         }
         let b = bend_box(app, &bodies).filter(|_| bend_amount(app, k).is_some()).ok_or_else(|| tr!(app, "ui.deform_body.bend_needed").to_string())?;
-        let u = ring_dir(app, inputs, extra, b).ok_or_else(|| tr!(app, "ui.deform_body.bend_needed").to_string())?;
+        let u = ring_dir(app, k, inputs, extra, b).ok_or_else(|| tr!(app, "ui.deform_body.bend_needed").to_string())?;
         let mut plane = json!({
-            "direction": direction_arg(app, &bodies, picks(1), extra)?,
+            "direction": direction_arg(app, k, &bodies, inputs, extra)?,
             "facing": if faces_second(k, b, u) { "second" } else { "first" },
         });
         for ((key, text), none) in ["offset_1", "offset_2", "offset_3", "tilt_1", "tilt_2", "tilt_3"].into_iter().zip(&k.place).zip(UNPLACED) {
@@ -1279,13 +1435,13 @@ pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map
     }
     let or = |text: &str| if text.trim().is_empty() { "0 mm".to_string() } else { text.to_string() };
     let mut p = json!({ "bodies": bodies, "tolerance": k.tolerance, "range": {"start": or(&k.start), "end": or(&k.end)} });
-    if k.mode == BendMode::Explicit {
+    if k.mode == BendMode::Explicit && !awaits_axis(k, inputs, extra) {
         p["axis"] = match picks(1).first() {
             Some(sel) => followed_axis(app, sel)?,
             None => extra.get(KEPT_AXIS).cloned().ok_or_else(|| tr!(app, "ui.deform_body.pick_axis").to_string())?,
         };
     } else {
-        p["range"]["direction"] = direction_arg(app, &bodies, picks(1), extra)?;
+        p["range"]["direction"] = direction_arg(app, k, &bodies, inputs, extra)?;
         if is_placed(app, k) {
             let or = |i: usize| k.place.get(i).filter(|t| !t.trim().is_empty()).cloned().unwrap_or_else(|| UNPLACED[i].into());
             p["range"]["placement"] = json!({"offset_1": or(0), "offset_2": or(1), "offset_3": or(2), "tilt_1": or(3), "tilt_2": or(4)});
@@ -1293,9 +1449,8 @@ pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map
     }
     if k.op == Op::Taper {
         for (((label, key, kept), inset), on) in TAPER_PLACES.into_iter().zip(["start", "end"]).zip(k.limits) {
-            if on {
-                let needed = || tr!(app, "ui.deform_body.pick_place").to_string();
-                p[key] = place_arg(app, inputs, extra, label, kept)?.ok_or_else(needed)?;
+            if on && let Some(place) = place_arg(app, inputs, extra, label, kept)? {
+                p[key] = place;
                 if let Some(range) = p["range"].as_object_mut() {
                     range.remove(inset);
                 }
@@ -1335,9 +1490,19 @@ pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map
             }
         }
         _ => {
-            p["scale"] = json!(k.scale);
-            if let Some(dir) = axis_arg(app, picks(2), extra, KEPT_DIRECTION)? {
-                p["direction"] = dir;
+            let scales = [("scale", &k.scale), ("scale_across", &k.scale_2)];
+            for (way, ((key, text), (_, fit, _))) in scales.into_iter().zip(FITS).enumerate().take(if k.unlinked { 2 } else { 1 }) {
+                match fit_arg(app, k, inputs, extra, way)? {
+                    Some(to) => p[fit] = to,
+                    None => p[key] = json!(text),
+                }
+            }
+            // The way found stored, unless the axis has turned from it.
+            if let Some((way, _)) = &k.first_way
+                && k.unlinked
+                && range(app, k, inputs, extra).is_none_or(|g| g.stored_way)
+            {
+                p["direction"] = way.clone();
             }
         }
     }
@@ -1385,6 +1550,21 @@ fn refill_axis(app: &SolveApp, f: &Feature, axis: &AxisRef, input: Option<&mut S
                 extra.insert(key.into(), kept);
             }
         }
+    }
+}
+
+/// A stored way across the axis as the command takes it, and where it points; `None` where it is
+/// found no more.
+fn stored_way(app: &SolveApp, f: &Feature, way: &AxisRef) -> Option<(Value, Vec3)> {
+    let (mut input, mut extra) = (SelInput::new(DIRECTION, DIRECTION_PICKS, false), Map::new());
+    refill_axis(app, f, way, Some(&mut input), &mut extra, RING_DIR);
+    match (input.items.first(), extra.remove(RING_DIR)) {
+        (Some(sel), _) => Some((followed_axis(app, sel).ok()?, unit(crate::dialogs::axis_of(app, sel)?.1)?)),
+        (None, Some(kept)) => {
+            let way = unit(vec3(kept.get("dir"))?)?;
+            Some((kept, way))
+        }
+        (None, None) => None,
     }
 }
 
@@ -1510,18 +1690,26 @@ pub fn for_feature(app: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, 
             k.ends = ends_of(continuity);
             k.formula = formula.clone().unwrap_or_default();
         }
-        FeatureKind::TaperBody { scale, tolerance, direction, continuity, formula, first_limit, second_limit, .. } => {
+        FeatureKind::TaperBody {
+            scale, tolerance, direction, continuity, formula, fit, scale_across, fit_across, first_limit, second_limit, ..
+        } => {
             k.scale = shown_expr(scale, ValueKind::Unitless);
+            k.unlinked = direction.is_some() || scale_across.is_some() || fit_across.is_some();
+            if k.unlinked {
+                k.scale_2 = scale_across.as_ref().map_or_else(|| "1".into(), |e| shown_expr(e, ValueKind::Unitless));
+            }
             k.tolerance = shown_expr(tolerance, ValueKind::Length);
             k.ends = ends_of(continuity);
             k.formula = formula.clone().unwrap_or_default();
             if let Some(direction) = direction {
-                refill_axis(app, f, direction, inputs.get_mut(2), &mut extra, KEPT_DIRECTION);
+                k.first_way = stored_way(app, f, direction);
             }
-            for ((on, stored), (label, _, kept)) in k.limits.iter_mut().zip([first_limit, second_limit]).zip(TAPER_PLACES) {
+            let places = k.limits.iter_mut().zip([first_limit, second_limit]).zip(TAPER_PLACES).map(|row| (row, PLACE_PICKS));
+            let fits = k.fits.iter_mut().zip([fit, fit_across]).zip(FITS).map(|row| (row, FIT_PICKS));
+            for (((on, stored), (label, _, kept)), accept) in places.chain(fits) {
                 let Some(stored) = stored else { continue };
                 *on = true;
-                let mut input = SelInput::new(label, PLACE_PICKS, false).follows_control();
+                let mut input = SelInput::new(label, accept, false).follows_control();
                 if let Some(pick) = crate::dialogs::place_pick(&app.session, stored) {
                     extra.insert(shown_key(kept), json!({"pick": pick, "stored": stored}));
                     input.items = vec![pick];

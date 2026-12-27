@@ -6924,10 +6924,10 @@ impl PickSlots {
     }
 
     /// Present the box `label` with `show`, where it is; `None` where there is none.
-    pub(crate) fn present_one<R>(&mut self, label: &str, show: impl FnOnce(crate::tool_form::Field<'_>) -> R) -> Option<R> {
+    pub(crate) fn present_as<R>(&mut self, label: &str, shown: &str, show: impl FnOnce(crate::tool_form::Field<'_>) -> R) -> Option<R> {
         let slot = self.take(label)?;
         let mut outcome = solidcraft_ui_intent::form::PickOutcome::default();
-        let pick = slot.pick();
+        let pick = solidcraft_ui_intent::form::GeometryPick { label: shown, ..slot.pick() };
         let result = show(slot.field(&pick, &mut outcome));
         self.put(slot, &outcome);
         Some(result)
@@ -9955,8 +9955,6 @@ impl Dialog {
     /// (`neutral`: with Bend's plane), each with what was picked while it was last shown.
     pub(crate) fn deform_picks(&mut self, explicit: bool, op: crate::dialogs_deform_body::Op, rated: bool) {
         use crate::dialogs_deform_body as bend;
-        // Taper's own pick stays, after them.
-        let wedge = self.inputs.iter().position(|i| i.label == bend::WEDGE).map(|at| self.inputs.remove(at));
         let rows = [
             (bend::DIRECTION, bend::DIRECTION_PICKS, !explicit),
             (bend::BEND_AXIS, bend::DIRECTION_PICKS, explicit),
@@ -9967,7 +9965,6 @@ impl Dialog {
         for (label, accept, on) in rows.into_iter().chain(places).chain(align) {
             self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, accept, on);
         }
-        self.inputs.extend(wedge);
         // They stand in the row order right under Mode (`dialogs_dense`), not under a control's row.
         for input in &mut self.inputs {
             input.follows_control = false;
@@ -9981,6 +9978,7 @@ impl Dialog {
         use crate::dialogs_deform_body as deform;
         let Kind::DeformBody(k) = &mut self.kind else { return };
         let (picked, limits, direction) = (k.mode == deform::BendMode::Explicit, k.limits, k.new_direction.take());
+        let (fits, copy) = ([k.fits[0], k.fits[1] && k.unlinked], std::mem::take(&mut k.copy_fit));
         let labels: Vec<&str> = self.inputs.iter().map(|i| i.label).collect();
         if let Some(input) = self.inputs.get_mut(1) {
             let was = input.label;
@@ -9995,6 +9993,21 @@ impl Dialog {
         }
         for ((label, ..), on) in deform::TAPER_PLACES.into_iter().zip(limits) {
             self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, deform::PLACE_PICKS, on);
+        }
+        for ((label, ..), on) in deform::FITS.into_iter().zip(fits) {
+            self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, deform::FIT_PICKS, on);
+        }
+        if copy {
+            let [(from, _, kept_from), (to, _, kept_to)] = deform::FITS;
+            let items = self.inputs.iter().find(|i| i.label == from).map(|i| i.items.clone()).unwrap_or_default();
+            if let Some(input) = self.inputs.iter_mut().find(|i| i.label == to) {
+                input.items = items;
+            }
+            for key in [|kept: &str| kept.to_string(), deform::shown_key] {
+                if let Some(stored) = self.extra.get(&key(kept_from)).cloned() {
+                    self.extra.insert(key(kept_to), stored);
+                }
+            }
         }
         for input in self.inputs.iter_mut().skip(1) {
             input.follows_control = true;

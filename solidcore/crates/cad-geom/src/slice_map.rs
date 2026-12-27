@@ -191,8 +191,8 @@ impl SliceMap for BendFrame {
 pub enum SliceEnd {
     /// Turns it by this angle (radians).
     Turn(f64),
-    /// Scales it to this, both ways across the axis or only the first.
-    Scale(f64, bool),
+    /// Scales it to these, along `across` and along `side`.
+    Scale([f64; 2]),
 }
 
 /// A twist or taper: from `origin` along `along` over `length`, the share `profile` gives of its
@@ -253,7 +253,7 @@ impl Profile {
 
 impl AxisMap {
     /// The twist or taper along the axis `(origin, dir)` (`dir` unit) from `start` over `length`, by
-    /// `profile`'s share of `end`. A taper one way scales along `across`; without it the directions
+    /// `profile`'s share of `end`. A taper scales along `across` and square to it; without it the directions
     /// across are [`ring_across`]'s. `None` for no length, or an `across` not square to the axis.
     #[must_use]
     pub fn new(
@@ -320,9 +320,9 @@ impl SliceMap for AxisMap {
                     let (sin, cos) = (f * angle).det_sin_cos();
                     [s, a * cos - b * sin, a * sin + b * cos]
                 }
-                SliceEnd::Scale(scale, both) => {
-                    let k = 1.0 + (scale - 1.0) * f;
-                    [s, a * k, if both { b * k } else { b }]
+                SliceEnd::Scale(scales) => {
+                    let [k1, k2] = scales.map(|scale| 1.0 + (scale - 1.0) * f);
+                    [s, a * k1, b * k2]
                 }
             })
     }
@@ -346,15 +346,11 @@ impl SliceMap for AxisMap {
                     na * sin + nb * cos,
                 ]
             }
-            SliceEnd::Scale(scale, both) => {
-                let k = (1.0 + (scale - 1.0) * f).max(1e-6);
-                let slope = (scale - 1.0) * rate;
-                let (na, nb) = (na / k, if both { nb / k } else { nb });
-                [
-                    n - slope * (a * na + if both { b * nb } else { 0.0 }),
-                    na,
-                    nb,
-                ]
+            SliceEnd::Scale(scales) => {
+                let [k1, k2] = scales.map(|scale| (1.0 + (scale - 1.0) * f).max(1e-6));
+                let [slope1, slope2] = scales.map(|scale| (scale - 1.0) * rate);
+                let (na, nb) = (na / k1, nb / k2);
+                [n - slope1 * a * na - slope2 * b * nb, na, nb]
             }
         }))
     }
@@ -489,25 +485,20 @@ mod tests {
         assert!((map.point([0.0, 1.0, 0.0]) - Vec3::new(0.0, -1.0, 0.0)).length() < 1e-9);
     }
 
-    /// One way, only `across` scales; a way that is not square to the axis makes no map.
+    /// Along `across` and along the way square to it, each by its own; an `across` that is not square
+    /// to the axis makes no map.
     #[test]
-    fn a_taper_scales_one_way_or_both() {
+    fn a_taper_scales_each_way_by_its_own() {
         let axis = (Vec3::ZERO, Vec3::Z);
-        let map = |across, both| {
-            AxisMap::new(
-                axis,
-                (0.0, 10.0),
-                across,
-                SliceEnd::Scale(0.5, both),
-                linear(),
-            )
+        let map = |across, scales| {
+            AxisMap::new(axis, (0.0, 10.0), across, SliceEnd::Scale(scales), linear())
         };
         let p = Vec3::new(2.0, 4.0, 10.0);
-        let one = map(Some(Vec3::X), false).unwrap();
-        assert!((one.point(one.local(p)) - Vec3::new(1.0, 4.0, 10.0)).length() < 1e-9);
-        let both = map(None, true).unwrap();
+        let one = map(Some(Vec3::X), [0.5, 1.25]).unwrap();
+        assert!((one.point(one.local(p)) - Vec3::new(1.0, 5.0, 10.0)).length() < 1e-9);
+        let both = map(None, [0.5; 2]).unwrap();
         assert!((both.point(both.local(p)) - Vec3::new(1.0, 2.0, 10.0)).length() < 1e-9);
-        assert!(map(Some(Vec3::Z), false).is_none());
+        assert!(map(Some(Vec3::Z), [0.5, 1.0]).is_none());
     }
 
     /// Round an axis along Y at height 10 over the plane z = 0: a quarter of the circle on, a point
@@ -534,7 +525,7 @@ mod tests {
             (Vec3::ZERO, Vec3::Z),
             (0.0, 10.0),
             None,
-            SliceEnd::Scale(1.0, true),
+            SliceEnd::Scale([1.0; 2]),
             linear(),
         )
         .unwrap();

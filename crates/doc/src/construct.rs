@@ -715,6 +715,23 @@ fn sketch_curves(st: &ModelState, sketch: u64, curve: &str) -> Result<Vec<(Curve
     read_sketch_curve(ss, curve).map(|(pieces, _)| pieces)
 }
 
+/// Points along sketch curve `curve` of `ss`, close enough to find how far it reaches (within five
+/// millionths of a circle's radius).
+pub(crate) fn sketch_curve_points(ss: &crate::SolvedSketch, curve: &str) -> Result<Vec<Vec3>> {
+    const STEPS: u32 = 1024;
+    let (pieces, _) = read_sketch_curve(ss, curve)?;
+    let mut out = Vec::new();
+    for (c, [from, to]) in &pieces {
+        if let Curve::Line { start, end } = c {
+            out.extend([Vec3::from(*start), Vec3::from(*end)]);
+            continue;
+        }
+        let at = |i: u32| kernel::curves::curve_point(c, from + (to - from) * f64::from(i) / f64::from(STEPS));
+        out.extend((0..=STEPS).filter_map(at));
+    }
+    Ok(out)
+}
+
 /// Why a sketch curve has no exact form ([`exact_sketch_curve`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotExact {

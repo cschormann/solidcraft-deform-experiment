@@ -5,7 +5,7 @@
 
 use crate::det::{self, DetMath};
 use crate::vec_geom::Vec3Geom as _;
-use cad_values::Vec3;
+use cad_values::{Vec2, Vec3};
 
 /// The two directions an axis along the unit `u` is moved and tilted by: square to `u` and each
 /// other, right-handed in the order first, second, `u`. For an axis along X, Y or Z they are the
@@ -22,6 +22,35 @@ pub fn place_across(u: Vec3) -> (Vec3, Vec3) {
     let v = seed - u * seed.dot(u);
     let first = v * (1.0 / v.length());
     (first, u.cross(first))
+}
+
+/// The two ways across the axis along the unit `u` a taper scales by: `first` (unit, square to it),
+/// else [`place_across`]'s, and the one square to both.
+#[must_use]
+pub fn ways_across(u: Vec3, first: Option<Vec3>) -> [Vec3; 2] {
+    let first = first.unwrap_or_else(|| place_across(u).0);
+    [first, u.cross(first)]
+}
+
+/// The turn (column-major) that brings the units `a` and `b`, square to each other, to X and Y.
+#[must_use]
+pub fn turn_to_xy([a, b]: [Vec3; 2]) -> [[f64; 4]; 4] {
+    let c = a.cross(b);
+    [
+        [a.x, b.x, c.x, 0.0],
+        [a.y, b.y, c.y, 0.0],
+        [a.z, b.z, c.z, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
+/// The unit `way` as it runs in the plane of the units `x` and `y`: its direction there, and how
+/// much of a length along that direction lies along `way`. `None` where it is square to the plane.
+#[must_use]
+pub fn way_in_plane(way: Vec3, x: Vec3, y: Vec3) -> Option<(Vec2, f64)> {
+    let (a, b) = (way.dot(x), way.dot(y));
+    let share = det::hypot(a, b);
+    (share > 1e-9).then(|| (Vec2::new(a / share, b / share), share))
 }
 
 /// Two directions square to the unit direction `u` and to each other, fixed by `u` alone, so a turn
@@ -249,5 +278,21 @@ mod tests {
             (Vec3::new(1.0, 2.0, 4.0), Vec3::Z, Vec3::Y)
         );
         assert_eq!((p.axis, p.ends), (Vec3::X * -1.0, (-4.0, 2.0)));
+    }
+
+    /// The ways a taper scales by, turned to X and Y, and seen in a plane at a slant.
+    #[test]
+    fn ways_across_an_axis() {
+        assert_eq!(ways_across(Vec3::X, None), [Vec3::Y, Vec3::Z]);
+        assert_eq!(ways_across(Vec3::Z, Some(Vec3::Y)), [Vec3::Y, -Vec3::X]);
+        let turn = turn_to_xy([Vec3::Y, Vec3::Z]);
+        // Y goes to X, Z to Y and X to Z.
+        assert_eq!(turn[0], [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(turn[1], [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(turn[2], [0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(way_in_plane(Vec3::Z, Vec3::X, Vec3::Y), None);
+        let slanted = Vec3::new(0.6, 0.0, 0.8);
+        let (d, share) = way_in_plane(slanted, Vec3::X, Vec3::Y).unwrap();
+        assert!((d.x - 1.0).abs() < 1e-12 && d.y == 0.0 && (share - 0.6).abs() < 1e-12);
     }
 }

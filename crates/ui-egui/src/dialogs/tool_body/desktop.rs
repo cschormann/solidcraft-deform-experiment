@@ -145,7 +145,7 @@ impl ToolBody for DesktopToolBody<'_> {
         id: &str,
         picked: bool,
         tips: [&str; 2],
-        pick: Option<&'static str>,
+        pick: Option<(&'static str, &str)>,
         fields: impl IntoIterator<Item = Field<'a>>,
     ) -> (bool, Option<bool>) {
         use crate::ui_kit::{self as kit, BackingTooltipExt as _};
@@ -153,12 +153,12 @@ impl ToolBody for DesktopToolBody<'_> {
         let (top, right) = (self.ui.cursor().top(), self.ui.max_rect().right());
         let picks = &mut self.picks;
         let enter = kit::with_row_trailing(self.ui, 2.0 * side, |ui| match (pick, picks) {
-            (Some(label), Some(picks)) => picks.present_one(label, |field| render(ui, [field])).unwrap_or(false),
+            (Some((label, shown)), Some(picks)) => picks.present_as(label, shown, |field| render(ui, [field])).unwrap_or(false),
             _ => render(ui, fields),
         });
         let middle = top + kit::row_height() / 2.0;
         let mut clicked = None;
-        for (at, ((icon, tip), picks)) in ["move", "link"].into_iter().zip(tips).zip([false, true]).enumerate() {
+        for (at, ((icon, tip), picks)) in ["gizmo", "link"].into_iter().zip(tips).zip([false, true]).enumerate() {
             let centre = egui::pos2(right - side * (1.5 - at as f32), middle);
             let rect = egui::Rect::from_center_size(centre, egui::Vec2::splat(side));
             // In a child of its own, so the row's height stays that of the others.

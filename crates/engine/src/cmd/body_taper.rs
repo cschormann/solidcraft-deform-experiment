@@ -27,7 +27,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.taper", "Taper Bo
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(
-        "bodies: [body names]; axis: X|Y|Z, a construction axis, {origin?, dir}, {sketch, curve} (a line of a sketch) or {edge: [x,y,z]} (the taper axis, a line); start?: length or expr (where the taper starts, along the axis from its origin; default 0); length: length or expr (how far along the axis it runs); range?: instead of start and length, {direction?, start?, end?, placement?} measured from the bodies' own ends, which it follows: start and end are how far inside each end it runs (default 0), direction?, instead of axis, is the direction of an axis through the middle of the bodies' box (default its longest side), placement?: {offset_1?, offset_2?, offset_3?, tilt_1?, tilt_2?} moves that axis off the middle and tilts it about the point moved to, by the two directions square to it (Y and Z for X, Z and X for Y, X and Y for Z); offset_3 is along its own direction; first_limit?, second_limit?: with range, places picked for the start and the end instead of the bodies' own ends (each instead of the range's start or end inset): a flat face {face: [x,y,z]} or a plane {plane: XY|name|{origin, normal}}, a line in such a plane ({edge: [x,y,z]}, {sketch, curve} or {axis: name}), or a point ({vertex|point: [x,y,z]}, {sketch, point} or {construct_point: name}); a start past the end tapers the other way along the axis; scale: number or expr (the end slice's size as a ratio of the start's, above zero; past the end the body stays scaled by it); direction?: an axis as `axis` takes, square to it (a wedge: only that way across the axis is scaled; default both ways); tolerance?: length or expr (default 0.005 mm); start_continuity?, end_continuity?: g0|g1|g2 (how smoothly the taper starts and ends: g0 position, an even taper, the default; g1 tangent; g2 curvature); formula?: an expression in u, 0 at the start to 1 at the end, giving the share of the change from 1 to `scale` made there (`u` is the even taper); smooth functions only (sin, cos, tan, exp, ln, log, sqrt, sinh, cosh, tanh, atan, asinh, pow, ^); it sets the continuity aside; rigid?: [body name | {body, anchor?}] (bodies carried along without being deformed: moved and turned as the deformation moves and turns space at the anchor, a frame as solid.align's from_frame takes one, default the body's centre of mass; never also in bodies)",
+        "bodies: [body names]; axis: X|Y|Z, a construction axis, {origin?, dir}, {sketch, curve} (a line of a sketch) or {edge: [x,y,z]} (the taper axis, a line); start?: length or expr (where the taper starts, along the axis from its origin; default 0); length: length or expr (how far along the axis it runs); range?: instead of start and length, {direction?, start?, end?, placement?} measured from the bodies' own ends, which it follows: start and end are how far inside each end it runs (default 0), direction?, instead of axis, is the direction of an axis through the middle of the bodies' box (default its longest side), placement?: {offset_1?, offset_2?, offset_3?, tilt_1?, tilt_2?} moves that axis off the middle and tilts it about the point moved to, by the two directions square to it (Y and Z for X, Z and X for Y, X and Y for Z); offset_3 is along its own direction; first_limit?, second_limit?: with range, places picked for the start and the end instead of the bodies' own ends (each instead of the range's start or end inset): a flat face {face: [x,y,z]} or a plane {plane: XY|name|{origin, normal}}, a line in such a plane ({edge: [x,y,z]}, {sketch, curve} or {axis: name}), or a point ({vertex|point: [x,y,z]}, {sketch, point} or {construct_point: name}); a start past the end tapers the other way along the axis; scale: number or expr (the end slice's size as a ratio of the start's, above zero; past the end the body stays scaled by it); fit?: instead of scale, geometry the end is scaled to the size of, just covering it across the axis: a flat face {face: [x,y,z]}, an edge {edge: [x,y,z]} or a sketch curve {sketch, curve}, one that bounds a closed profile standing for the whole of it; scale_across?, fit_across?: the scale, or the geometry, for the other way across the axis, scale or fit being then for direction alone (default Y for X, Z for Y, X for Z); direction?: an axis as `axis` takes, square to it (a wedge: only that way across the axis is scaled; default both ways); tolerance?: length or expr (default 0.005 mm); start_continuity?, end_continuity?: g0|g1|g2 (how smoothly the taper starts and ends: g0 position, an even taper, the default; g1 tangent; g2 curvature); formula?: an expression in u, 0 at the start to 1 at the end, giving the share of the change from 1 to `scale` made there (`u` is the even taper); smooth functions only (sin, cos, tan, exp, ln, log, sqrt, sinh, cosh, tanh, atan, asinh, pow, ^); it sets the continuity aside; rigid?: [body name | {body, anchor?}] (bodies carried along without being deformed: moved and turned as the deformation moves and turns space at the anchor, a frame as solid.align's from_frame takes one, default the body's centre of mass; never also in bodies)",
     )];
 
 /// The axis forms a deform feature takes: not a sketch line without its sketch, nor a sketch axis.
@@ -64,7 +64,18 @@ fn taper_body(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => None,
         Some(d) => Some(line_axis(axis_param(s, 0, &json!({ "axis": d }), cmd)?, cmd, "direction")?),
     };
-    let scale = expr(p, "scale").ok_or_else(|| bad(cmd, "`scale` is required"))?;
+    let sized = |scale: &str, fit: &str| match (expr(p, scale), p.get(fit).filter(|v| !v.is_null())) {
+        (Some(_), Some(_)) => Err(bad(cmd, format!("give either `{scale}` or `{fit}`"))),
+        (scale, Some(v)) => Ok((scale, Some(super::construct::geo(s, Some(v), cmd, fit)?))),
+        (scale, None) => Ok((scale, None)),
+    };
+    let (scale, fit) = sized("scale", "fit")?;
+    let (scale_across, fit_across) = sized("scale_across", "fit_across")?;
+    let scale = match scale {
+        None if fit.is_none() => return Err(bad(cmd, "`scale` or `fit` is required")),
+        // Not used with a fit.
+        scale => scale.unwrap_or_else(|| Expr::from("1")),
+    };
     let tolerance = expr(p, "tolerance").unwrap_or_else(|| Expr::from("0.005 mm"));
     let end = |key: &str| -> Result<Continuity> {
         match p.get(key) {
@@ -89,10 +100,14 @@ fn taper_body(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => return Err(bad(cmd, "`formula` must be an expression in u")),
     };
     let (vals, _) = s.doc.param_values();
-    let note = taper_profile(&vals, &continuity, formula.as_deref())
-        .ok()
-        .zip(solidcraft_doc::expr::eval_with(&scale, &|n| vals.get(n).copied().ok_or_else(|| solidcraft_doc::DocError::Expr(n.into()))).ok())
-        .and_then(|(law, k)| k.to_kind(Kind::Unitless).ok().map(|k| taper_report(&law, k)));
+    let note = if fit.is_some() {
+        None
+    } else {
+        taper_profile(&vals, &continuity, formula.as_deref())
+            .ok()
+            .zip(solidcraft_doc::expr::eval_with(&scale, &|n| vals.get(n).copied().ok_or_else(|| solidcraft_doc::DocError::Expr(n.into()))).ok())
+            .and_then(|(law, k)| k.to_kind(Kind::Unitless).ok().map(|k| taper_report(&law, k)))
+    };
     let rigid = super::features_more::rigid_param(s, p, cmd, &bodies)?;
     let bodies = bodies.into_iter().map(BodyName::from).collect();
     let mut out = add_feature(
@@ -109,6 +124,9 @@ fn taper_body(s: &mut Session, p: &Value) -> Result<Value> {
             continuity,
             formula,
             range,
+            fit,
+            scale_across,
+            fit_across,
             first_limit,
             second_limit,
             rigid,
@@ -120,6 +138,19 @@ fn taper_body(s: &mut Session, p: &Value) -> Result<Value> {
         o.insert("note".into(), Value::String(note));
     }
     Ok(out)
+}
+
+/// The scale a taper's `fit` comes to now ([`solidcraft_doc::taper_fit`]): `to` as the command takes it,
+/// or as a feature stores it.
+///
+/// # Errors
+///
+/// A reference that is not found, or one that gives no scale.
+pub fn taper_fit(s: &Session, to: &Value, bodies: &[String], across: [cad_values::Vec3; 2], way: Option<usize>) -> Result<f64> {
+    let to = super::construct::geo(s, Some(to), "body.taper", "fit")?;
+    let names: Vec<&str> = bodies.iter().map(String::as_str).collect();
+    let (vals, _) = s.doc.param_values();
+    Ok(solidcraft_doc::taper_fit(&s.doc, &vals, &s.model.state(), s.active_component, &names, &to, across, way)?)
 }
 
 #[cfg(test)]
@@ -336,6 +367,90 @@ mod tests {
             let mut p = json!({"bodies": ["Bar"], "axis": "Z", "scale": 0.5});
             p.as_object_mut().unwrap().extend(picks.as_object().unwrap().clone());
             assert!(s.execute("body.taper", &p).is_err(), "accepted {picks}");
+        }
+    }
+
+    /// A scale of its own each way, by number or by the size of picked geometry: the bar's top comes
+    /// to 2 x 6 every time. A slice at `u` has the area 16 (1 - u/2) (1 + u/2) over 10 mm.
+    #[test]
+    fn body_taper_scales_each_way_and_to_picked_sizes() {
+        let made = |p: Value| {
+            let mut s = Session::new(solidcraft_doc::Document::new("test"));
+            run(&mut s, "parameters.add", json!({"name": "W", "expression": "2 mm"}));
+            run(&mut s, "solid.box", json!({"corner": [-2, -2, 0], "length": 4, "width": 4, "height": 30, "body_name": "Bar"}));
+            run(&mut s, "solid.box", json!({"corner": [20, 0, 0], "length": "W", "width": 6, "height": 5, "body_name": "Pad"}));
+            run(&mut s, "solid.cylinder", json!({"base": [40, 0, 0], "radius": 3, "height": 5, "body_name": "Pin"}));
+            let mut all = json!({"bodies": ["Bar"], "axis": "Z", "start": 10, "length": 10});
+            all.as_object_mut().unwrap().extend(p.as_object().unwrap().clone());
+            s.execute("body.taper", &all).map(|_| s)
+        };
+        let (pad, pin) = (json!({"face": [21, 3, 5]}), json!({"edge": [43, 0, 5]}));
+        for p in [
+            json!({"scale": 0.5, "scale_across": 1.5}),
+            json!({"scale": 1.5, "scale_across": 0.5, "direction": "Y"}),
+            json!({"fit": pad, "fit_across": pad}),
+            json!({"scale": 0.5, "fit_across": pin}),
+        ] {
+            let s = made(p.clone()).unwrap_or_else(|e| panic!("{p}: {e}"));
+            let (v, _, hi) = measure(&s, "Bar");
+            let want = 160.0 + 160.0 * 11.0 / 12.0 + 120.0;
+            assert!((v - want).abs() < want * 1e-4, "{p}: volume {v}, expected {want}");
+            assert!((hi[0] - 2.0).abs() < 1e-3 && (hi[1] - 3.0).abs() < 1e-3, "{p}: {hi:?}");
+        }
+        // Both ways alike, the bar just covers what is picked: the pad's 6 mm, an edge's 2 mm, and
+        // the size follows the pad.
+        for (fit, k) in [(pad, 1.5), (json!({"edge": [21, 0, 5]}), 0.5)] {
+            let mut s = made(json!({"fit": fit})).unwrap();
+            for (w, k) in [("2 mm", k), ("7 mm", 1.75)] {
+                run(&mut s, "parameters.change", json!({"name": "W", "expression": w}));
+                let want = 160.0 + 160.0 * (1.0 + k + k * k) / 3.0 + 160.0 * k * k;
+                let (v, ..) = measure(&s, "Bar");
+                assert!((v - want).abs() < want * 1e-4, "{fit} {w}: volume {v}, expected {want}");
+            }
+        }
+        for p in [
+            json!({}),
+            json!({"scale": 0.5, "fit": {"face": [21, 3, 5]}}),
+            json!({"scale": 0.5, "scale_across": 0}),
+            // An edge along the axis, and one along the other way.
+            json!({"fit": {"edge": [20, 0, 2]}}),
+            json!({"scale": 0.5, "fit_across": {"edge": [21, 0, 5]}}),
+            json!({"fit": {"face": [43, 0, 2]}}),
+        ] {
+            assert!(made(p.clone()).is_err(), "accepted {p}");
+        }
+    }
+
+    /// A sketch's rectangle sizes the end both ways from any one of its sides; a line alone, one way.
+    #[test]
+    fn body_taper_fits_a_sketch() {
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "solid.box", json!({"corner": [-2, -2, 0], "length": 4, "width": 4, "height": 30, "body_name": "Bar"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Size"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [12, 16]}));
+        run(&mut s, "sketch.line", json!({"points": [[20, 0], [23, 0]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let state = s.model.state();
+        let sketch = state.sketches.iter().find(|k| k.name == "Size").unwrap();
+        let side = sketch.profiles[0].outer_curves[0].clone();
+        let line = sketch.sketch.curves.iter().map(|c| c.id.clone()).rfind(|id| !sketch.profiles[0].outer_curves.contains(id)).unwrap();
+        let (side, line) = (json!({"sketch": "Size", "curve": side}), json!({"sketch": "Size", "curve": line}));
+        for (p, top) in [
+            (json!({"fit": side, "fit_across": side}), [1.0, 3.0]),
+            (json!({"fit": side}), [3.0, 3.0]),
+            (json!({"fit": line, "scale_across": 1}), [1.5, 2.0]),
+        ] {
+            let mut all = json!({"bodies": ["Bar"], "axis": "Z", "length": 30});
+            all.as_object_mut().unwrap().extend(p.as_object().unwrap().clone());
+            run(&mut s, "body.taper", all);
+            for (at, way) in [([1.0, 0.0], 0), ([0.0, 1.0], 1)] {
+                // The point of the top's edge that way.
+                let at = [at[0] * top[way], at[1] * top[way], 30.0];
+                let r = run(&mut s, "inspect.distance_to_body", json!({"body": "Bar", "points": [at]}));
+                let d = r["results"][0]["distance_mm"].as_f64().unwrap();
+                assert!(d.abs() < 1e-3, "{p}: {d} from the top's edge");
+            }
+            run(&mut s, "edit.undo", json!({}));
         }
     }
 

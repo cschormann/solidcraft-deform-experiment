@@ -41,10 +41,24 @@ pub struct TaperBodyParams {
     #[serde(default)]
     pub second_limit: Option<GeoRefParam>,
     /// The end slice's size as a ratio of the start slice's, above zero: `0.5` is half size,
-    /// `1.5` half again. Past the end the body stays scaled by it.
-    pub scale: NumberExpr,
+    /// `1.5` half again. Past the end the body stays scaled by it. Required unless `fit` is given.
+    #[serde(default)]
+    pub scale: Option<NumberExpr>,
+    /// Instead of `scale`, geometry the end is scaled to the size of: a flat face, an edge or a
+    /// sketch curve (one that bounds a closed profile stands for the whole profile). The bodies
+    /// come to just cover it across the axis, wherever along the axis it is.
+    #[serde(default)]
+    pub fit: Option<GeoRefParam>,
+    /// The end's scale the other way across the axis; `scale` or `fit` is then for `direction`
+    /// alone (left out: Y for an axis along X, Z for Y, X for Z).
+    #[serde(default)]
+    pub scale_across: Option<NumberExpr>,
+    /// Instead of `scale_across`, geometry the end is scaled to the size of that way, as `fit`.
+    #[serde(default)]
+    pub fit_across: Option<GeoRefParam>,
     /// For a wedge, the one way across the axis to scale: an axis in any of the forms `axis`
-    /// takes, whose direction is square to `axis`. Left out, both ways are scaled.
+    /// takes, whose direction is square to `axis`. Left out, both ways are scaled. With
+    /// `scale_across` or `fit_across`, the way `scale` or `fit` is for.
     #[serde(default)]
     pub direction: Option<RevolveAxis>,
     /// Refitting tolerance (length, default `0.005 mm`).

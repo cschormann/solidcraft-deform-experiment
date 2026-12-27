@@ -11623,7 +11623,7 @@ fn stored_placement_digest(doc: &Document, f: &Feature, st: Option<&ModelState>,
             reads.geo_with_anchor(doc, f.component, st, about, &mut h, &mut has_captured_anchor);
         }
         FeatureKind::BendBody { first_limit, second_limit, .. } | FeatureKind::TaperBody { first_limit, second_limit, .. } => {
-            for r in [first_limit, second_limit].into_iter().flatten() {
+            for r in [first_limit, second_limit].into_iter().chain(taper_fits(&f.kind)).flatten() {
                 reads.geo_with_anchor(doc, f.component, st, r, &mut h, &mut has_captured_anchor);
             }
         }
@@ -35448,9 +35448,10 @@ pub(crate) mod solid_sweep;
 pub use shaft_spline::{shaft_radius_at, spline_start_at};
 #[path = "eval_surface.rs"]
 mod surface;
+pub(crate) use surface::taper_fits;
 pub use surface::{
     BendPlaneAt, BendRingAt, bend_direction, bend_plane, bend_radius, bend_ring, bend_ring_box, bend_run, lattice_guides, lattice_options,
-    longest_side, refined_symmetric_uses_half_walls, surface_edge_names, taper_ends, twist_ends, twist_from_zero, twist_whole,
+    longest_side, refined_symmetric_uses_half_walls, surface_edge_names, taper_ends, taper_fit, twist_ends, twist_from_zero, twist_whole,
 };
 #[path = "eval_tab_slot.rs"]
 pub(crate) mod tab_slot;

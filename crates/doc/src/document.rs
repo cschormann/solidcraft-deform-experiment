@@ -5199,6 +5199,19 @@ pub enum FeatureKind {
         /// The range measured from the bodies' own ends instead of by `start` and `length`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<DeformRange>,
+        /// Geometry the bodies' end is scaled to the size of, instead of by `scale`
+        /// ([`crate::taper_fit`]): a flat face, an edge or a sketch curve, a closed profile's as
+        /// the whole profile.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fit: Option<GeoRef>,
+        /// The end's scale the other way across the axis, square to `direction` (or, without
+        /// one, to the first way the axis is placed by), or the geometry it is scaled to there.
+        /// With either, `scale` and `fit` are for the first way alone.
+        #[walk(unitless = "Scale across")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale_across: Option<Expr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fit_across: Option<GeoRef>,
         /// Places picked for the start and the end instead of the bodies' own ends, as a twist's
         /// limits; with a `range`, whose inset at that end is then 0. A start picked past the end
         /// tapers the other way along the axis.

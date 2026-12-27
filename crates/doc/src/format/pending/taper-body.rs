@@ -16,6 +16,12 @@
 //! `second_limit` (each a face, plane, line or point, left out when not picked) stand in for the
 //! bodies' first and last ends; a first past the second tapers back along the axis. A feature without `range` reads as before.
 //!
+//! `scale_across` is the end's scale the other way across the axis, square to `direction` or,
+//! without one, to the first way the axis is placed by. `fit` and `fit_across` (each a flat face,
+//! an edge or a sketch curve) stand in for the two scales: the end is scaled to that geometry's
+//! size, found again on every evaluation. All three are left out when not set, and a `direction`
+//! alone still scales one way only.
+//!
 //! Older designs do not contain `TaperBody` features and open unchanged. The last release opens a
 //! design carrying `TaperBody` with a newer-format warning, reads what it knows, and preserves the
 //! unknown feature record on save (`crates/doc/src/newer_file.rs`).
