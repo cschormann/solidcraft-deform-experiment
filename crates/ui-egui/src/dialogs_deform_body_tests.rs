@@ -147,7 +147,9 @@ fn a_tapers_axis_button_always_shows_the_gizmo() {
     assert!(!placing(away.clone()) && placing(button("place")));
     assert!(!placing(button("pick")) && placing(button("place")));
     assert!(!placing(away.clone()) && placing(json!({"widget": "Interactive axis position"})));
-    assert!(!placing(away) && placing(json!({"click": {"world": [0, 0, 8]}})));
+    assert!(!placing(away.clone()) && placing(json!({"click": {"world": [0, 0, 8]}})));
+    let eye = json!({"click": {"handle": "dialog:deform_axis:eye"}});
+    assert!(!placing(away) && placing(eye.clone()) && !placing(eye.clone()) && placing(eye));
 }
 
 /// One scale by default; unlinked, one for each way across the axis, the second starting as the first,
@@ -174,7 +176,7 @@ fn a_tapers_scale_unlinks_and_fits_what_is_picked() {
     run(&mut h, press("scale_from:pick"));
     assert_eq!((&sent(&h)[0], dots(&mut h)), (&json!("0.5"), [false; 2]), "nothing picked yet");
     run(&mut h, press("scale_from:place"));
-    run(&mut h, json!({"widget": "Unlink directions"}));
+    run(&mut h, json!({"widget": "Unlink scale"}));
     assert_eq!((sent(&h), dots(&mut h)), ([json!("0.5"), none.clone(), json!("0.5"), none.clone(), none.clone()], [true; 2]));
     assert!(h.widget("End scale X").is_some() && h.widget("End scale Y").is_some());
 
@@ -211,7 +213,7 @@ fn a_tapers_scale_unlinks_and_fits_what_is_picked() {
     d.inputs.iter_mut().find(|i| i.label == "Scale to").unwrap().items = vec![top_face(&h, "Pad")];
     h.app.dialog = Some(d);
     h.frames(3);
-    run(&mut h, json!({"widget": "Unlink directions"}));
+    run(&mut h, json!({"widget": "Unlink scale"}));
     let now = sent(&h);
     assert!(!now[1].is_null() && now[1] == now[3], "{now:?}");
 }

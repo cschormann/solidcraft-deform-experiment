@@ -38,6 +38,12 @@ pub trait ToolBody {
         expanded
     }
 
+    /// [`ToolBody::expanded`] with an eye at the right of its heading, lit while `shown`, for what
+    /// the group places in the view, with `tip` as its tooltip. Also whether the eye was clicked.
+    fn expanded_with_eye(&mut self, id: &str, label: &str, _shown: bool, _tip: &str) -> (bool, bool) {
+        (self.expanded(id, label, false), false)
+    }
+
     fn request_repaint(&self) {
         self.request_frame_after(Duration::ZERO);
     }

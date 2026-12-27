@@ -1307,8 +1307,14 @@ fn place_rows(
         (true, false) => tr!(app, "ui.deform_body.plane_group"),
         (true, true) => tr!(app, "ui.deform_body.plane_moved"),
     };
-    let open = host.expanded("deform_axis", label, false);
-    // Opened or closed by hand, it takes the gizmo with it; nothing else opens or closes it.
+    let (open, eye) = if k.op == Op::Taper {
+        host.expanded_with_eye("deform_axis", label, k.placing, tr!(app, "ui.deform_body.axis_show_tip"))
+    } else {
+        (host.expanded("deform_axis", label, false), false)
+    };
+    // The eye shows the gizmo or puts it away. Opened or closed by hand, the foldout takes the gizmo
+    // with it; nothing else opens or closes it.
+    k.placing ^= eye;
     if k.axis_open.is_some_and(|was| was != open) {
         k.placing = open;
     }
