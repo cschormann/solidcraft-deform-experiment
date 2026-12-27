@@ -9951,38 +9951,29 @@ pub(crate) struct ModeDrafts {
 }
 
 impl Dialog {
-    /// Twist, Taper and Bend Body: shows the picks of the Explicit mode or of the Interactive one
-    /// (`neutral`: with Bend's plane), each with what was picked while it was last shown.
-    pub(crate) fn deform_picks(&mut self, explicit: bool, op: crate::dialogs_deform_body::Op, rated: bool) {
-        use crate::dialogs_deform_body as bend;
-        let rows = [
-            (bend::DIRECTION, bend::DIRECTION_PICKS, !explicit),
-            (bend::BEND_AXIS, bend::DIRECTION_PICKS, explicit),
-            (bend::NEUTRAL, bend::NEUTRAL_PICKS, explicit && op == bend::Op::Bend),
-        ];
-        let places = bend::PLACES.map(|(label, ..)| (label, bend::PLACE_PICKS, explicit && op == bend::Op::Twist && rated));
-        let align = [bend::ALIGN, bend::SIDE].map(|label| (label, bend::ALIGN_PICKS, explicit && op == bend::Op::Twist && rated));
-        for (label, accept, on) in rows.into_iter().chain(places).chain(align) {
-            self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, accept, on);
-        }
-        // They stand in the row order right under Mode (`dialogs_dense`), not under a control's row.
-        for input in &mut self.inputs {
-            input.follows_control = false;
-        }
-        self.active = 1.min(self.inputs.len().saturating_sub(1));
-    }
-
-    /// Taper Body: shows the picks its values are set to take now (`dialogs_deform_body::rows`
-    /// presents each in its value's row), with what was picked while each was last shown.
-    pub(crate) fn taper_picks(&mut self) {
+    /// Twist, Taper and Bend Body: shows the picks its values are set to take now
+    /// (`dialogs_deform_body::rows` presents each in its value's row), with what was picked while each was
+    /// last shown.
+    pub(crate) fn deform_picks(&mut self) {
         use crate::dialogs_deform_body as deform;
         let Kind::DeformBody(k) = &mut self.kind else { return };
-        let (picked, limits, direction) = (k.mode == deform::BendMode::Explicit, k.limits, k.new_direction.take());
-        let (fits, copy) = ([k.fits[0], k.fits[1] && k.unlinked], std::mem::take(&mut k.copy_fit));
+        let (bend, picked, direction) = (k.op == deform::Op::Bend, k.picked, k.new_direction.take());
+        let copy = std::mem::take(&mut k.copy_fit);
+        let place = |((label, ..), on): ((&'static str, &str, &str), bool)| (label, deform::PLACE_PICKS, on);
+        let mut rows: Vec<_> = deform::LIMITS.into_iter().zip(k.limits).map(place).collect();
+        rows.push(place((deform::ZERO, k.zero)));
+        // The last one shown takes the next click.
+        rows.extend([deform::SIDE, deform::ALIGN].map(|label| (label, deform::ALIGN_PICKS, k.align)));
+        let fits = [k.fits[0], k.fits[1] && k.unlinked];
+        rows.extend(deform::FITS.into_iter().zip(fits).map(|((label, ..), on)| (label, deform::FIT_PICKS, on)));
+        if bend {
+            rows.extend([(deform::NEUTRAL, deform::NEUTRAL_PICKS, picked), (deform::BEND_AXIS, deform::DIRECTION_PICKS, k.round)]);
+        }
         let labels: Vec<&str> = self.inputs.iter().map(|i| i.label).collect();
         if let Some(input) = self.inputs.get_mut(1) {
             let was = input.label;
-            self.mode_drafts.replace_pick(input, if picked { deform::BEND_AXIS } else { deform::DIRECTION }, deform::DIRECTION_PICKS);
+            let label = if picked && !bend { deform::BEND_AXIS } else { deform::DIRECTION };
+            self.mode_drafts.replace_pick(input, label, deform::DIRECTION_PICKS);
             if picked && input.label != was {
                 self.active = 1;
             }
@@ -9991,11 +9982,8 @@ impl Dialog {
                 self.extra.remove(deform::RING_DIR);
             }
         }
-        for ((label, ..), on) in deform::TAPER_PLACES.into_iter().zip(limits) {
-            self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, deform::PLACE_PICKS, on);
-        }
-        for ((label, ..), on) in deform::FITS.into_iter().zip(fits) {
-            self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, deform::FIT_PICKS, on);
+        for (label, accept, on) in rows {
+            self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, accept, on);
         }
         if copy {
             let [(from, _, kept_from), (to, _, kept_to)] = deform::FITS;

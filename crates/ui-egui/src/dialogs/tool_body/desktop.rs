@@ -172,6 +172,11 @@ impl ToolBody for DesktopToolBody<'_> {
         (enter, clicked)
     }
 
+    fn pick_row(&mut self, label: &'static str) -> bool {
+        let Some(picks) = &mut self.picks else { return false };
+        picks.present_as(label, label, |field| render(self.ui, [field])).unwrap_or(false)
+    }
+
     fn expanded_with_eye(&mut self, id: &str, label: &str, shown: bool, tip: &str) -> (bool, bool) {
         use crate::ui_kit::{self as kit, BackingTooltipExt as _};
         let side = solidcraft_theme::Tokens::get().space_24;

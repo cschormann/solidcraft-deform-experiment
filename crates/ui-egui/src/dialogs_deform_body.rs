@@ -7,24 +7,24 @@
 //! the bodies begin, an empty Length runs to where they end. The numbers found go to the command,
 //! so the feature keeps them.
 //!
-//! Twist turns at a rate ([`Rate`]): by its angle for each length along the axis. Where it turns by
-//! nothing is a place along its range, in percent, or in Explicit a picked one; Explicit may also
-//! pick the places its insets are measured from. A twist saved with the end's whole angle instead
-//! keeps that and has none of these.
+//! No modes: every value is placed (by its gizmo, handle or number, following the bodies) or picked,
+//! in any mix. Two buttons at the end of each one's row switch it, and it keeps both what was placed
+//! and what was picked while the dialog is open. Until something is picked, one set to picking stays
+//! as it was placed. That goes for Twist's and Taper's axis and Bend's neutral plane, for where each
+//! starts and ends, and for how much it does:
 //!
-//! Taper has no modes: its axis, its start, its end and how much it scales are each placed (by its
-//! gizmo, handle or number, following the bodies) or picked, in any mix. Two buttons at the end of
-//! each one's row switch it, and it keeps both what was placed and what was picked while the dialog
-//! is open. Until something is picked, one set to picking stays as it was placed. A picked scale
-//! brings the end to the size of what is picked ([`solidcraft_engine::cmd::taper_fit`]). Unlinked,
-//! the two ways across the axis have a scale each.
+//! Twist turns at a rate ([`Rate`]): by its angle for each length along the axis, or by what turns a
+//! side of the bodies into line with a picked line. Where it turns by nothing is a place along its
+//! range, in percent, or a picked one. A twist saved with the end's whole angle instead keeps that,
+//! and only its axis can be picked.
 //!
-//! Bend has two modes ([`BendMode`]). Interactive: a neutral plane through the bodies' middle, along
-//! the picked direction, else their longest side, and facing the way they are thinnest; moved and
-//! turned from there by the gizmo Twist's and Taper's axis has. The bend is the angle from one end
-//! of the bodies to the other, 0 for flat, or (under Advanced) the plane's radius. The command keeps
-//! these values (`plane`), so the bend follows the bodies. Explicit: the axis and the neutral plane
-//! are picked. Each mode keeps its own values while the dialog is open ([`switch_mode`]).
+//! A picked scale of Taper's brings the end to the size of what is picked
+//! ([`solidcraft_engine::cmd::taper_fit`]). Unlinked, the two ways across the axis have a scale each.
+//!
+//! Bend's neutral plane is placed through the bodies' middle, along X, Y, Z or their longest side, and
+//! facing the way they are thinnest; moved and turned from there by the gizmo Twist's and Taper's axis
+//! has. The bend is the angle from one end of the bodies to the other, 0 for flat, or the plane's
+//! radius, or it goes round a picked axis, whose distance from the plane is the radius.
 use crate::dialogs::tool_body::ToolBody;
 use crate::{
     SolveApp,
@@ -36,7 +36,8 @@ use crate::{
 };
 use cad_geom::axis_geom::{is_square_to, seen_alike};
 use cad_geom::deform_place::{
-    box_along, box_reach, components, place_across, ring_ways, square_across, thinnest_is_second, tilted_axis, ways_across,
+    TurnedPlane, box_along, box_reach, components, faces_round, opposed, place_across, ring_ways, square_across, thinnest_is_second, tilted_axis,
+    ways_across,
 };
 use cad_geom::det::DetMath;
 use cad_geom::slice_map::BendFrame;
@@ -54,18 +55,14 @@ use solidcraft_engine::{
 /// edge or face that is gone): sent to the command as stored until another is picked.
 const KEPT_AXIS: &str = "deform_axis";
 
-/// Explicit, a twist at a rate: the pick where it turns by nothing, and those its insets are measured
-/// from instead of the bodies' ends. Each with the command's name for it, and the key its stored
-/// reference is kept under in `extra` where the view cannot show it.
-pub(crate) const PLACES: [(&str, &str, &str); 3] = [
-    ("Zero (optional)", "zero", "deform_zero"),
-    ("Start limit (optional)", "first_limit", "deform_first_limit"),
-    ("End limit (optional)", "second_limit", "deform_second_limit"),
-];
-
-/// Taper: the picks for its start and end, each in its value's row while that is picked, not placed.
-pub(crate) const TAPER_PLACES: [(&str, &str, &str); 2] =
+/// The picks for where a deformation starts and ends, each in its value's row while that is picked, not
+/// placed. Each with the command's name for it, and the key its stored reference is kept under in
+/// `extra` where the view cannot show it.
+pub(crate) const LIMITS: [(&str, &str, &str); 2] =
     [("Start at", "first_limit", "deform_first_limit"), ("End at", "second_limit", "deform_second_limit")];
+
+/// Twist: the pick for where it turns by nothing.
+pub(crate) const ZERO: (&str, &str, &str) = ("Zero at", "zero", "deform_zero");
 
 /// Taper: the picks for its scale, or for each way across the axis its own.
 pub(crate) const FITS: [(&str, &str, &str); 2] = [("Scale to", "fit", "deform_fit"), ("Scale the other way to", "fit_across", "deform_fit_across")];
@@ -77,10 +74,10 @@ pub(crate) const FIT_PICKS: crate::selection::Accept = PLANAR_FACES | EDGES | CU
 pub(crate) const PLACE_PICKS: crate::selection::Accept =
     PLANES | PLANAR_FACES | AXES | EDGES | CURVES | VERTICES | POINTS | CONSTRUCTION_POINTS | SNAP_POINTS;
 
-/// Explicit, a twist at a rate: the line it turns the bodies into line with instead of by an angle, and
-/// the side of them that is lined up.
-pub(crate) const ALIGN: &str = "Align to (optional)";
-pub(crate) const SIDE: &str = "Side to align (optional)";
+/// Twist: the line it turns the bodies into line with instead of by an angle, and the side of them that
+/// is lined up.
+pub(crate) const ALIGN: &str = "Align to";
+pub(crate) const SIDE: &str = "Side to align";
 pub(crate) const ALIGN_PICKS: crate::selection::Accept = AXES | EDGES | CURVES;
 const KEPT_ALIGN: &str = "deform_align";
 const KEPT_SIDE: &str = "deform_align_side";
@@ -120,22 +117,12 @@ impl Op {
     }
 }
 
-/// How the axis (and Bend's neutral plane) is given.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BendMode {
-    /// Set on the bodies: Bend's plane, Twist's and Taper's axis through their middle.
-    #[default]
-    Interactive,
-    /// By picking it.
-    Explicit,
-}
-
 #[derive(Clone, Debug)]
 pub struct DeformBody {
     pub op: Op,
-    /// How the axis is given.
-    pub mode: BendMode,
-    /// Twist and Taper: how far inside the bodies' first end along the axis the range starts.
+    /// Whether the axis (Bend: the neutral plane) is picked, not placed.
+    pub picked: bool,
+    /// How far inside the bodies' first end along the axis (Bend: the plane) it starts.
     pub start: String,
     /// How far inside their last end it ends.
     pub end: String,
@@ -148,7 +135,7 @@ pub struct DeformBody {
     pub unlinked: bool,
     /// Whether each of the two is picked, not placed.
     pub fits: [bool; 2],
-    /// The other way's pick is to start as the first's ([`crate::dialogs::Dialog::taper_picks`] takes it).
+    /// The other way's pick is to start as the first's ([`crate::dialogs::Dialog::deform_picks`] takes it).
     pub copy_fit: bool,
     /// The first way as Edit Feature found it stored, and where it points; `None` for the first the
     /// axis is placed by.
@@ -158,7 +145,7 @@ pub struct DeformBody {
     pub ends: [usize; 2],
     /// A profile in `u` instead of `ends`; empty for none.
     pub formula: String,
-    /// Interactive: the three offsets of the axis (Bend: the plane) from the bodies' middle and its
+    /// The three offsets of the placed axis (Bend: the plane) from the bodies' middle and its
     /// three tilts, by the directions of `place_across`. An axis has no third tilt.
     pub place: [String; 6],
     /// The gizmo that moves and tilts the axis or plane is shown, until a click anywhere else.
@@ -172,14 +159,20 @@ pub struct DeformBody {
     pub by_radius: bool,
     /// Bend: whether the plane faces the second direction across its own; `None`: the thinnest.
     pub facing: Option<bool>,
-    /// Interactive: the direction's pick and the direction itself when last drawn ([`follow_direction`]).
+    /// The direction's pick and the direction itself when last drawn ([`follow_direction`]).
     direction: Option<(Option<Sel>, Vec3)>,
-    /// The other mode's values, once it has been shown ([`switch_mode`]).
-    other: Option<Box<DeformBody>>,
-    /// Taper: whether its start and its end are picked places, not insets.
+    /// Whether the start and the end are picked places, not insets.
     pub limits: [bool; 2],
-    /// Taper: the way its placed axis is to run from now, by name (`None` along the longest side),
-    /// just chosen ([`crate::dialogs::Dialog::taper_picks`] takes it).
+    /// Whether an inset is measured from that picked place too, as the feature was stored.
+    pub beside: [bool; 2],
+    /// Twist: whether where it turns by nothing is picked.
+    pub zero: bool,
+    /// Twist: whether a picked line sets its rate.
+    pub align: bool,
+    /// Bend: whether it goes round a picked axis.
+    pub round: bool,
+    /// The way the placed axis or plane is to run from now, by name (`None` along the longest side),
+    /// just chosen ([`crate::dialogs::Dialog::deform_picks`] takes it).
     pub new_direction: Option<Option<&'static str>>,
     /// Twist: `angle` is a rate. `None` in Edit Feature of one saved with the end's whole angle.
     pub rate: Option<Rate>,
@@ -207,7 +200,7 @@ impl DeformBody {
     fn new(op: Op) -> Self {
         Self {
             op,
-            mode: BendMode::Interactive,
+            picked: false,
             start: "0 mm".into(),
             end: "0 mm".into(),
             angle: "90 deg".into(),
@@ -229,8 +222,11 @@ impl DeformBody {
             by_radius: false,
             facing: None,
             direction: None,
-            other: None,
             limits: [false; 2],
+            beside: [false; 2],
+            zero: false,
+            align: false,
+            round: false,
             new_direction: None,
             rate: (op == Op::Twist).then(Rate::default),
         }
@@ -248,32 +244,17 @@ pub(crate) const NEUTRAL: &str = "Neutral plane";
 pub(crate) const DIRECTION_PICKS: crate::selection::Accept = AXIS_PICKS | CURVES;
 pub(crate) const NEUTRAL_PICKS: crate::selection::Accept = PLANES | PLANAR_FACES | CURVES;
 
-/// The picks of `op` in `mode`: the bodies, then the direction or the axis, then the operation's own
-/// (`rated`: a twist at a rate).
-fn inputs(op: Op, mode: BendMode, rated: bool) -> Vec<SelInput> {
-    let explicit = mode == BendMode::Explicit;
-    let mut v = vec![SelInput::new("Bodies", BODIES, true), SelInput::new(if explicit { BEND_AXIS } else { DIRECTION }, DIRECTION_PICKS, false)];
-    match op {
-        Op::Twist if explicit && rated => {
-            v.extend(PLACES.map(|(label, ..)| SelInput::new(label, PLACE_PICKS, false)));
-            v.extend([ALIGN, SIDE].map(|label| SelInput::new(label, ALIGN_PICKS, false)));
-        }
-        Op::Twist => {}
-        Op::Taper => {
-            for input in v.iter_mut().skip(1) {
-                input.follows_control = true;
-            }
-        }
-        Op::Bend if explicit => v.push(SelInput::new(NEUTRAL, NEUTRAL_PICKS, false)),
-        Op::Bend => {}
-    }
-    v
+/// The picks a dialog of `op` opens with: the bodies, then the direction or the axis picked. The others
+/// come and go with what is picked ([`crate::dialogs::Dialog::deform_picks`]).
+fn inputs(op: Op, picked: bool) -> Vec<SelInput> {
+    let label = if picked && op != Op::Bend { BEND_AXIS } else { DIRECTION };
+    vec![SelInput::new("Bodies", BODIES, true), SelInput::new(label, DIRECTION_PICKS, false).follows_control()]
 }
 
 /// The dialog's `extra` key for a centre line direction that is no pick (carried over from a
 /// picked axis), used while none is picked.
 pub(crate) const RING_DIR: &str = "ring_dir";
-/// The neutral plane an Explicit bend keeps as numbers while none is picked.
+/// The neutral plane a bend keeps as numbers while none is picked.
 const KEPT_NEUTRAL: &str = "deform_neutral";
 
 /// The bodies picked (a face or edge pick stands for its body).
@@ -325,9 +306,9 @@ fn kept_line(extra: &Map<String, Value>, key: &str) -> Option<(Vec3, Vec3)> {
     Some((vec3(v.get("origin"))?, vec3(v.get("dir"))?))
 }
 
-/// Explicit: the axis line (a point and a unit direction), from the pick or the line kept.
-pub(crate) fn axis_line(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<(Vec3, Vec3)> {
-    let (o, d) = match crate::selection::items(inputs, 1).first() {
+/// The picked axis (a point and a unit direction), from the pick or the line kept.
+fn axis_line(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<(Vec3, Vec3)> {
+    let (o, d) = match picked(inputs, BEND_AXIS) {
         Some(sel) => crate::dialogs::axis_of(app, sel)?,
         None => kept_line(extra, KEPT_AXIS)?,
     };
@@ -356,7 +337,7 @@ pub(crate) struct Range {
     stored_way: bool,
     /// Taper: the end's scale each way, as placed or as what is picked gives it, where they make one.
     pub scales: Option<[f64; 2]>,
-    /// Interactive: what the axis's placement is measured from.
+    /// What the axis's placement is measured from, while it is placed.
     pub placed: Option<Placed>,
 }
 
@@ -375,9 +356,8 @@ pub(crate) struct Twist {
     /// Lined up with a line: the side of the bodies that is and the direction a quarter turn on from it,
     /// and the angle its rate comes to.
     pub aligned: Option<([Vec3; 2], f64)>,
-    /// At a rate: the length its angle is turned over, where along the axis it turns by nothing, and
-    /// whether that is a picked place.
-    pub rate: Option<(f64, f64, bool)>,
+    /// At a rate: the length its angle is turned over, and where along the axis it turns by nothing.
+    pub rate: Option<(f64, f64)>,
 }
 
 /// Where the gizmo moves and tilts an axis from: the bodies' middle, the two directions square to
@@ -390,13 +370,6 @@ pub(crate) struct Placed {
     pub half: [f64; 3],
     pub offset: [f64; 3],
     pub tilt: [f64; 3],
-}
-
-impl Placed {
-    /// The point the axis or plane goes through and turns about.
-    pub fn origin(&self) -> Vec3 {
-        self.across.iter().zip(self.offset).fold(self.middle, |at, (way, by)| at + *way * by)
-    }
 }
 
 /// The offsets (mm) and tilts (radians) of the axis or plane, an empty one 0.
@@ -485,8 +458,8 @@ fn longest(s: &solidcraft_engine::Session, inputs: &[SelInput]) -> Option<&'stat
 
 pub(crate) fn range(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<Range> {
     let b = bend_box(app, &picked_bodies(inputs))?;
-    let waiting = awaits_axis(k, inputs, extra);
-    let (origin, dir, placed, u) = if k.mode == BendMode::Interactive || waiting {
+    let waiting = awaits_pick(k, inputs, extra);
+    let (origin, dir, placed, u) = if !k.picked || waiting {
         let (middle, u) = ((b.0 + b.1) * 0.5, ring_dir(app, k, inputs, extra, b)?);
         let at = placed(app, k, b, u)?;
         let (by, dir) = tilted_axis(u, at.offset, [at.tilt[0], at.tilt[1]]);
@@ -497,31 +470,24 @@ pub(crate) fn range(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: 
     };
     let (mut dir, mut around) = (dir, box_along(b, origin, dir));
     let reach = box_reach(b, origin, dir);
-    let inset = |text: &str| if text.trim().is_empty() { Some(0.0) } else { value(app, text, ValueKind::Length) };
-    let places = if k.rate.is_some() && k.mode == BendMode::Explicit { stations(app, inputs, extra, (origin, dir))? } else { [None; 3] };
-    let mut ends = solidcraft_engine::doc::twist_ends(around, [places[1], places[2]]);
-    let mut insets = [inset(&k.start)?, inset(&k.end)?];
-    if k.op == Op::Taper {
-        let mut limits = [None; 2];
-        for (((at, (label, _, kept)), on), inset) in limits.iter_mut().zip(TAPER_PLACES).zip(k.limits).zip(&mut insets) {
-            // Until something is picked it stays where it was placed.
-            if on && let Some(station) = place_station(app, inputs, extra, (label, kept), (origin, dir))? {
-                *at = Some(station);
-                *inset = 0.0;
-            }
-        }
-        let back;
-        (ends, back) = solidcraft_engine::doc::taper_ends(around, limits);
+    let (limits, insets) = placed_ends(app, k, inputs, extra, (origin, dir))?;
+    let ends = if k.op == Op::Taper {
+        let (ends, back) = solidcraft_engine::doc::taper_ends(around, limits);
         if back {
             (dir, around) = (dir * -1.0, (-around.1, -around.0));
         }
-    }
+        ends
+    } else {
+        solidcraft_engine::doc::twist_ends(around, limits)
+    };
     let (lo, hi) = around;
     let start = ends.0 + insets[0];
     let length = ends.1 - insets[1] - start;
-    let aligned = if k.rate.is_some() && k.mode == BendMode::Explicit { aligned(app, inputs, extra, (origin, dir), b) } else { Some(None) };
+    let aligned = if k.align { aligned(app, inputs, extra, (origin, dir), u, b.1 - b.0) } else { Some(None) };
+    let (zero, _, kept) = ZERO;
+    let zero = if k.zero { place_station(app, inputs, extra, (zero, kept), (origin, dir))? } else { None };
     let twist = match aligned {
-        Some(aligned) if k.op == Op::Twist => twist_at(app, k, places[0], aligned, hi - lo, (start, length)),
+        Some(aligned) if k.op == Op::Twist => twist_at(app, k, zero, aligned, hi - lo, (start, length)),
         _ => None,
     };
     // The first way, square to the axis before its tilt; a tilted one takes it with it, as the feature does.
@@ -561,9 +527,39 @@ fn axis_name(way: Vec3, other: &'static str) -> &'static str {
     [("X", way.x), ("Y", way.y), ("Z", way.z)].into_iter().find(|(_, c)| c.abs() > 1.0 - 1e-9).map_or(other, |(n, _)| n)
 }
 
-/// Whether Taper's axis is set to be picked and nothing is yet: it stays where it was placed.
-fn awaits_axis(k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
-    k.op == Op::Taper && k.mode == BendMode::Explicit && crate::selection::items(inputs, 1).is_empty() && !extra.contains_key(KEPT_AXIS)
+/// Whether something is picked in the box `label`, or kept for it.
+fn given(inputs: &[SelInput], extra: &Map<String, Value>, label: &str) -> bool {
+    picked(inputs, label).is_some() || kept_key(label).is_some_and(|key| extra.contains_key(key))
+}
+
+/// Whether the axis (Bend: the neutral plane) is set to be picked and nothing is yet: it stays where it
+/// was placed.
+fn awaits_pick(k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
+    k.picked && !given(inputs, extra, if k.op == Op::Bend { NEUTRAL } else { BEND_AXIS })
+}
+
+/// How far along `axis` each picked end lies, `None` for one that is placed, and the insets (mm) from
+/// those or from the bodies' ends.
+fn placed_ends(
+    app: &SolveApp,
+    k: &DeformBody,
+    inputs: &[SelInput],
+    extra: &Map<String, Value>,
+    axis: (Vec3, Vec3),
+) -> Option<([Option<f64>; 2], [f64; 2])> {
+    let inset = |text: &str| if text.trim().is_empty() { Some(0.0) } else { value(app, text, ValueKind::Length) };
+    let mut insets = [inset(&k.start)?, inset(&k.end)?];
+    let mut limits = [None; 2];
+    for ((((at, (label, _, kept)), on), beside), inset) in limits.iter_mut().zip(LIMITS).zip(k.limits).zip(k.beside).zip(&mut insets) {
+        // Until something is picked it stays where it was placed.
+        if on && let Some(station) = place_station(app, inputs, extra, (label, kept), axis)? {
+            *at = Some(station);
+            if !beside {
+                *inset = 0.0;
+            }
+        }
+    }
+    Some((limits, insets))
 }
 
 /// The end's scale each way across a taper's axis: its field's, or what the geometry picked for it
@@ -611,14 +607,16 @@ fn fitted(app: &SolveApp, to: &Value, bodies: &[String], ways: [Vec3; 2], way: O
     scale
 }
 
-/// What an aligned twist lines up and by how much, for bodies in the box `b`; `Some(None)` where nothing
+/// What an aligned twist lines up and by how much, for bodies as large as `size` round an axis that ran
+/// along `u` before its tilt; `Some(None)` where nothing
 /// is picked to align to, `None` where what is cannot be used.
 fn aligned(
     app: &SolveApp,
     inputs: &[SelInput],
     extra: &Map<String, Value>,
     (origin, dir): (Vec3, Vec3),
-    b: (Vec3, Vec3),
+    u: Vec3,
+    size: Vec3,
 ) -> Option<Option<solidcraft_engine::kernel::services::twist::Aligned>> {
     use solidcraft_engine::kernel::services::twist::{twist_align, widest_across};
     let arr = |v: Vec3| [v.x, v.y, v.z];
@@ -630,7 +628,7 @@ fn aligned(
     let side = match picked(inputs, SIDE) {
         Some(sel) => arr(crate::dialogs::axis_of(app, sel)?.1),
         None if extra.contains_key(KEPT_SIDE) => arr(vec3(extra.get(KEPT_SIDE)?.get("dir"))?),
-        None => widest_across(arr(dir), arr(b.1 - b.0))?,
+        None => widest_across(arr(u), arr(size))?,
     };
     twist_align(arr(origin), arr(dir), side, (arr(at), arr(along))).ok().map(Some)
 }
@@ -638,16 +636,6 @@ fn aligned(
 /// The pick in the box `label`.
 fn picked<'a>(inputs: &'a [SelInput], label: &str) -> Option<&'a Sel> {
     inputs.iter().find(|i| i.label == label)?.items.first()
-}
-
-/// How far along the axis each of [`PLACES`] lies, `None` where none is picked. `None` altogether where
-/// one cannot be found.
-fn stations(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>, axis: (Vec3, Vec3)) -> Option<[Option<f64>; 3]> {
-    let mut out = [None; 3];
-    for (at, (label, _, kept)) in out.iter_mut().zip(PLACES) {
-        *at = place_station(app, inputs, extra, (label, kept), axis)?;
-    }
-    Some(out)
 }
 
 /// How far along `axis` the place picked in the box `label` lies; `Some(None)` where none is picked.
@@ -753,7 +741,7 @@ fn twist_at(
         None => (angle * length / per, (zero_at, angle), None),
     };
     let at_ends = (turn * (law(0.0)?[0] - there), turn * (law(1.0)?[0] - there));
-    Some(Twist { whole: turn, there, at_ends, ring, aligned, rate: Some((per, zero_at, at.is_some())) })
+    Some(Twist { whole: turn, there, at_ends, ring, aligned, rate: Some((per, zero_at)) })
 }
 
 /// The share of a twist or taper at each place along its range, from 0 to 1, and how fast it changes.
@@ -782,7 +770,11 @@ pub(crate) struct BendView {
     /// Whether the dot for the bend's end stands against the bend axis's direction, not along it, and
     /// the start's the other way ([`BendView::dots_for`]).
     pub swapped: bool,
-    /// Interactive: what the plane's placement is measured from.
+    /// The plane's own point: the one that stays put, unless it bends round a picked axis.
+    own: Vec3,
+    /// Whether it does: the bend's foot then stays under that.
+    pub round: bool,
+    /// What the plane's placement is measured from, while it is placed.
     pub placed: Option<Placed>,
 }
 
@@ -831,23 +823,23 @@ impl BendView {
         (self.at.ends.1 - self.at.ends.0).max(1e-3)
     }
 
-    /// Where the plane's own point lies along it, the one that stays put: off the bend's foot
-    /// ([`BendPlaneAt::origin`]) where it is on a straight part.
+    /// Where the plane's own point lies along it: off the bend's foot ([`BendPlaneAt::origin`]) where it
+    /// is on a straight part, or the bend is round a picked axis.
     pub fn still(&self) -> f64 {
-        self.placed.as_ref().map_or(0.0, |p| distance_along(p.origin().into(), self.at.origin.into(), self.at.along.into()))
+        distance_along(self.own.into(), self.at.origin.into(), self.at.along.into())
     }
 
     /// The same bend between other ends, `run` measured as the one now is; the angle stays, or by
-    /// radius (`by_radius`) that.
+    /// radius (`by_radius`) or round an axis that.
     pub fn with_run(&self, run: (f64, f64), by_radius: bool) -> Self {
         let mut at = self.at;
-        let foot = self.still().max(run.0).min(run.1);
+        let foot = if self.round { 0.0 } else { self.still() }.max(run.0).min(run.1);
         let from_foot = |(a, b): (f64, f64)| (a - foot, b - foot);
-        if !by_radius {
+        if !by_radius && !self.round {
             at.curvature = self.at.angle() / (run.1 - run.0).max(1e-6);
         }
         (at.origin, at.ends, at.run) = (at.origin + at.along * foot, from_foot(at.ends), from_foot(run));
-        Self { at, across: self.across, swapped: self.swapped, placed: self.placed }
+        Self { at, ..*self }
     }
 
     /// The length that bends.
@@ -856,29 +848,65 @@ impl BendView {
     }
 }
 
-/// The Interactive bend's plane, if its values make one: flat too.
+/// The bend's plane, if its values and picks make one: flat too.
 pub(crate) fn bend_view(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<BendView> {
     let b = bend_box(app, &picked_bodies(inputs))?;
-    if k.mode == BendMode::Explicit {
-        let f = explicit_frame(app, inputs, extra)?;
-        // At the bodies' middle along the axis, wherever the picked line has its origin.
-        let (lo, hi) = box_along(b, f.origin, f.axis);
-        let origin = f.origin + f.axis * (0.5 * (lo + hi));
-        let ends = box_along(b, origin, f.along);
-        // The axis has to lie over the part that bends: up to it, where the insets leave it out.
-        let run = solidcraft_engine::doc::bend_run(ends, bend_insets(app, k)?).ok()?;
-        let run = (run.0.min(0.0), run.1.max(0.0));
-        let at = BendPlaneAt { origin, along: f.along, normal: f.towards, axis: f.axis, ends, run, curvature: 1.0 / f.radius };
-        return Some(BendView { at, across: (0.5 * (lo - hi), 0.5 * (hi - lo)), swapped: false, placed: None }.dots_for(app));
-    }
     let u = ring_dir(app, k, inputs, extra, b)?;
-    let placed = placed(app, k, b, u)?;
-    let at = solidcraft_engine::doc::bend_plane(b, u, faces_second(k, b, u), placed.offset, placed.tilt, bend_amount(app, k)?, bend_insets(app, k)?)
-        .ok()?;
-    Some(BendView { at, across: box_along(b, at.origin, at.axis), swapped: false, placed: Some(placed) }.dots_for(app))
+    let axis = if bends_round(k, inputs, extra) { Some(axis_line(app, inputs, extra)?) } else { None };
+    let faces_second = faces_second(k, b, u, axis.map(|(_, dir)| dir));
+    let (plane, placed) = if k.picked && !awaits_pick(k, inputs, extra) {
+        let plane = picked_plane(app, inputs, extra, axis.map(|(_, dir)| dir))?;
+        (solidcraft_engine::doc::picked_neutral(b, u, faces_second, plane).ok()?, None)
+    } else {
+        let at = placed(app, k, b, u)?;
+        // Nothing moves a plane that is to be picked.
+        (solidcraft_engine::doc::neutral_plane(b, u, faces_second, at.offset, at.tilt).ok()?, (!k.picked).then_some(at))
+    };
+    let view = match axis {
+        Some(axis) => round_view(app, k, inputs, extra, (axis, &plane, b)),
+        None => {
+            let (limits, insets) = placed_ends(app, k, inputs, extra, (plane.origin, plane.along))?;
+            let at = solidcraft_engine::doc::bend_on(&plane, bend_amount(app, k)?, insets, limits).ok()?;
+            Some(BendView { at, across: box_along(b, at.origin, at.axis), swapped: false, own: plane.origin, round: false, placed: None })
+        }
+    }?;
+    Some(BendView { placed, ..view }.dots_for(app))
 }
 
-/// How far the Interactive bend goes: an angle (radians) or a radius (mm).
+/// The bend of `plane` round the picked `axis`, for bodies in the box `b`.
+fn round_view(
+    app: &SolveApp,
+    k: &DeformBody,
+    inputs: &[SelInput],
+    extra: &Map<String, Value>,
+    (axis, plane, b): ((Vec3, Vec3), &TurnedPlane, (Vec3, Vec3)),
+) -> Option<BendView> {
+    let (at, dir) = axis;
+    let mut f = BendFrame::round_axis(axis, (plane.origin, plane.normal))?;
+    // From start to end the way the plane runs, whichever way round the axis was given.
+    if opposed(f.along, plane.along) {
+        f = BendFrame::round_axis((at, dir * -1.0), (plane.origin, plane.normal))?;
+    }
+    // At the bodies' middle along the axis, wherever the picked line has its origin.
+    let (lo, hi) = box_along(b, f.origin, f.axis);
+    let origin = f.origin + f.axis * (0.5 * (lo + hi));
+    let ends = box_along(b, origin, f.along);
+    let (limits, insets) = placed_ends(app, k, inputs, extra, (origin, f.along))?;
+    // The axis has to lie over the part that bends: up to it, where the ends leave it out.
+    let run = solidcraft_engine::doc::bend_run(solidcraft_engine::doc::twist_ends(ends, limits), insets).ok()?;
+    let run = (run.0.min(0.0), run.1.max(0.0));
+    let at = BendPlaneAt { origin, along: f.along, normal: f.towards, axis: f.axis, ends, run, curvature: 1.0 / f.radius };
+    // A picked plane has no place of its own along it.
+    let own = if k.picked { origin } else { plane.origin };
+    Some(BendView { at, across: (0.5 * (lo - hi), 0.5 * (hi - lo)), swapped: false, own, round: true, placed: None })
+}
+
+/// Whether the bend goes round an axis picked, not by its angle or radius.
+fn bends_round(k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
+    k.round && given(inputs, extra, BEND_AXIS)
+}
+
+/// How far the bend goes: an angle (radians) or a radius (mm).
 fn bend_amount(app: &SolveApp, k: &DeformBody) -> Option<(ValueKind, f64)> {
     if k.by_radius {
         value(app, &k.radius, ValueKind::Length).filter(|r| r.abs() > 1e-6).map(|r| (ValueKind::Length, r))
@@ -889,14 +917,12 @@ fn bend_amount(app: &SolveApp, k: &DeformBody) -> Option<(ValueKind, f64)> {
     }
 }
 
-/// How far inside the bodies' ends the bend starts and ends (mm).
-fn bend_insets(app: &SolveApp, k: &DeformBody) -> Option<[f64; 2]> {
-    let inset = |text: &str| if text.trim().is_empty() { Some(0.0) } else { value(app, text, ValueKind::Length) };
-    Some([inset(&k.start)?, inset(&k.end)?])
-}
-
-fn faces_second(k: &DeformBody, b: (Vec3, Vec3), u: Vec3) -> bool {
-    k.facing.unwrap_or_else(|| thinnest_is_second(b.1 - b.0, u))
+/// Whether the plane faces the second direction across `u`; round an axis along `round`, one square to it.
+fn faces_second(k: &DeformBody, b: (Vec3, Vec3), u: Vec3, round: Option<Vec3>) -> bool {
+    match round {
+        Some(axis) => faces_round(b.1 - b.0, u, axis, k.facing),
+        None => k.facing.unwrap_or_else(|| thinnest_is_second(b.1 - b.0, u)),
+    }
 }
 
 /// The box round the bodies, as the feature works it out: from the bodies' exact shapes.
@@ -920,20 +946,25 @@ pub(crate) fn bend_frame(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], ex
     Some(BendFrame { origin: at.origin, along: at.along, towards, axis: at.axis * at.curvature.signum(), radius, run: (first, last) })
 }
 
-/// An Explicit bend's axis and neutral plane, picked or kept, as the kernel reads them; `None`
-/// while one is missing, or where they are not parallel or meet.
-fn explicit_frame(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>) -> Option<BendFrame> {
-    let (o, d) = axis_line(app, inputs, extra)?;
-    let (c, n) = match crate::selection::items(inputs, 2).first() {
+/// The picked neutral plane, or the one kept, as a point and its unit normal. A sketch's line gives the
+/// plane through it along `axis`, else the one square to its sketch.
+fn picked_plane(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>, axis: Option<Vec3>) -> Option<(Vec3, Vec3)> {
+    let (c, n) = match picked(inputs, NEUTRAL) {
         Some(Sel::Plane { name, feature }) => {
             let p = crate::dialogs::plane_of_pick(&app.session, name, *feature)?;
             (p.origin, p.normal())
         }
         Some(Sel::Face { body, index, .. }) => crate::dialogs::planar_face(&app.session, body, *index)?,
-        // A sketch's line: the plane through it along the axis.
         Some(sel) => {
             let (o, l) = crate::dialogs::axis_of(app, sel)?;
-            (o, Plane { origin: o, x: d, y: unit(l)? }.normal())
+            let across = match axis {
+                Some(axis) => axis,
+                None => {
+                    let sketch = crate::dialogs::picks_sketch(app, std::slice::from_ref(sel), None)?;
+                    app.session.model.state().sketch(sketch)?.plane.normal()
+                }
+            };
+            (o, Plane { origin: o, x: across, y: unit(l)? }.normal())
         }
         None => {
             let v = extra.get(KEPT_NEUTRAL)?;
@@ -942,10 +973,10 @@ fn explicit_frame(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value
             (origin, n)
         }
     };
-    BendFrame::round_axis((o, d), (c, unit(n)?))
+    Some((c, unit(n)?))
 }
 
-/// The Interactive direction: the picked one, else the one carried over, else
+/// The direction of the placed axis, or along Bend's plane: the picked one, else the one carried over, else
 /// the bodies' box's longest side.
 fn ring_dir(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>, b: (Vec3, Vec3)) -> Option<Vec3> {
     if let Some(sel) = direction_pick(k, inputs) {
@@ -964,54 +995,21 @@ fn ring_dir(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<Str
 /// The pick of the placed axis's direction: in its box, or, while an axis is to be picked there
 /// instead, as it last was.
 fn direction_pick<'a>(k: &'a DeformBody, inputs: &'a [SelInput]) -> Option<&'a Sel> {
-    match k.mode {
-        BendMode::Interactive => crate::selection::items(inputs, 1).first(),
-        BendMode::Explicit => k.direction.as_ref().and_then(|(pick, _)| pick.as_ref()),
+    match inputs.iter().find(|i| i.label == DIRECTION) {
+        Some(input) => input.items.first(),
+        None => k.direction.as_ref().and_then(|(pick, _)| pick.as_ref()),
     }
 }
 
-/// Switches the dialog between its modes. Each has its own values and picks while the dialog is
-/// open: a mode shown for the first time starts from the defaults with no axis picked, and one
-/// shown before comes back as it was left. The bodies and the tolerance are for both. Only the
-/// mode shown is sent to the command ([`commands`]).
-pub(crate) fn switch_mode(d: &mut crate::dialogs::Dialog, to: BendMode) {
-    let Kind::DeformBody(k) = &mut d.kind else { return };
-    if k.mode == to {
-        return;
-    }
-    let (op, rated) = (k.op, k.rate.is_some());
-    let mut next = k.other.take().map_or_else(|| DeformBody::new(k.op), |other| *other);
-    next.mode = to;
-    if k.rate.is_none() {
-        next.rate = None;
-    }
-    next.tolerance.clone_from(&k.tolerance);
-    let mut left = std::mem::replace(k, next);
-    left.placing = false;
-    k.other = Some(Box::new(left));
-    d.deform_picks(to == BendMode::Explicit, op, rated);
-}
-
-/// Whether the dialog makes its feature without a pick in the box `label`.
+/// Whether the dialog makes its feature without a pick in the box `label`: one to be picked stays as it
+/// was placed until something is.
 pub(crate) fn optional_pick(kind: &Kind, label: &str) -> bool {
-    if matches!(kind, Kind::DeformBody(k) if k.op == Op::Taper) {
-        // One to be picked stays as it was placed until something is.
-        return label == DIRECTION || label == BEND_AXIS || TAPER_PLACES.iter().chain(&FITS).any(|(place, ..)| *place == label);
-    }
-    matches!(kind, Kind::DeformBody(_)) && ([ALIGN, SIDE].contains(&label) || PLACES.iter().any(|(place, ..)| *place == label))
-}
-
-/// The open Twist, Taper or Bend dialog's mode; `None` for any other dialog.
-pub(crate) fn deform_mode(d: &crate::dialogs::Dialog) -> Option<BendMode> {
-    match &d.kind {
-        Kind::DeformBody(k) => Some(k.mode),
-        _ => None,
-    }
+    matches!(kind, Kind::DeformBody(_)) && label != "Bodies"
 }
 
 pub fn start(_: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     let op = Op::of(id)?;
-    Some((Kind::DeformBody(DeformBody::new(op)), inputs(op, BendMode::Interactive, true)))
+    Some((Kind::DeformBody(DeformBody::new(op)), inputs(op, false)))
 }
 
 /// The `extra` key of what the pick box `label` uses while nothing is picked in it: a line, direction
@@ -1024,49 +1022,58 @@ pub(crate) fn kept_key(label: &str) -> Option<&'static str> {
         DIRECTION => Some(RING_DIR),
         ALIGN => Some(KEPT_ALIGN),
         SIDE => Some(KEPT_SIDE),
-        _ => PLACES.iter().chain(&TAPER_PLACES).chain(&FITS).find(|(place, ..)| *place == label).map(|(.., kept)| *kept),
+        _ => LIMITS.iter().chain(&FITS).chain([&ZERO]).find(|(place, ..)| *place == label).map(|(.., kept)| *kept),
     }
 }
 
 pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
-    if k.mode == BendMode::Interactive {
+    if !k.picked || k.op == Op::Bend {
         follow_direction(app, k, inputs, extra);
     }
+    let mut enter = run_rows(app, host, k, inputs, extra);
     if k.op == Op::Bend {
-        return bend_rows(app, host, k, inputs, extra);
+        enter |= bend_rows(app, host, k, inputs, extra);
+        enter |= limit_rows(app, host, k);
+        if host.expanded("deform_advanced", tr!(app, "ui.deform_body.advanced"), false) {
+            enter |= host.show([Field::expr("deform_tolerance", tr!(app, "ui.deform_body.tolerance"), &mut k.tolerance, "")]);
+        }
+        return enter;
     }
-    if k.op == Op::Taper {
-        return taper_rows(app, host, k, inputs, extra);
-    }
-    let mut enter = host.show([
-        Field::expr("deform_start", tr!(app, "ui.deform_body.start"), &mut k.start, ""),
-        Field::expr("deform_end", tr!(app, "ui.deform_body.end"), &mut k.end, ""),
-    ]);
-    let top = host.next_top();
-    enter |= place_rows(app, host, k, inputs, extra, top);
-    enter |= if k.rate.is_some() {
-        rate_rows(app, host, k, inputs, extra)
-    } else {
-        host.show([Field::expr("deform_angle", tr!(app, "ui.deform_body.angle"), &mut k.angle, "")])
+    enter |= limit_rows(app, host, k);
+    enter |= match k.op {
+        Op::Taper => scale_rows(app, host, k, inputs, extra),
+        _ if k.rate.is_some() => rate_rows(app, host, k, inputs, extra),
+        _ => host.show([Field::expr("deform_angle", tr!(app, "ui.deform_body.angle"), &mut k.angle, "")]),
     };
     enter | ease_rows(app, host, k)
 }
 
-/// Taper's rows: the axis, the start, the end and how much it scales, each placed or picked.
-fn taper_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
-    let tips = [tr!(app, "ui.deform_body.axis_place_tip"), tr!(app, "ui.deform_body.axis_pick_tip")];
+/// The rows of the axis (Bend: the neutral plane), placed or picked, and of where it is placed.
+fn run_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
+    let bend = k.op == Op::Bend;
+    let (pick, label, tips) = if bend {
+        let tips = [tr!(app, "ui.deform_body.plane_place_tip"), tr!(app, "ui.deform_body.plane_pick_tip")];
+        (NEUTRAL, tr!(app, "ui.deform_body.plane_group"), tips)
+    } else {
+        (BEND_AXIS, BEND_AXIS, [tr!(app, "ui.deform_body.axis_place_tip"), tr!(app, "ui.deform_body.axis_pick_tip")])
+    };
     let top = host.next_top();
-    let picked_axis = k.mode == BendMode::Explicit;
     let mut enter;
     let clicked;
-    if picked_axis {
-        (enter, clicked) = host.placed_or_picked("deform_axis_from", true, tips, Some((BEND_AXIS, BEND_AXIS)), []);
+    if k.picked {
+        (enter, clicked) = host.placed_or_picked("deform_axis_from", true, tips, Some((pick, label)), []);
+        // Which way it bends along the plane; a picked axis says it.
+        if bend && !bends_round(k, inputs, extra) {
+            enter |= host.pick_row(DIRECTION);
+        } else {
+            host.hide_picks(&[DIRECTION]);
+        }
     } else {
         // The way it runs: the longest side, X, Y or Z, or one picked before, which stays listed.
         let default = longest(&app.session, inputs)
             .map_or_else(|| tr!("ui.deform_body.longest").to_string(), |axis| tr!("ui.deform_body.longest_axis", axis = axis));
         let mut names = vec![default.as_str(), "X", "Y", "Z"];
-        let was = match crate::selection::items(inputs, 1).first() {
+        let was = match direction_pick(k, inputs) {
             Some(Sel::Axis { name, .. }) if names[1..].contains(&name.as_str()) => names.iter().position(|n| n == name).unwrap_or(0),
             None if !extra.contains_key(RING_DIR) => 0,
             _ => {
@@ -1075,46 +1082,57 @@ fn taper_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inpu
             }
         };
         let mut now = was;
-        let field = Field::choice("deform_direction", BEND_AXIS, &mut now, &names);
+        let field = Field::choice("deform_direction", label, &mut now, &names);
         (enter, clicked) = host.placed_or_picked("deform_axis_from", false, tips, None, [field]);
         if now != was {
             k.new_direction = Some(["X", "Y", "Z"].get(now.wrapping_sub(1)).copied());
         }
         host.hide_picks(&[DIRECTION]);
     }
-    match clicked {
-        Some(true) => {
-            k.mode = BendMode::Explicit;
-            k.placing = false;
-        }
-        // Again while it is placed too: its gizmo may have been put away.
-        Some(false) => {
-            k.placing = true;
-            k.mode = BendMode::Interactive;
-        }
-        None => {}
+    // The gizmo shows when it is set to be placed, again too: it may have been put away.
+    if let Some(pick) = clicked {
+        k.picked = pick;
+        k.placing = !pick;
     }
-    enter |= place_rows(app, host, k, inputs, extra, top);
-    let [first, last] = &mut k.limits;
-    let start =
-        ("deform_start", tr!(app, "ui.deform_body.start"), [tr!(app, "ui.deform_body.start_place_tip"), tr!(app, "ui.deform_body.start_pick_tip")]);
-    let end = ("deform_end", tr!(app, "ui.deform_body.end"), [tr!(app, "ui.deform_body.end_place_tip"), tr!(app, "ui.deform_body.end_pick_tip")]);
-    for (((on, text), (place, ..)), (id, label, tips)) in
-        [first, last].into_iter().zip([&mut k.start, &mut k.end]).zip(TAPER_PLACES).zip([start, end])
+    enter | place_rows(app, host, k, inputs, extra, top)
+}
+
+/// The rows of the start and the end, each placed or picked. A twist by its end's whole angle takes no
+/// picks for them.
+fn limit_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody) -> bool {
+    let start = [tr!(app, "ui.deform_body.start"), tr!(app, "ui.deform_body.start_place_tip"), tr!(app, "ui.deform_body.start_pick_tip")];
+    let end = [tr!(app, "ui.deform_body.end"), tr!(app, "ui.deform_body.end_place_tip"), tr!(app, "ui.deform_body.end_pick_tip")];
+    let picks = k.op != Op::Twist || k.rate.is_some();
+    let mut enter = false;
+    let mut chosen = false;
+    let flags = k.limits.iter_mut().zip(&mut k.beside);
+    for ((((on, beside), text), (place, ..)), (id, [label, place_tip, pick_tip])) in
+        flags.zip([&mut k.start, &mut k.end]).zip(LIMITS).zip([("deform_start", start), ("deform_end", end)])
     {
+        if !picks {
+            enter |= host.show([Field::expr(id, label, text, "")]);
+            continue;
+        }
+        let (from, tips) = (format!("{id}_from"), [place_tip, pick_tip]);
         let (done, clicked) = if *on {
-            host.placed_or_picked(&format!("{id}_from"), true, tips, Some((place, place)), [])
+            host.placed_or_picked(&from, true, tips, Some((place, place)), [])
         } else {
-            host.placed_or_picked(&format!("{id}_from"), false, tips, None, [Field::expr(id, label, text, "")])
+            host.placed_or_picked(&from, false, tips, None, [Field::expr(id, label, text, "")])
         };
         enter |= done;
+        if *on && *beside {
+            enter |= host.show([Field::expr(id, label, text, "")]);
+        }
         if let Some(pick) = clicked {
             *on = pick;
-            k.placing = false;
+            *beside &= pick;
+            chosen = true;
         }
     }
-    enter |= scale_rows(app, host, k, inputs, extra);
-    enter | ease_rows(app, host, k)
+    if chosen {
+        k.placing = false;
+    }
+    enter
 }
 
 /// Taper's scale, or unlinked the one of each way across the axis, each placed or picked.
@@ -1193,7 +1211,8 @@ fn ease_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody) -> bo
     enter
 }
 
-/// The rate of a twist, how far that turns the bodies, and where it turns by nothing.
+/// The rate of a twist, or the line that sets it, how far that turns the bodies, and where it turns by
+/// nothing.
 fn rate_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
     let now = range(app, k, inputs, extra);
     let twist = now.as_ref().and_then(|g| g.twist);
@@ -1203,31 +1222,49 @@ fn rate_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, input
         rate.per = per_text(app, rate, g.bodies.1 - g.bodies.0);
     }
     let was = rate.per.clone();
-    let mut enter = false;
-    if picked(inputs, ALIGN).is_none() && !(k.mode == BendMode::Explicit && extra.contains_key(KEPT_ALIGN)) {
-        enter |= host.show([Field::expr("deform_angle", tr!(app, "ui.deform_body.rate"), &mut k.angle, "")]);
-    } else if let Some((_, angle)) = twist.and_then(|t| t.aligned) {
-        // The line picked sets it.
-        enter |= host.show([Field::hint("deform_align_note", &tr!(app, "ui.deform_body.align_note", angle = &degrees(angle)))]);
+    let tips = [tr!(app, "ui.deform_body.rate_place_tip"), tr!(app, "ui.deform_body.rate_pick_tip")];
+    let (mut enter, line) = if k.align {
+        host.placed_or_picked("deform_angle_from", true, tips, Some((ALIGN, ALIGN)), [])
+    } else {
+        let field = Field::expr("deform_angle", tr!(app, "ui.deform_body.rate"), &mut k.angle, "");
+        host.placed_or_picked("deform_angle_from", false, tips, None, [field])
+    };
+    if k.align {
+        enter |= host.pick_row(SIDE);
+        if let Some((_, angle)) = twist.and_then(|t| t.aligned) {
+            enter |= host.show([Field::hint("deform_align_note", &tr!(app, "ui.deform_body.align_note", angle = &degrees(angle)))]);
+        }
     }
     enter |= host.show([Field::expr("deform_per_length", tr!(app, "ui.deform_body.per_length"), &mut rate.per, "")]);
     rate.per_set |= rate.per != was;
     if let Some(turns) = turns {
         enter |= host.show([Field::hint("deform_turns_note", &tr!(app, "ui.deform_body.turns_note", angle = &turns))]);
     }
-    // A picked place says it.
-    let [(zero, _, kept), ..] = PLACES;
-    if k.mode == BendMode::Interactive || (picked(inputs, zero).is_none() && !extra.contains_key(kept)) {
-        enter |= host.show([Field::expr("deform_zero", tr!(app, "ui.deform_body.zero_at"), &mut rate.zero_at, "")]);
+    let tips = [tr!(app, "ui.deform_body.zero_place_tip"), tr!(app, "ui.deform_body.zero_pick_tip")];
+    let (done, zero) = if k.zero {
+        host.placed_or_picked("deform_zero_from", true, tips, Some((ZERO.0, ZERO.0)), [])
+    } else {
+        let field = Field::expr("deform_zero", tr!(app, "ui.deform_body.zero_at"), &mut rate.zero_at, "");
+        host.placed_or_picked("deform_zero_from", false, tips, None, [field])
+    };
+    for (on, clicked) in [(&mut k.align, line), (&mut k.zero, zero)] {
+        if let Some(pick) = clicked {
+            *on = pick;
+            k.placing = false;
+        }
     }
-    enter
+    enter | done
 }
 
-/// Bend's rows: how far it bends, the plane's placement, and the rest under Advanced.
+/// How far Bend goes: by an angle, by a radius or round a picked axis.
 fn bend_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> bool {
     let mut enter = false;
-    let explicit = k.mode == BendMode::Explicit;
-    if !explicit {
+    let tips = [tr!(app, "ui.deform_body.bend_place_tip"), tr!(app, "ui.deform_body.bend_pick_tip")];
+    let clicked;
+    if k.round {
+        let pick = Some((BEND_AXIS, tr!(app, "ui.deform_body.bend_axis")));
+        (enter, clicked) = host.placed_or_picked("deform_bend_from", true, tips, pick, []);
+    } else {
         let mut by = usize::from(k.by_radius);
         let names = [tr!(app, "ui.deform_body.by_angle"), tr!(app, "ui.deform_body.by_radius")];
         enter |= host.show([Field::choice("deform_bend_by", tr!(app, "ui.deform_body.bend_by"), &mut by, &names)]);
@@ -1246,32 +1283,26 @@ fn bend_rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, input
             }
             k.by_radius = by == 1;
         }
-        enter |= host.show([if k.by_radius {
+        let field = if k.by_radius {
             Field::expr("deform_radius", tr!(app, "ui.deform_body.radius"), &mut k.radius, "")
         } else {
             Field::expr("deform_bend", tr!(app, "ui.deform_body.bend"), &mut k.bend, "")
-        }]);
+        };
+        let (done, button) = host.placed_or_picked("deform_bend_from", false, tips, None, [field]);
+        enter |= done;
+        clicked = button;
     }
     // The other measure of the same bend.
-    let at = bend_view(app, k, inputs, extra).map(|v| v.at);
-    let radius = at.and_then(|at| at.axis_at()).map(|(_, r)| r);
-    if let Some(at) = at.filter(|_| !explicit && k.by_radius) {
-        enter |= host.show([Field::hint("deform_bend_note", &tr!(app, "ui.deform_body.bend_note", angle = &degrees(at.angle())))]);
-    } else if let Some(r) = radius {
+    let view = bend_view(app, k, inputs, extra);
+    if let Some(v) = view.as_ref().filter(|v| !v.round && k.by_radius) {
+        enter |= host.show([Field::hint("deform_bend_note", &tr!(app, "ui.deform_body.bend_note", angle = &degrees(v.at.angle())))]);
+    } else if let Some((_, r)) = view.and_then(|v| v.at.axis_at()) {
         let radius = crate::canvas::format_len_drag(&app.session.doc, r, 0.01, 2);
         enter |= host.show([Field::hint("deform_radius_note", &tr!(app, "ui.deform_body.radius_note", radius = &radius))]);
     }
-    enter |= host.show([
-        Field::expr("deform_start", tr!(app, "ui.deform_body.start"), &mut k.start, ""),
-        Field::expr("deform_end", tr!(app, "ui.deform_body.end"), &mut k.end, ""),
-    ]);
-    let top = host.next_top();
-    enter |= place_rows(app, host, k, inputs, extra, top);
-    if explicit {
-        return enter | host.show([Field::expr("deform_tolerance", tr!(app, "ui.deform_body.tolerance"), &mut k.tolerance, "")]);
-    }
-    if host.expanded("deform_advanced", tr!(app, "ui.deform_body.advanced"), false) {
-        enter |= host.show([Field::expr("deform_tolerance", tr!(app, "ui.deform_body.tolerance"), &mut k.tolerance, "")]);
+    if let Some(pick) = clicked {
+        k.round = pick;
+        k.placing = false;
     }
     enter
 }
@@ -1283,7 +1314,7 @@ pub(crate) fn degrees(rad: f64) -> String {
     format!("{} deg", if text == "-0" { "0" } else { text })
 }
 
-/// Interactive: the foldout with where the axis or Bend's plane lies.
+/// The foldout with where the placed axis or Bend's plane lies.
 /// A click in the dialog off the rows from `top` to its end puts the gizmo away.
 fn place_rows(
     app: &SolveApp,
@@ -1293,25 +1324,19 @@ fn place_rows(
     extra: &Map<String, Value>,
     top: Option<f32>,
 ) -> bool {
-    if k.mode != BendMode::Interactive {
+    if k.picked {
         return false;
     }
     let bend = k.op == Op::Bend;
     let mut enter = false;
     // Its values stay out of the way until asked for, but a closed foldout says they are set.
-    let label = match (bend, is_placed(app, k)) {
-        (false, false) if k.op == Op::Taper => tr!(app, "ui.deform_body.axis_position"),
-        (false, true) if k.op == Op::Taper => tr!(app, "ui.deform_body.axis_position_moved"),
-        (false, false) => tr!(app, "ui.deform_body.axis_group"),
-        (false, true) => tr!(app, "ui.deform_body.axis_moved"),
-        (true, false) => tr!(app, "ui.deform_body.plane_group"),
-        (true, true) => tr!(app, "ui.deform_body.plane_moved"),
+    let (label, tip) = match (bend, is_placed(app, k)) {
+        (false, false) => (tr!(app, "ui.deform_body.axis_position"), tr!(app, "ui.deform_body.axis_show_tip")),
+        (false, true) => (tr!(app, "ui.deform_body.axis_position_moved"), tr!(app, "ui.deform_body.axis_show_tip")),
+        (true, false) => (tr!(app, "ui.deform_body.plane_position"), tr!(app, "ui.deform_body.plane_show_tip")),
+        (true, true) => (tr!(app, "ui.deform_body.plane_position_moved"), tr!(app, "ui.deform_body.plane_show_tip")),
     };
-    let (open, eye) = if k.op == Op::Taper {
-        host.expanded_with_eye("deform_axis", label, k.placing, tr!(app, "ui.deform_body.axis_show_tip"))
-    } else {
-        (host.expanded("deform_axis", label, false), false)
-    };
+    let (open, eye) = host.expanded_with_eye("deform_axis", label, k.placing, tip);
     // The eye shows the gizmo or puts it away. Opened or closed by hand, the foldout takes the gizmo
     // with it; nothing else opens or closes it.
     k.placing ^= eye;
@@ -1381,7 +1406,7 @@ fn followed_axis(app: &SolveApp, sel: &Sel) -> Result<Value, String> {
     }
 }
 
-/// The Interactive direction as the command takes it: the pick, the one carried over, else the
+/// The placed direction as the command takes it: the pick, the one carried over, else the
 /// longest side now.
 fn direction_arg(app: &SolveApp, k: &DeformBody, bodies: &[String], inputs: &[SelInput], extra: &Map<String, Value>) -> Result<Value, String> {
     Ok(match (direction_pick(k, inputs), extra.get(RING_DIR)) {
@@ -1394,73 +1419,105 @@ fn direction_arg(app: &SolveApp, k: &DeformBody, bodies: &[String], inputs: &[Se
     })
 }
 
-pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Result<Vec<(String, Value)>, String> {
-    let picks = |i: usize| crate::selection::items(inputs, i);
-    let bodies = picked_bodies(inputs);
-    if bodies.is_empty() {
-        return Err(tr!(app, "ui.deform_body.pick_bodies").into());
+/// The picked axis or line in the box `label` as the command takes it, or the one kept.
+fn line_arg(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>, label: &str) -> Result<Option<Value>, String> {
+    match picked(inputs, label) {
+        Some(sel) => followed_axis(app, sel).map(Some),
+        None => Ok(kept_key(label).and_then(|key| extra.get(key)).cloned()),
     }
-    if k.op == Op::Bend {
-        if k.mode == BendMode::Explicit {
-            let axis = match picks(1).first() {
-                Some(sel) => followed_axis(app, sel)?,
-                None => extra.get(KEPT_AXIS).cloned().ok_or_else(|| tr!(app, "ui.deform_body.pick_axis").to_string())?,
-            };
-            let neutral = match picks(2).first() {
-                Some(sel @ Sel::Face { .. }) => crate::sketch_attachment_ui::face_plane(app, sel),
-                Some(sel @ Sel::SketchCurve { .. }) => Some(followed_axis(app, sel)?),
-                Some(sel) => crate::dialogs::plane_value(&app.session, Some(sel)),
-                None => extra.get(KEPT_NEUTRAL).cloned(),
+}
+
+/// The picked neutral plane as the command takes it, or the one kept.
+fn neutral_arg(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>) -> Result<Option<Value>, String> {
+    Ok(match picked(inputs, NEUTRAL) {
+        Some(sel @ Sel::Face { .. }) => crate::sketch_attachment_ui::face_plane(app, sel),
+        Some(sel @ Sel::SketchCurve { .. }) => Some(followed_axis(app, sel)?),
+        Some(sel) => crate::dialogs::plane_value(&app.session, Some(sel)),
+        None => extra.get(KEPT_NEUTRAL).cloned(),
+    })
+}
+
+/// Writes where it starts and ends to the command's values `p`: the insets, or the places picked instead.
+fn put_ends(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>, p: &mut Value) -> Result<(), String> {
+    let or = |text: &str| if text.trim().is_empty() { "0 mm".to_string() } else { text.to_string() };
+    p["range"] = json!({"start": or(&k.start), "end": or(&k.end)});
+    for ((((label, key, kept), inset), on), beside) in LIMITS.into_iter().zip(["start", "end"]).zip(k.limits).zip(k.beside) {
+        if on && let Some(place) = place_arg(app, inputs, extra, label, kept)? {
+            p[key] = place;
+            if !beside && let Some(range) = p["range"].as_object_mut() {
+                range.remove(inset);
             }
-            .ok_or_else(|| tr!(app, "ui.deform_body.pick_neutral").to_string())?;
-            let mut p = json!({ "bodies": bodies, "axis": axis, "neutral": neutral, "tolerance": k.tolerance });
-            if let Some(range) = bend_range(app, k) {
-                p["range"] = range;
-            }
-            return Ok(vec![(k.op.command().into(), p)]);
         }
-        let b = bend_box(app, &bodies).filter(|_| bend_amount(app, k).is_some()).ok_or_else(|| tr!(app, "ui.deform_body.bend_needed").to_string())?;
-        let u = ring_dir(app, k, inputs, extra, b).ok_or_else(|| tr!(app, "ui.deform_body.bend_needed").to_string())?;
-        let mut plane = json!({
-            "direction": direction_arg(app, k, &bodies, inputs, extra)?,
-            "facing": if faces_second(k, b, u) { "second" } else { "first" },
-        });
+    }
+    Ok(())
+}
+
+/// Bend's values as its command takes them.
+fn bend_command(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>, bodies: &[String]) -> Result<Value, String> {
+    let needed = || tr!(app, "ui.deform_body.bend_needed").to_string();
+    let axis = if k.round { line_arg(app, inputs, extra, BEND_AXIS)? } else { None };
+    let neutral = if k.picked { neutral_arg(app, inputs, extra)? } else { None };
+    let mut p = json!({ "bodies": bodies, "tolerance": k.tolerance });
+    let b = bend_box(app, bodies).ok_or_else(needed)?;
+    let u = ring_dir(app, k, inputs, extra, b).ok_or_else(needed)?;
+    let round = if axis.is_some() { Some(axis_line(app, inputs, extra).ok_or_else(needed)?.1) } else { None };
+    let mut plane = json!({
+        "direction": direction_arg(app, k, bodies, inputs, extra)?,
+        "facing": if faces_second(k, b, u, round) { "second" } else { "first" },
+    });
+    if neutral.is_none() {
         for ((key, text), none) in ["offset_1", "offset_2", "offset_3", "tilt_1", "tilt_2", "tilt_3"].into_iter().zip(&k.place).zip(UNPLACED) {
             plane[key] = json!(if text.trim().is_empty() { none } else { text });
         }
+    }
+    if axis.is_none() {
+        bend_amount(app, k).ok_or_else(needed)?;
         if k.by_radius {
             plane["radius"] = json!(k.radius);
         } else {
             plane["angle"] = json!(if k.bend.trim().is_empty() { "0 deg" } else { &k.bend });
         }
-        let mut p = json!({ "bodies": bodies, "plane": plane, "tolerance": k.tolerance });
-        if let Some(range) = bend_range(app, k) {
-            p["range"] = range;
-        }
-        return Ok(vec![(k.op.command().into(), p)]);
     }
-    let or = |text: &str| if text.trim().is_empty() { "0 mm".to_string() } else { text.to_string() };
-    let mut p = json!({ "bodies": bodies, "tolerance": k.tolerance, "range": {"start": or(&k.start), "end": or(&k.end)} });
-    if k.mode == BendMode::Explicit && !awaits_axis(k, inputs, extra) {
-        p["axis"] = match picks(1).first() {
-            Some(sel) => followed_axis(app, sel)?,
-            None => extra.get(KEPT_AXIS).cloned().ok_or_else(|| tr!(app, "ui.deform_body.pick_axis").to_string())?,
-        };
+    p["plane"] = plane;
+    let alone = axis.is_some() && neutral.is_some();
+    for (key, value) in [("axis", axis), ("neutral", neutral)] {
+        if let Some(value) = value {
+            p[key] = value;
+        }
+    }
+    put_ends(app, k, inputs, extra, &mut p)?;
+    // From end to end there is nothing to say, nor then which end is which.
+    if LIMITS.iter().all(|(_, key, _)| p.get(*key).is_none())
+        && whole(app, &k.start)
+        && whole(app, &k.end)
+        && let Some(p) = p.as_object_mut()
+    {
+        p.remove("range");
+        if alone {
+            p.remove("plane");
+        }
+    }
+    Ok(p)
+}
+
+pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) -> Result<Vec<(String, Value)>, String> {
+    let bodies = picked_bodies(inputs);
+    if bodies.is_empty() {
+        return Err(tr!(app, "ui.deform_body.pick_bodies").into());
+    }
+    if k.op == Op::Bend {
+        return Ok(vec![(k.op.command().into(), bend_command(app, k, inputs, extra, &bodies)?)]);
+    }
+    let mut p = json!({ "bodies": bodies, "tolerance": k.tolerance });
+    put_ends(app, k, inputs, extra, &mut p)?;
+    let axis = if k.picked { line_arg(app, inputs, extra, BEND_AXIS)? } else { None };
+    if let Some(axis) = axis {
+        p["axis"] = axis;
     } else {
         p["range"]["direction"] = direction_arg(app, k, &bodies, inputs, extra)?;
         if is_placed(app, k) {
             let or = |i: usize| k.place.get(i).filter(|t| !t.trim().is_empty()).cloned().unwrap_or_else(|| UNPLACED[i].into());
             p["range"]["placement"] = json!({"offset_1": or(0), "offset_2": or(1), "offset_3": or(2), "tilt_1": or(3), "tilt_2": or(4)});
-        }
-    }
-    if k.op == Op::Taper {
-        for (((label, key, kept), inset), on) in TAPER_PLACES.into_iter().zip(["start", "end"]).zip(k.limits) {
-            if on && let Some(place) = place_arg(app, inputs, extra, label, kept)? {
-                p[key] = place;
-                if let Some(range) = p["range"].as_object_mut() {
-                    range.remove(inset);
-                }
-            }
         }
     }
     match k.op {
@@ -1473,25 +1530,18 @@ pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map
                     let g = range(app, k, inputs, extra).ok_or_else(|| tr!(app, "ui.deform_body.pick_axis").to_string())?;
                     json!(per_text(app, rate, g.bodies.1 - g.bodies.0))
                 };
-                if k.mode == BendMode::Explicit {
-                    for (label, key, kept) in PLACES {
-                        if let Some(place) = place_arg(app, inputs, extra, label, kept)? {
-                            p[key] = place;
-                        }
-                    }
-                    let line = |label: &str, kept: &str| match picked(inputs, label) {
-                        Some(sel) => followed_axis(app, sel).map(Some),
-                        None => Ok(extra.get(kept).cloned()),
-                    };
-                    if let Some(to) = line(ALIGN, KEPT_ALIGN)? {
-                        p["align"] = json!({ "to": to });
-                        if let Some(side) = line(SIDE, KEPT_SIDE)? {
-                            p["align"]["side"] = side;
-                        }
-                    }
+                let (label, key, kept) = ZERO;
+                match if k.zero { place_arg(app, inputs, extra, label, kept)? } else { None } {
+                    Some(place) => p[key] = place,
+                    None => p["zero_at"] = json!(if rate.zero_at.trim().is_empty() { "0" } else { rate.zero_at.trim() }),
                 }
-                if p.get("zero").is_none() {
-                    p["zero_at"] = json!(if rate.zero_at.trim().is_empty() { "0" } else { rate.zero_at.trim() });
+                if k.align
+                    && let Some(to) = line_arg(app, inputs, extra, ALIGN)?
+                {
+                    p["align"] = json!({ "to": to });
+                    if let Some(side) = line_arg(app, inputs, extra, SIDE)? {
+                        p["align"]["side"] = side;
+                    }
                 }
             }
         }
@@ -1525,14 +1575,10 @@ pub fn commands(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map
     Ok(vec![(k.op.command().into(), p)])
 }
 
-/// Bend's insets as the command takes them; `None` where it bends the bodies from end to end.
-fn bend_range(app: &SolveApp, k: &DeformBody) -> Option<Value> {
-    let whole = |text: &str| {
-        let text = text.trim();
-        text.is_empty() || (value(app, text, ValueKind::Length) == Some(0.0) && solidcraft_engine::doc::expr::references(text).is_empty())
-    };
-    let or = |text: &str| if text.trim().is_empty() { "0 mm".to_string() } else { text.to_string() };
-    (!(whole(&k.start) && whole(&k.end))).then(|| json!({"start": or(&k.start), "end": or(&k.end)}))
+/// Whether an inset is plainly none.
+fn whole(app: &SolveApp, text: &str) -> bool {
+    let text = text.trim();
+    text.is_empty() || (value(app, text, ValueKind::Length) == Some(0.0) && solidcraft_engine::doc::expr::references(text).is_empty())
 }
 
 /// A stored axis as a pick, or the reference kept in `extra` under `key` when it cannot be shown.
@@ -1574,35 +1620,45 @@ fn stored_way(app: &SolveApp, f: &Feature, way: &AxisRef) -> Option<(Value, Vec3
     }
 }
 
-/// Puts a twist's stored zero and limits in their boxes ([`PLACES`]), each kept as it is stored until
-/// another is picked. A `steady` twist's one limit stops the side of the zero it is on, whichever of the
-/// two it is saved as: here it goes in the box for that side.
-fn refill_places(
+/// Puts a stored place in a box of its own, kept as it is stored until another is picked.
+fn refill_place(
     app: &SolveApp,
-    stored: [Option<&solidcraft_engine::doc::construct::GeoRef>; 3],
-    steady: bool,
-    inputs: &mut [SelInput],
+    stored: &solidcraft_engine::doc::construct::GeoRef,
+    (label, kept): (&'static str, &str),
+    accept: crate::selection::Accept,
+    inputs: &mut Vec<SelInput>,
     extra: &mut Map<String, Value>,
 ) {
-    let axis = axis_line(app, inputs, extra);
-    let picks = stored.map(|g| g.and_then(|g| crate::dialogs::place_pick(&app.session, g)));
-    let mut order = [0, 1, 2];
-    if steady && (stored[1].is_some() != stored[2].is_some()) {
-        let from = if stored[1].is_some() { 1 } else { 2 };
-        let at = |i: usize| picks.get(i)?.as_ref().zip(axis).and_then(|(sel, axis)| station(app, sel, axis));
-        let first = at(from).zip(at(0)).is_some_and(|(limit, zero)| limit < zero);
-        order = if first == (from == 1) { [0, 1, 2] } else { [0, 2, 1] };
+    let mut input = SelInput::new(label, accept, false).follows_control();
+    if let Some(pick) = crate::dialogs::place_pick(&app.session, stored) {
+        extra.insert(shown_key(kept), json!({"pick": pick, "stored": stored}));
+        input.items = vec![pick];
+    } else {
+        extra.insert(kept.into(), json!(stored));
     }
-    for ((label, _, kept), from) in PLACES.into_iter().zip(order) {
-        let (Some(Some(stored)), Some(pick)) = (stored.get(from), picks.get(from)) else { continue };
-        match (pick, inputs.iter_mut().find(|i| i.label == label)) {
-            (Some(pick), Some(input)) => {
-                extra.insert(shown_key(kept), json!({"pick": pick, "stored": stored}));
-                input.items = vec![pick.clone()];
-            }
-            _ => {
-                extra.insert(kept.into(), json!(stored));
-            }
+    inputs.push(input);
+}
+
+/// Puts the stored start and end in their boxes. An only one, where it stops the side of `apart` it is on
+/// whichever of the two it is saved as, goes in the box for that side: how far `apart.1` along the axis
+/// `apart.0` that lies.
+fn refill_limits(
+    app: &SolveApp,
+    mut stored: [Option<&solidcraft_engine::doc::construct::GeoRef>; 2],
+    apart: Option<((Vec3, Vec3), f64)>,
+    k: &mut DeformBody,
+    inputs: &mut Vec<SelInput>,
+    extra: &mut Map<String, Value>,
+) {
+    if let ([Some(only), None] | [None, Some(only)], Some((axis, zero))) = (stored, apart)
+        && let Some(at) = crate::dialogs::place_pick(&app.session, only).and_then(|sel| station(app, &sel, axis))
+    {
+        stored = if at < zero { [Some(only), None] } else { [None, Some(only)] };
+    }
+    for ((stored, on), (label, _, kept)) in stored.into_iter().zip(&mut k.limits).zip(LIMITS) {
+        if let Some(stored) = stored {
+            *on = true;
+            refill_place(app, stored, (label, kept), PLACE_PICKS, inputs, extra);
         }
     }
 }
@@ -1649,25 +1705,40 @@ pub fn for_feature(app: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, 
         }
         _ => None,
     };
-    k.mode = if set_round { BendMode::Interactive } else { BendMode::Explicit };
-    let mut inputs = inputs(op, k.mode, k.rate.is_some());
+    k.picked = !set_round;
+    let mut inputs = inputs(op, k.picked);
     let mut extra = Map::new();
     if let Some(input) = inputs.first_mut() {
         input.items = bodies.iter().map(|b| Sel::Body { name: b.0.clone() }).collect();
     }
-    refill_axis(app, f, axis, inputs.get_mut(1), &mut extra, KEPT_AXIS);
+    if op == Op::Bend && !set_round {
+        // Round its axis, which says the way along the plane too.
+        k.round = true;
+        inputs.push(SelInput::new(BEND_AXIS, DIRECTION_PICKS, false).follows_control());
+    }
+    refill_axis(app, f, axis, inputs.last_mut(), &mut extra, KEPT_AXIS);
     // A direction that is no pick.
     if set_round && let Some(d) = extra.remove(KEPT_AXIS).and_then(|v| v.get("dir").cloned()) {
         extra.insert(RING_DIR.into(), d);
     }
     if let FeatureKind::TwistBody { rate: Some(solidcraft_engine::doc::TwistRate { align: Some(align), .. }), .. } = &f.kind {
-        for (axis, label, kept) in [(&align.to, ALIGN, KEPT_ALIGN), (&align.side, SIDE, KEPT_SIDE)] {
-            refill_axis(app, f, axis, inputs.iter_mut().find(|i| i.label == label), &mut extra, kept);
+        k.align = true;
+        for (axis, label, kept) in [(&align.side, SIDE, KEPT_SIDE), (&align.to, ALIGN, KEPT_ALIGN)] {
+            inputs.push(SelInput::new(label, ALIGN_PICKS, false).follows_control());
+            refill_axis(app, f, axis, inputs.last_mut(), &mut extra, kept);
         }
     }
     let run = match &f.kind {
         FeatureKind::TwistBody { zero, first_limit, second_limit, range, .. } if k.rate.is_some() => {
-            refill_places(app, [zero.as_ref(), first_limit.as_ref(), second_limit.as_ref()], range.is_none(), &mut inputs, &mut extra);
+            let axis = axis_line(app, &inputs, &extra).filter(|_| range.is_none());
+            if let Some(zero) = zero {
+                let (label, _, kept) = ZERO;
+                k.zero = true;
+                refill_place(app, zero, (label, kept), PLACE_PICKS, &mut inputs, &mut extra);
+            }
+            // A steady twist's one limit stops the side of the zero it is on.
+            let apart = axis.and_then(|axis| Some((axis, station(app, picked(&inputs, ZERO.0)?, axis)?)));
+            refill_limits(app, [first_limit.as_ref(), second_limit.as_ref()], apart, &mut k, &mut inputs, &mut extra);
             if let Some(range) = range {
                 [k.start, k.end] = [&range.start, &range.end].map(|e| shown_expr(e, ValueKind::Length));
             }
@@ -1710,22 +1781,15 @@ pub fn for_feature(app: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, 
             if let Some(direction) = direction {
                 k.first_way = stored_way(app, f, direction);
             }
-            let places = k.limits.iter_mut().zip([first_limit, second_limit]).zip(TAPER_PLACES).map(|row| (row, PLACE_PICKS));
-            let fits = k.fits.iter_mut().zip([fit, fit_across]).zip(FITS).map(|row| (row, FIT_PICKS));
-            for (((on, stored), (label, _, kept)), accept) in places.chain(fits) {
-                let Some(stored) = stored else { continue };
-                *on = true;
-                let mut input = SelInput::new(label, accept, false).follows_control();
-                if let Some(pick) = crate::dialogs::place_pick(&app.session, stored) {
-                    extra.insert(shown_key(kept), json!({"pick": pick, "stored": stored}));
-                    input.items = vec![pick];
-                } else {
-                    extra.insert(kept.into(), json!(stored));
+            refill_limits(app, [first_limit.as_ref(), second_limit.as_ref()], None, &mut k, &mut inputs, &mut extra);
+            for ((on, stored), (label, _, kept)) in k.fits.iter_mut().zip([fit, fit_across]).zip(FITS) {
+                if let Some(stored) = stored {
+                    *on = true;
+                    refill_place(app, stored, (label, kept), FIT_PICKS, &mut inputs, &mut extra);
                 }
-                inputs.push(input);
             }
         }
-        FeatureKind::BendBody { neutral, tolerance, ring, placed, range, .. } => {
+        FeatureKind::BendBody { neutral, tolerance, ring, placed, range, first_limit, second_limit, .. } => {
             k.tolerance = shown_expr(tolerance, ValueKind::Length);
             if let Some(range) = range {
                 [k.start, k.end] = [&range.start, &range.end].map(|e| shown_expr(e, ValueKind::Length));
@@ -1738,16 +1802,47 @@ pub fn for_feature(app: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, 
                 match &p.amount {
                     BendAmount::Angle { angle: e } => k.bend = angle(e),
                     BendAmount::Radius { radius } => k.radius = length(radius),
+                    BendAmount::Axis { axis } => {
+                        k.round = true;
+                        inputs.push(SelInput::new(BEND_AXIS, DIRECTION_PICKS, false).follows_control());
+                        refill_axis(app, f, axis, inputs.last_mut(), &mut extra, KEPT_AXIS);
+                    }
                 }
             } else if let Some(ring) = ring {
                 plane_of_ring(app, f, axis, ring, &mut k);
-            } else {
-                refill_neutral(app, f, neutral.as_ref(), inputs.get_mut(2), &mut extra);
             }
+            k.picked = ring.is_none() && (neutral.is_some() || placed.is_none());
+            if k.picked {
+                inputs.push(SelInput::new(NEUTRAL, NEUTRAL_PICKS, false).follows_control());
+                refill_neutral(app, f, neutral.as_ref(), inputs.last_mut(), &mut extra);
+            }
+            let mut limits = [first_limit.as_ref(), second_limit.as_ref()];
+            let mut apart = None;
+            if placed.is_none()
+                && ring.is_none()
+                && let Some(v) = bend_view(app, &k, &inputs, &extra)
+            {
+                if range.is_none() {
+                    // By its axis and plane alone, a bend's one limit stops the side of the axis it is on.
+                    apart = Some(((v.at.origin, v.at.along), 0.0));
+                } else if stored_backwards(app, &inputs, &extra, v.at.along) {
+                    limits.reverse();
+                    std::mem::swap(&mut k.start, &mut k.end);
+                }
+            }
+            refill_limits(app, limits, apart, &mut k, &mut inputs, &mut extra);
         }
         _ => {}
     }
+    k.beside = [k.limits[0] && !whole(app, &k.start), k.limits[1] && !whole(app, &k.end)];
     Some((Kind::DeformBody(k), inputs, extra))
+}
+
+/// Whether a bend stored by its axis and neutral plane alone starts at the end the dialog, whose plane runs
+/// `along`, calls the last: the way round its axis said which.
+fn stored_backwards(app: &SolveApp, inputs: &[SelInput], extra: &Map<String, Value>, along: Vec3) -> bool {
+    let frame = axis_line(app, inputs, extra).and_then(|axis| BendFrame::round_axis(axis, picked_plane(app, inputs, extra, Some(axis.1))?));
+    frame.is_some_and(|f| opposed(f.along, along))
 }
 
 /// The plane that bends as a stored ring does, by its radius.

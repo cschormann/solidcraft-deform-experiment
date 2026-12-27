@@ -44,7 +44,7 @@ pub struct TwistBodyParams {
     #[serde(default)]
     pub zero_at: Option<NumberExpr>,
     /// Turns the bodies into line with a line of the model, instead of by `angle` for each `per`:
-    /// the twist follows that line when it moves. Only with `per` and a picked `axis`.
+    /// the twist follows that line when it moves. Only with `per`.
     #[serde(default)]
     pub align: Option<TwistAlignParams>,
     /// Where a steady twist turns by nothing: a flat face or a plane square to the axis, a line

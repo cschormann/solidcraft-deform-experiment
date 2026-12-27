@@ -5814,9 +5814,8 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     {
         parameters.entry("stays_surface").or_insert_with(|| json!(true));
     }
-    // The Bend, Twist and Taper windows show neither the bodies carried rigidly nor a bend's picked
-    // limits: an edit that names none keeps the stored ones. A body now deformed is carried no more,
-    // and limits stay only with a bend that takes them (by its axis, without insets).
+    // The Bend, Twist and Taper windows do not show the bodies carried rigidly: an edit that names none
+    // keeps the stored ones. A body now deformed is carried no more.
     let carried = match &old.kind {
         FeatureKind::BendBody { rigid, .. } if cid == "body.bend" => Some(rigid),
         FeatureKind::TwistBody { rigid, .. } if cid == "body.twist" => Some(rigid),
@@ -5828,20 +5827,6 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         let kept: Vec<_> = rigid.iter().filter(|r| !deformed.iter().any(|b| r.body == *b)).collect();
         if let Some(parameters) = params.as_object_mut() {
             parameters.entry("rigid").or_insert_with(|| json!(kept));
-        }
-    }
-    let round_axis = ["plane", "range"].iter().all(|key| params.get(*key).is_none_or(Value::is_null));
-    let names_limits = ["first_limit", "second_limit"].iter().any(|key| params.get(*key).is_some());
-    if let FeatureKind::BendBody { first_limit, second_limit, .. } = &old.kind
-        && cid == "body.bend"
-        && round_axis
-        && !names_limits
-        && let Some(parameters) = params.as_object_mut()
-    {
-        for (key, limit) in [("first_limit", first_limit), ("second_limit", second_limit)] {
-            if let Some(limit) = limit {
-                parameters.insert(key.into(), json!(limit));
-            }
         }
     }
     // A stored length is sent through the command again, which reads a bare number in the

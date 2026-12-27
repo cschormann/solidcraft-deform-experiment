@@ -1009,20 +1009,10 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         for rows in crate::dialogs_shaft_spline::shown_picks(&d.inputs) {
             picks_range(host, d, &app.session, rows, PickLayout::Inline);
         }
-    } else if matches!(&d.kind, Kind::DeformBody(k) if k.op == crate::dialogs_deform_body::Op::Taper) {
-        // No modes: each value's own row says whether it is placed or picked.
-        d.taper_picks();
+    } else if matches!(d.kind, Kind::DeformBody(_)) {
+        // Each value's own row says whether it is placed or picked.
+        d.deform_picks();
         picks_range(host, d, &app.session, 0..1, PickLayout::Inline);
-    } else if let Some(mode) = crate::dialogs_deform_body::deform_mode(d) {
-        // Bodies, then the mode, then the picks it chooses.
-        use crate::dialogs_deform_body::BendMode;
-        picks_range(host, d, &app.session, 0..1, PickLayout::Inline);
-        let mut at = usize::from(mode == BendMode::Explicit);
-        let names = [tr!(app, "ui.deform_body.mode_interactive"), tr!(app, "ui.deform_body.mode_explicit")];
-        render(host, [Field::choice("deform_mode", tr!(app, "ui.deform_body.mode"), &mut at, &names)]);
-        crate::dialogs_deform_body::switch_mode(d, if at == 1 { BendMode::Explicit } else { BendMode::Interactive });
-        let n = d.inputs.len();
-        picks_range(host, d, &app.session, 1..n, PickLayout::Inline);
     } else if let Kind::CellGrid(c) = &d.kind {
         // The cell's profile shows with the Sketch shape only.
         let shown = crate::dialogs_cell_grid::shown_picks(c);

@@ -3,7 +3,7 @@
 //! limits stop the bend along the part, which runs on straight past them.
 
 use serde_json::{Value, json};
-use solidcraft_doc::{AxisRef, BendAmount, BendNeutral, BendPlane, BendRange, BodyName, Expr, FeatureKind, RigidBody};
+use solidcraft_doc::{AxisRef, BendAmount, BendNeutral, BendPlane, BendRange, BodyName, Expr, FeatureKind};
 
 use super::CommandSpec;
 use super::features::{add_feature, axis_param, mirror_plane, sketch_id};
@@ -22,7 +22,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("body.bend", "Bend Body
     .contract(&CONTRACT)
     .output(output_schema_for::<FeatureResult>)
     .params(
-        "bodies: [body names]; axis: the bend axis line: X|Y|Z, a construction axis, {origin, dir}, {edge: [x,y,z]} (a straight or round edge), {face: [x,y,z]} (a cylinder, cone or torus) or {curve, sketch} (a circle, arc or line of a sketch; a circle's radius is not used); neutral: the neutral plane, parallel to the axis: XY|XZ|YZ, a construction plane, {origin, normal}, {face: [x,y,z]} or {curve, sketch} (a sketch line: the plane through it along the axis); plane: instead of axis and neutral, a neutral plane set on the bodies' own box, which it follows: {direction?: the way it runs, as axis (default the box's longest side), facing?: first|second, the direction across it the plane faces and the bend goes (default the thinnest), angle or radius: the turn from end to end (0 is flat, below zero the other way) or the plane's radius, offset_1..3?: its point that stays put, from the middle along the first, second and own direction (default 0), tilt_1..3?: its turns about them, 3 first (default 0)}; first_limit?, second_limit?: where the bend stops along the part, each optional and in either order, each square to the way the part runs round the bend: a flat face {face: [x,y,z]} or a plane {plane: XY|name|{origin, normal}}, a line in such a plane ({edge: [x,y,z]}, {sketch, curve} or {axis: name}), or a point it goes through ({vertex|point: [x,y,z]}, {sketch, point} or {construct_point: name}); past a limit the part runs on straight, tangent to the bend. One limit bends from it towards the line the bend leaves in place and on past it; two bend between them and must have the axis between them (or level with one), never both on one side. Default: none, the bend runs all the way. Only with axis and neutral, and not with range; range?: {start?, end?}: how far inside the bodies' ends along the plane the bend starts and ends (default 0), past which they run on straight; tolerance?: length or expr (default 0.005 mm). The radius is the axis's distance from the neutral plane, and the bend goes towards the axis; rigid?: [body name | {body, anchor?}] (bodies carried along without being deformed: moved and turned as the deformation moves and turns space at the anchor, a frame as solid.align's from_frame takes one, default the body's centre of mass; never also in bodies)",
+        "bodies: [body names]; axis: the bend axis line: X|Y|Z, a construction axis, {origin, dir}, {edge: [x,y,z]} (a straight or round edge), {face: [x,y,z]} (a cylinder, cone or torus) or {curve, sketch} (a circle, arc or line of a sketch; a circle's radius is not used); neutral: the neutral plane, parallel to the axis: XY|XZ|YZ, a construction plane, {origin, normal}, {face: [x,y,z]} or {curve, sketch} (a sketch line: the plane through it along the axis); plane: instead of axis and neutral, a neutral plane set on the bodies' own box, which it follows: {direction?: the way it runs, as axis (default the box's longest side), facing?: first|second, the direction across it the plane faces and the bend goes (default the thinnest), angle or radius: the turn from end to end (0 is flat, below zero the other way) or the plane's radius (or give axis too, parallel to the plane, and it bends round that), offset_1..3?: its point that stays put, from the middle along the first, second and own direction (default 0), tilt_1..3?: its turns about them, 3 first (default 0)}; with plane and neutral, the plane is the one picked, and plane gives only the way it runs along it, from its start to its end, and how far it bends; first_limit?, second_limit?: where the bend stops along the part, each optional and in either order, each square to the way the part runs round the bend: a flat face {face: [x,y,z]} or a plane {plane: XY|name|{origin, normal}}, a line in such a plane ({edge: [x,y,z]}, {sketch, curve} or {axis: name}), or a point it goes through ({vertex|point: [x,y,z]}, {sketch, point} or {construct_point: name}); past a limit the part runs on straight, tangent to the bend. One limit bends from it towards the line the bend leaves in place and on past it; two bend between them and, without a range, must have the axis between them (or level with one), never both on one side. Default: none, the bend runs all the way. With plane or range the first stands in for the bodies' first end along the plane and the second for their last, which range is measured from; range?: {start?, end?}: how far inside the bodies' ends along the plane the bend starts and ends (default 0), past which they run on straight; tolerance?: length or expr (default 0.005 mm). The radius is the axis's distance from the neutral plane, and the bend goes towards the axis; rigid?: [body name | {body, anchor?}] (bodies carried along without being deformed: moved and turned as the deformation moves and turns space at the anchor, a frame as solid.align's from_frame takes one, default the body's centre of mass; never also in bodies)",
     )];
 
 fn bend_body(s: &mut Session, p: &Value) -> Result<Value> {
@@ -51,94 +51,112 @@ fn bend_body(s: &mut Session, p: &Value) -> Result<Value> {
         None => None,
     };
     let rigid = super::features_more::rigid_param(s, p, cmd, &bodies)?;
-    let limited = ["first_limit", "second_limit"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()));
-    if limited && (range.is_some() || p.get("plane").is_some_and(|v| !v.is_null())) {
-        return Err(bad(cmd, "`first_limit` and `second_limit` go with `axis` and `neutral`, without `range`; a bend by `plane` takes `range`"));
-    }
-    if let Some(plane) = p.get("plane").filter(|r| !r.is_null()) {
-        if ["axis", "neutral"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
-            return Err(bad(cmd, "give either `plane`, or `axis` and `neutral`"));
-        }
-        return bend_by_plane(s, p, plane, bodies, tolerance, range, rigid);
-    }
-    // No sketch of its own: a bare name is a construction axis or nothing; a sketch's curve is
-    // named with its sketch.
-    let axis = axis_param(s, 0, p, cmd)?;
-    if matches!(axis, AxisRef::SketchLine { sketch: None, .. } | AxisRef::SketchAxis { .. }) {
-        return Err(bad(cmd, "`axis` must be X, Y, Z, a construction axis, {origin, dir}, {edge|face: [x,y,z]} or {curve, sketch}"));
-    }
-    let neutral = match p.get("neutral") {
-        None | Some(Value::Null) => return Err(bad(cmd, "`neutral` is required: the plane whose lengths the bend keeps")),
-        Some(v) if v.get("curve").is_some() => {
-            let curve = str_(v, "curve").ok_or_else(|| bad(cmd, "`neutral.curve` must be a sketch line id"))?;
-            let sketch = sketch_id(s, v.get("sketch"), cmd, "neutral.sketch")?;
-            BendNeutral::SketchLine { sketch, curve: curve.into() }
-        }
-        Some(v) => {
-            let wrapped = json!({ "plane": v });
-            let plane = mirror_plane(s, &wrapped, cmd)?;
-            if v.get("face").is_some() {
-                super::sketch::face::capture_positions(s, &plane)?;
-            }
-            BendNeutral::Plane { plane }
-        }
-    };
-    // Checked here, so a plane that is not parallel to the axis is refused in its own words, and
-    // the radius it gives is reported.
-    let radius = solidcraft_doc::bend_radius(&s.doc, &s.model.state(), s.active_component, &axis, &neutral).map_err(|e| bad(cmd, e.to_string()))?;
     let limit = |key: &str| match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => super::construct::geo(s, Some(v), cmd, key).map(Some),
     };
     let (first_limit, second_limit) = (limit("first_limit")?, limit("second_limit")?);
-    let bodies = bodies.into_iter().map(BodyName::from).collect();
-    let mut out = add_feature(
-        s,
-        p,
-        FeatureKind::BendBody { bodies, axis, neutral: Some(neutral), tolerance, ring: None, placed: None, range, first_limit, second_limit, rigid },
-    )?;
-    note_radius(&mut out, radius);
+    let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
+    let plane = p.get("plane").filter(|r| !r.is_null());
+    let axis = if plane.is_none() || given("axis") { Some(line_param(s, p, "axis")?) } else { None };
+    let neutral = match p.get("neutral").filter(|v| !v.is_null()) {
+        None if plane.is_none() => return Err(bad(cmd, "`neutral` is required: the plane whose lengths the bend keeps")),
+        None => None,
+        Some(v) => Some(neutral_param(s, v)?),
+    };
+    let bodies: Vec<BodyName> = bodies.into_iter().map(BodyName::from).collect();
+    let kind = |axis: AxisRef, neutral: Option<BendNeutral>, placed: Option<BendPlane>| FeatureKind::BendBody {
+        bodies: bodies.clone(),
+        axis,
+        neutral,
+        tolerance,
+        ring: None,
+        placed,
+        range,
+        first_limit,
+        second_limit,
+        rigid,
+    };
+    // Checked here, so a plane that is not parallel to the axis, or a value that makes no bend, is refused
+    // in its own words, and the radius it gives is reported.
+    let (kind, radius) = match (plane, axis, neutral) {
+        (Some(plane), axis, neutral) => {
+            let (dir, placed) = plane_param(s, plane, &bodies, axis)?;
+            let kind = kind(dir, neutral, Some(placed));
+            let radius = solidcraft_doc::bend_placed_radius(&s.doc, &s.model.state(), s.active_component, &kind);
+            (kind, radius.map_err(|e| bad(cmd, e.to_string()))?)
+        }
+        (None, Some(axis), Some(neutral)) => {
+            let radius = solidcraft_doc::bend_radius(&s.doc, &s.model.state(), s.active_component, &axis, &neutral);
+            (kind(axis, Some(neutral), None), Some(radius.map_err(|e| bad(cmd, e.to_string()))?))
+        }
+        _ => return Err(bad(cmd, "give either `plane`, or `axis` and `neutral`")),
+    };
+    let mut out = add_feature(s, p, kind)?;
+    if let Some(radius) = radius {
+        note_radius(&mut out, radius);
+    }
     Ok(out)
 }
 
-/// The bend set by a plane: the way it runs and faces is settled here where it is left out, so a
-/// later change of the bodies does not turn the bend.
-fn bend_by_plane(
-    s: &mut Session,
-    p: &Value,
-    plane: &Value,
-    bodies: Vec<String>,
-    tolerance: Expr,
-    range: Option<BendRange>,
-    rigid: Vec<RigidBody>,
-) -> Result<Value> {
+/// Reads the line `v` keeps in `axis`, named `key` in a refusal. No sketch of its own: a bare name is a
+/// construction axis or nothing; a sketch's curve is named with its sketch.
+fn line_param(s: &Session, v: &Value, key: &str) -> Result<AxisRef> {
+    let cmd = "body.bend";
+    let axis = axis_param(s, 0, v, cmd)?;
+    if matches!(axis, AxisRef::SketchLine { sketch: None, .. } | AxisRef::SketchAxis { .. }) {
+        return Err(bad(cmd, format!("`{key}` must be X, Y, Z, a construction axis, {{origin, dir}}, {{edge|face: [x,y,z]}} or {{curve, sketch}}")));
+    }
+    Ok(axis)
+}
+
+fn neutral_param(s: &mut Session, v: &Value) -> Result<BendNeutral> {
+    let cmd = "body.bend";
+    if v.get("curve").is_some() {
+        let curve = str_(v, "curve").ok_or_else(|| bad(cmd, "`neutral.curve` must be a sketch line id"))?;
+        let sketch = sketch_id(s, v.get("sketch"), cmd, "neutral.sketch")?;
+        return Ok(BendNeutral::SketchLine { sketch, curve: curve.into() });
+    }
+    let wrapped = json!({ "plane": v });
+    let plane = mirror_plane(s, &wrapped, cmd)?;
+    if v.get("face").is_some() {
+        super::sketch::face::capture_positions(s, &plane)?;
+    }
+    Ok(BendNeutral::Plane { plane })
+}
+
+/// Reads `plane`, with the `round` axis when one is given instead of an angle or radius. The way it
+/// runs and faces is settled here where it is left out, so a later change of the bodies does not turn
+/// the bend.
+fn plane_param(s: &Session, plane: &Value, bodies: &[BodyName], round: Option<AxisRef>) -> Result<(AxisRef, BendPlane)> {
     let cmd = "body.bend";
     let given = |k: &str| plane.get(k).filter(|v| !v.is_null());
-    let names: Vec<&str> = bodies.iter().map(String::as_str).collect();
+    let names: Vec<&str> = bodies.iter().map(|b| b.0.as_str()).collect();
     let around = solidcraft_doc::bend_ring_box(&s.doc, &s.model.state(), s.active_component, &names).map_err(|e| bad(cmd, e.to_string()))?;
     let size = around.1 - around.0;
     let axis = match given("direction") {
-        Some(dir) => axis_param(s, 0, &json!({ "axis": dir }), cmd)?,
+        Some(dir) => line_param(s, &json!({ "axis": dir }), "plane.direction")?,
         None => AxisRef::World { axis: solidcraft_doc::longest_side(size).into() },
     };
-    if matches!(axis, AxisRef::SketchLine { sketch: None, .. } | AxisRef::SketchAxis { .. }) {
-        return Err(bad(cmd, "`plane.direction` must be X, Y, Z, a construction axis, {origin, dir}, {edge|face: [x,y,z]} or {curve, sketch}"));
-    }
-    let dir = solidcraft_doc::bend_direction(&s.doc, &s.model.state(), s.active_component, &axis).map_err(|e| bad(cmd, e.to_string()))?;
-    let faces_second = match given("facing").map(Value::as_str) {
-        None => cad_geom::deform_place::thinnest_is_second(size, dir),
-        Some(Some("first")) => false,
-        Some(Some("second")) => true,
-        Some(_) => return Err(bad(cmd, "`plane.facing` must be first or second")),
+    let direction =
+        |axis: &AxisRef| solidcraft_doc::bend_direction(&s.doc, &s.model.state(), s.active_component, axis).map_err(|e| bad(cmd, e.to_string()));
+    let dir = direction(&axis)?;
+    let faces_second = match (given("facing").map(Value::as_str), &round) {
+        (None, None) => cad_geom::deform_place::thinnest_is_second(size, dir),
+        (None, Some(round)) => cad_geom::deform_place::faces_round(size, dir, direction(round)?, None),
+        (Some(Some("first")), _) => false,
+        (Some(Some("second")), _) => true,
+        (Some(_), _) => return Err(bad(cmd, "`plane.facing` must be first or second")),
     };
     let value = |k: &str, default: &str| match given(k) {
         Some(_) => crate::params::req_expr(cmd, plane, k),
         None => Ok(Expr::from(default)),
     };
-    let amount = match (given("angle"), given("radius")) {
-        (Some(_), None) => BendAmount::Angle { angle: value("angle", "")? },
-        (None, Some(_)) => BendAmount::Radius { radius: value("radius", "")? },
-        _ => return Err(bad(cmd, "`plane` needs either `angle` or `radius`")),
+    let amount = match (given("angle"), given("radius"), round) {
+        (Some(_), None, None) => BendAmount::Angle { angle: value("angle", "")? },
+        (None, Some(_), None) => BendAmount::Radius { radius: value("radius", "")? },
+        (None, None, Some(axis)) => BendAmount::Axis { axis },
+        _ => return Err(bad(cmd, "a bend by `plane` needs one of `plane.angle`, `plane.radius` and `axis`")),
     };
     let plane = BendPlane {
         amount,
@@ -150,47 +168,7 @@ fn bend_by_plane(
         tilt_2: value("tilt_2", "0 deg")?,
         tilt_3: value("tilt_3", "0 deg")?,
     };
-    // Worked out once here, so the radius is reported and a value that makes no bend is refused in
-    // its own words.
-    use solidcraft_doc::expr::Kind;
-    let at = |e: &Expr, kind: Kind| s.doc.eval(e.as_ref(), kind).map_err(|e| bad(cmd, e.to_string()));
-    let bend = solidcraft_doc::bend_plane(
-        around,
-        dir,
-        faces_second,
-        [at(&plane.offset_1, Kind::Length)?, at(&plane.offset_2, Kind::Length)?, at(&plane.offset_3, Kind::Length)?],
-        [at(&plane.tilt_1, Kind::Angle)?, at(&plane.tilt_2, Kind::Angle)?, at(&plane.tilt_3, Kind::Angle)?],
-        match &plane.amount {
-            BendAmount::Angle { angle } => (Kind::Angle, at(angle, Kind::Angle)?),
-            BendAmount::Radius { radius } => (Kind::Length, at(radius, Kind::Length)?),
-        },
-        match &range {
-            Some(r) => [at(&r.start, Kind::Length)?, at(&r.end, Kind::Length)?],
-            None => [0.0; 2],
-        },
-    )
-    .map_err(|e| bad(cmd, e.to_string()))?;
-    let bodies = bodies.into_iter().map(BodyName::from).collect();
-    let mut out = add_feature(
-        s,
-        p,
-        FeatureKind::BendBody {
-            bodies,
-            axis,
-            neutral: None,
-            tolerance,
-            ring: None,
-            placed: Some(plane),
-            range,
-            first_limit: None,
-            second_limit: None,
-            rigid,
-        },
-    )?;
-    if let Some((_, radius)) = bend.axis_at() {
-        note_radius(&mut out, radius);
-    }
-    Ok(out)
+    Ok((axis, plane))
 }
 
 fn note_radius(out: &mut Value, radius: f64) {
@@ -778,11 +756,11 @@ mod tests {
         }
     }
 
-    /// An edit that names neither rigid bodies nor limits, as the Bend window's, keeps the stored
-    /// ones; `[]` drops the rigid bodies, and a body now bent is carried no more. A bend set by a
-    /// plane carries them too, and takes insets, not picked limits.
+    /// An edit that names no rigid bodies, as the Bend window's, keeps the stored ones; `[]` drops
+    /// them, and a body now bent is carried no more. A bend set by a plane carries them too. Limits go
+    /// when an edit leaves them out.
     #[test]
-    fn an_edit_keeps_the_rigid_bodies_and_limits_it_does_not_name() {
+    fn an_edit_keeps_the_rigid_bodies_it_does_not_name() {
         let mut s = rigid_session(&[("Pin", 10.0)]);
         let limits = json!({"first_limit": {"point": [0, 0, 0]}, "second_limit": {"point": [6, 0, 0]}});
         let mut all = rigid_bend(limits.clone());
@@ -791,7 +769,7 @@ mod tests {
         let kind = |s: &Session| serde_json::to_value(&s.doc.features.iter().find(|f| json!(f.id) == id).unwrap().kind).unwrap();
         let (made, before) = (kind(&s), sizes(&s, "Pin").bbox);
         let edit = |s: &mut Session, params: Value| run(s, "timeline.redefine", json!({"feature": id, "command": "body.bend", "params": params}));
-        edit(&mut s, rigid_bend(json!({})));
+        edit(&mut s, rigid_bend(limits.clone()));
         assert_eq!(kind(&s), made);
         let after = sizes(&s, "Pin").bbox;
         assert!((after.min - before.min).length() < 1e-9 && (after.max - before.max).length() < 1e-9, "{before:?} {after:?}");
@@ -804,15 +782,80 @@ mod tests {
         assert_eq!((&by_plane["rigid"], &by_plane["first_limit"]), (&made["rigid"], &Value::Null), "{by_plane}");
         assert!((sizes(&s, "Pin").volume - volume).abs() < 1e-6 * volume);
         assert!((sizes(&s, "Pin").bbox.min - before.min).length() > 1e-3, "the pin did not move with the plate");
-        let mut both = json!({"bodies": bodies, "plane": {"angle": 40}});
-        both["first_limit"] = limits["first_limit"].clone();
-        assert!(s.execute("body.bend", &both).is_err(), "accepted {both}");
-
         edit(&mut s, json!({"bodies": [bodies[0], "Pin"], "plane": {"angle": 40}}));
         assert_eq!(kind(&s)["rigid"], Value::Null, "bent now, so carried no more");
         edit(&mut s, json!({"bodies": bodies, "plane": {"angle": 40}, "rigid": ["Pin"]}));
         edit(&mut s, json!({"bodies": bodies, "plane": {"angle": 40}, "rigid": []}));
         assert_eq!(kind(&s)["rigid"], Value::Null);
+    }
+
+    /// The plane and how far it bends are each set on the bodies or picked, and so is each end, in any
+    /// mix: each bends the bar as the same bend given one way throughout.
+    #[test]
+    fn body_bend_mixes_what_is_placed_and_picked() {
+        let bent = |p: Value| {
+            let mut s = Session::new(solidcraft_doc::Document::new("test"));
+            run(&mut s, "solid.box", json!({"length": 80, "width": 16, "height": 12, "body_name": "Bar"}));
+            let mut p = p;
+            p["bodies"] = json!(["Bar"]);
+            run(&mut s, "body.bend", p);
+            sizes(&s, "Bar")
+        };
+        let same = |p: Value, as_: Value| {
+            let (a, b) = (bent(p.clone()), bent(as_));
+            let apart = (a.bbox.min - b.bbox.min).length() + (a.bbox.max - b.bbox.max).length();
+            assert!(apart < 1e-6 && (a.volume - b.volume).abs() < 1e-6 * b.volume, "{p}: {apart} {} {}", a.volume, b.volume);
+        };
+        let pin = json!({"origin": [30, 0, 66], "dir": [0, -1, 0]});
+        let middle = json!({"origin": [0, 0, 6], "normal": [0, 0, 1]});
+        let at = |x: f64| json!({"point": [x, 3, 4]});
+        // The plane on the bodies, the axis picked: also one along the bar's thinnest way.
+        same(json!({"plane": {}, "axis": pin}), json!({"axis": pin, "neutral": middle}));
+        let side = json!({"origin": [30, 90, 0], "dir": [0, 0, 1]});
+        same(json!({"plane": {}, "axis": side}), json!({"axis": side, "neutral": {"origin": [0, 8, 0], "normal": [0, 1, 0]}}));
+        // The plane picked, either way round, the angle or radius given.
+        for normal in [1, -1] {
+            let picked = json!({"origin": [0, 0, 6], "normal": [0, 0, normal]});
+            for amount in ["angle", "radius"] {
+                same(json!({"plane": {amount: 50}, "neutral": picked}), json!({"plane": {amount: 50}}));
+            }
+        }
+        // Ends picked, either or both, and in either order, against the same insets.
+        let inset = json!({"plane": {"angle": 50}, "range": {"start": 20, "end": 10}});
+        same(json!({"plane": {"angle": 50}, "first_limit": at(20.0), "second_limit": at(70.0)}), inset.clone());
+        same(json!({"plane": {"angle": 50}, "first_limit": at(70.0), "second_limit": at(20.0)}), inset.clone());
+        same(json!({"plane": {"angle": 50}, "first_limit": at(20.0), "range": {"end": 10}}), inset);
+        let inset = json!({"axis": pin, "neutral": middle, "range": {"start": 20, "end": 10}});
+        same(json!({"axis": pin, "neutral": middle, "second_limit": at(70.0), "range": {"start": 20}}), inset.clone());
+        // With the plane's way along the bar the start is at its first end, whichever way the axis runs.
+        for dir in [1, -1] {
+            let pin = json!({"origin": [30, 0, 66], "dir": [0, dir, 0]});
+            for neutral in [json!(null), middle.clone()] {
+                let p = json!({"plane": {}, "axis": pin, "neutral": neutral});
+                let with = |more: Value| {
+                    let mut p = p.clone();
+                    p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+                    p
+                };
+                same(with(json!({"first_limit": at(20.0), "second_limit": at(70.0)})), inset.clone());
+                same(with(json!({"first_limit": at(20.0), "range": {"end": 10}})), inset.clone());
+                same(with(json!({"range": {"start": 20, "end": 10}})), inset.clone());
+            }
+        }
+
+        let mut s = Session::new(solidcraft_doc::Document::new("test"));
+        run(&mut s, "solid.box", json!({"length": 80, "width": 16, "height": 12, "body_name": "Bar"}));
+        for (p, why) in [
+            (json!({"plane": {"angle": 20}, "axis": pin}), "needs one of"),
+            (json!({"plane": {}}), "needs one of"),
+            (json!({"plane": {"tilt_3": "20 deg"}, "axis": pin}), "parallel"),
+            (json!({"plane": {"angle": 20}, "first_limit": {"face": [30, 8, 12]}}), "start or end"),
+        ] {
+            let mut p = p;
+            p["bodies"] = json!(["Bar"]);
+            let refused = s.execute("body.bend", &p).map_err(|e| e.to_string());
+            assert!(matches!(&refused, Err(e) if e.contains(why)), "{p}: {refused:?}");
+        }
     }
 
     /// Several rigid bodies each follow their own anchor, whatever order they are listed in.

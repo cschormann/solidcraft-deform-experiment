@@ -126,6 +126,11 @@ pub trait ToolBody {
         (self.show(fields), None)
     }
 
+    /// The held pick box `label` in a row of its own, here.
+    fn pick_row(&mut self, _label: &'static str) -> bool {
+        false
+    }
+
     fn highlighted<'a>(&mut self, _name: &str, _lit: bool, fields: impl IntoIterator<Item = Field<'a>>) -> bool {
         self.show(fields)
     }

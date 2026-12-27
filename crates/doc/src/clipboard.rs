@@ -764,6 +764,11 @@ impl crate::Feature {
                     checked_geo(g, 0)?;
                 }
             }
+            K::TwistBody { zero, first_limit, second_limit, .. } => {
+                for g in [zero, first_limit, second_limit].into_iter().flatten() {
+                    checked_geo(g, 0)?;
+                }
+            }
             K::TaperBody { first_limit, second_limit, fit, fit_across, .. } => {
                 for g in [first_limit, second_limit, fit, fit_across].into_iter().flatten() {
                     checked_geo(g, 0)?;
@@ -963,6 +968,11 @@ impl crate::Feature {
             }
             K::BendBody { first_limit, second_limit, .. } => {
                 for g in [first_limit, second_limit].into_iter().flatten() {
+                    remap_geo(g, ids, bodies, 0, placements, frozen_body_imports, frozen_faces)?;
+                }
+            }
+            K::TwistBody { zero, first_limit, second_limit, .. } => {
+                for g in [zero, first_limit, second_limit].into_iter().flatten() {
                     remap_geo(g, ids, bodies, 0, placements, frozen_body_imports, frozen_faces)?;
                 }
             }

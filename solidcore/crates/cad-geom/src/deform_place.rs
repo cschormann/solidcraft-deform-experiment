@@ -172,6 +172,63 @@ pub fn turned_plane(
     }
 }
 
+/// The plane through `point` with the unit normal `normal` as a bend runs on it, for the box
+/// `(min, max)`: along the unit `u` as seen in it, from the point under the middle of the box. It
+/// faces the first of the two directions across `u` ([`place_across`]) or the second
+/// (`faces_second`), whichever way round its normal was given.
+#[must_use]
+pub fn picked_plane(
+    (min, max): (Vec3, Vec3),
+    u: Vec3,
+    faces_second: bool,
+    (point, normal): (Vec3, Vec3),
+) -> TurnedPlane {
+    let (a, b) = place_across(u);
+    let (facing, other) = if faces_second { (b, a) } else { (a, b) };
+    // The first of these the normal is not square to says which way round it is.
+    let side = [facing, other, u]
+        .into_iter()
+        .map(|way| normal.dot(way))
+        .find(|part| part.abs() > 1e-6);
+    let normal = if side.is_some_and(|part| part < 0.0) {
+        normal * -1.0
+    } else {
+        normal
+    };
+    // Square to the plane, `u` says nothing: then the way the plane was to face.
+    let along = square_across(u, normal)
+        .or_else(|| square_across(facing, normal))
+        .unwrap_or(other);
+    let mid = (min + max) * 0.5;
+    let origin = mid - normal * (mid - point).dot(normal);
+    TurnedPlane {
+        origin,
+        along,
+        normal,
+        axis: along.cross(normal),
+        ends: box_along((min, max), origin, along),
+    }
+}
+
+/// Whether the directions `a` and `b` run more against each other than square to each other.
+#[must_use]
+pub fn opposed(a: Vec3, b: Vec3) -> bool {
+    a.dot(b) < -1e-9
+}
+
+/// Whether a plane along the unit `u` that bends round the unit `axis` faces the second of the two
+/// directions across `u`: as `set`, else the one a box of `size` is thinnest along
+/// ([`thinnest_is_second`]), unless only the other is square to `axis`.
+#[must_use]
+pub fn faces_round(size: Vec3, u: Vec3, axis: Vec3, set: Option<bool>) -> bool {
+    let (a, b) = place_across(u);
+    match [a, b].map(|way| way.dot(axis).abs() < 1e-6) {
+        [true, false] => false,
+        [false, true] => true,
+        _ => set.unwrap_or_else(|| thinnest_is_second(size, u)),
+    }
+}
+
 /// Where the corners of the box `(min, max)` start and end along the line through `origin` in the
 /// unit direction `dir`, from `origin`.
 #[must_use]
@@ -294,5 +351,38 @@ mod tests {
         let slanted = Vec3::new(0.6, 0.0, 0.8);
         let (d, share) = way_in_plane(slanted, Vec3::X, Vec3::Y).unwrap();
         assert!((d.x - 1.0).abs() < 1e-12 && d.y == 0.0 && (share - 0.6).abs() < 1e-12);
+    }
+
+    /// A bend on a picked plane runs along the direction as seen in it, from under the box's middle,
+    /// and faces the same way whichever way round the plane was given.
+    #[test]
+    fn a_picked_plane_is_run_along_from_under_the_middle() {
+        let b = (Vec3::ZERO, Vec3::new(80.0, 16.0, 12.0));
+        for normal in [Vec3::Z, -Vec3::Z] {
+            let p = picked_plane(b, Vec3::X, true, (Vec3::new(5.0, 5.0, 0.0), normal));
+            assert_eq!((p.origin, p.along), (Vec3::new(40.0, 8.0, 0.0), Vec3::X));
+            assert_eq!(
+                (p.normal, p.axis, p.ends),
+                (Vec3::Z, -Vec3::Y, (-40.0, 40.0))
+            );
+        }
+        // Square to the direction, it runs the way it was to face.
+        let end = picked_plane(b, Vec3::X, true, (Vec3::ZERO, Vec3::X));
+        assert_eq!((end.along, end.normal), (Vec3::Z, Vec3::X));
+    }
+
+    #[test]
+    fn directions_square_to_each_other_are_not_opposed() {
+        let slant = Vec3::new(-0.6, 0.8, 0.0);
+        assert!(opposed(Vec3::X, slant) && !opposed(Vec3::Y, slant) && !opposed(Vec3::Z, slant));
+    }
+
+    /// Round an axis along the thinnest way across, the plane faces the other one.
+    #[test]
+    fn a_plane_faces_square_to_the_axis_it_bends_round() {
+        let size = Vec3::new(80.0, 16.0, 12.0);
+        let faces = |axis, set| faces_round(size, Vec3::X, axis, set);
+        assert!(faces(Vec3::Y, Some(false)) && !faces(Vec3::Z, Some(true)));
+        assert!(faces(Vec3::X, None) && !faces(Vec3::X, Some(false)));
     }
 }

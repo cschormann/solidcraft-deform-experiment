@@ -17,11 +17,12 @@ pub struct BendPlaneParams {
     pub direction: Option<RevolveAxis>,
     /// Which of the two directions across `direction` the plane faces before it is turned; a bend
     /// above zero goes that way. For a direction along X they are Y and Z, along Y they are Z and X,
-    /// along Z they are X and Y. Left out: the one the bodies are thinnest along.
+    /// along Z they are X and Y. Left out: the one the bodies are thinnest along, or with `axis` one
+    /// square to it.
     #[serde(default)]
     pub facing: Option<PlaneFacing>,
     /// The turn from where the bend starts to where it ends: 0 bends nothing, below zero bends the other
-    /// way, and a full turn is refused. Give this or `radius`.
+    /// way, and a full turn is refused. Give this, `radius` or the command's `axis`.
     #[serde(default)]
     pub angle: Option<AngleExpr>,
     /// Instead of `angle`: the plane's radius once bent; below zero bends the other way.
@@ -71,8 +72,8 @@ pub enum PlaneFacing {
 }
 
 /// Bend bodies round an axis line, keeping lengths on a neutral plane parallel to it. The radius
-/// is the axis's distance from the neutral plane, and the bend goes towards the axis. Give either
-/// `axis` and `neutral`, or `plane`.
+/// is the axis's distance from the neutral plane, and the bend goes towards the axis. Give `axis`
+/// and `neutral`, or `plane` for one or both of them set on the bodies.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct BendBodyParams {
@@ -89,7 +90,9 @@ pub struct BendBodyParams {
     /// or a line of a sketch (`{curve, sketch}`: the plane through it along the axis).
     #[serde(default)]
     pub neutral: Option<BendNeutral>,
-    /// The bend set by a plane on the bodies instead of by an axis and a neutral plane.
+    /// A bend set by a plane on the bodies. With `axis` it bends round that instead of by an angle or
+    /// radius; with `neutral` that is the plane, and this gives only the way it runs along it and how
+    /// far it bends; with both, only from which end to which the bodies are bent.
     #[serde(default)]
     pub plane: Option<BendPlaneParams>,
     /// Bends only a part of the bodies' length. With `axis` and `neutral`, the axis must lie over that
@@ -102,7 +105,8 @@ pub struct BendBodyParams {
     /// `{point: [x, y, z]}`). Past a limit the part runs on straight, tangent to the bend. With
     /// one limit (either one) the bend runs from it towards the line it leaves in place and on
     /// past it; with both, between them, in either order. Default: none, the bend runs all the
-    /// way. Only with `axis` and `neutral`, and not with `range`.
+    /// way. With `plane` or `range` the first stands in for the bodies' first end along the neutral
+    /// plane and the second for their last, which the insets of `range` are measured from.
     #[serde(default)]
     pub first_limit: Option<GeoRefParam>,
     /// The other place the bend stops, as `first_limit`.

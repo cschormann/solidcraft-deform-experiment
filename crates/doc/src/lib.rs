@@ -379,8 +379,8 @@ pub use eval::world_state_moved_reusing;
 pub use eval::world_state_moved_reusing_keeping_forms;
 pub use eval::world_state_reusing;
 pub use eval::{
-    BendPlaneAt, BendRingAt, bend_direction, bend_plane, bend_radius, bend_ring, bend_ring_box, bend_run, lattice_guides, lattice_options,
-    longest_side, taper_ends, taper_fit, twist_ends, twist_from_zero, twist_whole,
+    BendPlaneAt, BendRingAt, bend_direction, bend_on, bend_placed_radius, bend_plane, bend_radius, bend_ring, bend_ring_box, bend_run,
+    lattice_guides, lattice_options, longest_side, neutral_plane, picked_neutral, taper_ends, taper_fit, twist_ends, twist_from_zero, twist_whole,
 };
 pub use eval::{BlendPick, blend_picks};
 pub use eval::{KeptEvaluation, STEP_EVALUATION_BYTES, StepEvaluationLedger, step_evaluation_bytes};

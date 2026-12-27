@@ -1431,6 +1431,8 @@ pub enum BendAmount {
         #[walk(length = "Bend radius")]
         radius: Expr,
     },
+    /// Round this line, parallel to the plane: the radius is its distance from it.
+    Axis { axis: AxisRef },
 }
 
 /// The surface whose lengths a bend keeps ([`FeatureKind::BendBody`]).
@@ -5096,7 +5098,8 @@ pub enum FeatureKind {
         /// The bend's ring; `axis` is then the ring's direction, and `neutral` is not used.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ring: Option<BendRing>,
-        /// The bend's plane on the bodies; `axis` is then the way it runs, and `neutral` is not used.
+        /// The bend's plane on the bodies; `axis` is then the way it runs. With a `neutral` that is the
+        /// plane, and this one's offsets and tilts are not used.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placed: Option<BendPlane>,
         /// Where the bend starts and ends along the bodies; without it, at their ends.

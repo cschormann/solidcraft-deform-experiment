@@ -10704,6 +10704,7 @@ fn stored_placement_digest(doc: &Document, f: &Feature, st: Option<&ModelState>,
     };
     let aligned = match &f.kind {
         FeatureKind::TwistBody { rate: Some(crate::TwistRate { align: Some(align), .. }), .. } => [Some(&align.to), Some(&align.side)],
+        FeatureKind::BendBody { placed: Some(crate::BendPlane { amount: crate::BendAmount::Axis { axis }, .. }), .. } => [Some(axis), None],
         _ => [None, None],
     };
     for axis in picked_axis.into_iter().chain(taper_direction).chain(aligned.into_iter().flatten()) {
@@ -11622,8 +11623,8 @@ fn stored_placement_digest(doc: &Document, f: &Feature, st: Option<&ModelState>,
         FeatureKind::Move { rotate_about: Some(about), .. } => {
             reads.geo_with_anchor(doc, f.component, st, about, &mut h, &mut has_captured_anchor);
         }
-        FeatureKind::BendBody { first_limit, second_limit, .. } | FeatureKind::TaperBody { first_limit, second_limit, .. } => {
-            for r in [first_limit, second_limit].into_iter().chain(taper_fits(&f.kind)).flatten() {
+        FeatureKind::BendBody { .. } | FeatureKind::TwistBody { .. } | FeatureKind::TaperBody { .. } => {
+            for r in deform_refs(&f.kind).into_iter().flatten() {
                 reads.geo_with_anchor(doc, f.component, st, r, &mut h, &mut has_captured_anchor);
             }
         }
@@ -35448,10 +35449,11 @@ pub(crate) mod solid_sweep;
 pub use shaft_spline::{shaft_radius_at, spline_start_at};
 #[path = "eval_surface.rs"]
 mod surface;
-pub(crate) use surface::taper_fits;
+pub(crate) use surface::deform_refs;
 pub use surface::{
-    BendPlaneAt, BendRingAt, bend_direction, bend_plane, bend_radius, bend_ring, bend_ring_box, bend_run, lattice_guides, lattice_options,
-    longest_side, refined_symmetric_uses_half_walls, surface_edge_names, taper_ends, taper_fit, twist_ends, twist_from_zero, twist_whole,
+    BendPlaneAt, BendRingAt, bend_direction, bend_on, bend_placed_radius, bend_plane, bend_radius, bend_ring, bend_ring_box, bend_run,
+    lattice_guides, lattice_options, longest_side, neutral_plane, picked_neutral, refined_symmetric_uses_half_walls, surface_edge_names, taper_ends,
+    taper_fit, twist_ends, twist_from_zero, twist_whole,
 };
 #[path = "eval_tab_slot.rs"]
 pub(crate) mod tab_slot;
