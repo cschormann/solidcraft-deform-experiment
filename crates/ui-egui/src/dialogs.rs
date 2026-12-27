@@ -6422,8 +6422,7 @@ fn pick_text(
         tr!("dialog.select").to_owned()
     };
     let selected_text = text.strip_prefix("↖ ").unwrap_or(&text);
-    let default = if filled { None } else { crate::dialogs_deform_body::direction_prompt(s, d, inp) };
-    let prompt = if filled { selected_text } else { default.as_deref().or_else(|| empty_field_prompt(d, inp)).unwrap_or(selected_text) };
+    let prompt = if filled { selected_text } else { empty_field_prompt(d, inp).unwrap_or(selected_text) };
     let input_hint =
         || inp.tip.map_or_else(|| format!("{} (click to pick into this input)", hint(inp)), |id| solidcraft_ui_text::tr_by_id(id).to_string());
     let help = if let Some(reference) = stored_reference {
@@ -9958,6 +9957,7 @@ impl Dialog {
         use crate::dialogs_deform_body as deform;
         let Kind::DeformBody(k) = &mut self.kind else { return };
         let (bend, picked, direction) = (k.op == deform::Op::Bend, k.picked, k.new_direction.take());
+        let unalign = std::mem::take(&mut k.unalign);
         let copy = std::mem::take(&mut k.copy_fit);
         let place = |((label, ..), on): ((&'static str, &str, &str), bool)| (label, deform::PLACE_PICKS, on);
         let mut rows: Vec<_> = deform::LIMITS.into_iter().zip(k.limits).map(place).collect();
@@ -9981,6 +9981,10 @@ impl Dialog {
                 input.items = name.map(|name| Sel::Axis { name: name.into(), feature: None }).into_iter().collect();
                 self.extra.remove(deform::RING_DIR);
             }
+        }
+        if unalign && let Some(input) = self.inputs.get_mut(1) {
+            input.items.clear();
+            self.active = if self.active == 1 { 0 } else { self.active };
         }
         for (label, accept, on) in rows {
             self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, accept, on);
@@ -10012,8 +10016,10 @@ impl Dialog {
             if bend || self.inputs.get(self.active).is_some_and(|i| !i.items.is_empty()) {
                 self.advance();
             }
-            // Placed again, nothing is asked for: Align to takes a click only once it is chosen.
-            if bend && !picked && labels.contains(&deform::BEND_AXIS) {
+            // Bend set the other way with nothing left to pick: a click goes to the bodies, on either side.
+            // Align to takes one only once it is chosen.
+            let switched = bend && labels.contains(&deform::BEND_AXIS) != picked;
+            if switched && (!picked || self.inputs.get(self.active).is_some_and(|i| !i.items.is_empty())) {
                 self.active = 0;
             }
             self.awaiting_pick = self.inputs.get(self.active).is_some_and(|i| i.items.is_empty());

@@ -36,8 +36,8 @@ use crate::{
 };
 use cad_geom::axis_geom::{is_square_to, seen_alike};
 use cad_geom::deform_place::{
-    TurnedPlane, box_along, box_reach, components, faces_round, opposed, place_across, ring_ways, square_across, thinnest_is_second, tilted_axis,
-    ways_across,
+    TurnedPlane, box_along, box_reach, components, faces_round, opposed, place_across, ring_ways, square_across, thinnest_is_second, tilt_along,
+    tilted_axis, ways_across,
 };
 use cad_geom::det::DetMath;
 use cad_geom::slice_map::BendFrame;
@@ -148,6 +148,12 @@ pub struct DeformBody {
     /// The three offsets of the placed axis (Bend: the plane) from the bodies' middle and its
     /// three tilts, by the directions of `place_across`. An axis has no third tilt.
     pub place: [String; 6],
+    /// Bend: the line the plane runs along before it is turned, where a feature stored one.
+    pub along: Option<Sel>,
+    /// Bend: the turn the pick in Align to gave.
+    aligned: Option<Aligned>,
+    /// Bend: the plane was turned on from there, so the pick goes ([`crate::dialogs::Dialog::deform_picks`]).
+    pub unalign: bool,
     /// The gizmo that moves and tilts the axis or plane is shown, until a click anywhere else.
     pub placing: bool,
     /// Whether the Axis (Neutral plane) foldout was open when last drawn; `None` before the first time.
@@ -174,6 +180,14 @@ pub struct DeformBody {
     pub new_direction: Option<Option<&'static str>>,
     /// Twist: `angle` is a rate. `None` in Edit Feature of one saved with the end's whole angle.
     pub rate: Option<Rate>,
+}
+
+/// A plane turned along a picked line, from the direction `from`.
+#[derive(Clone, Debug)]
+struct Aligned {
+    pick: Sel,
+    from: Vec3,
+    tilts: [String; 3],
 }
 
 /// A twist's rate, and where along its range it turns by nothing.
@@ -220,6 +234,9 @@ impl DeformBody {
             by_radius: false,
             facing: None,
             direction: None,
+            along: None,
+            aligned: None,
+            unalign: false,
             limits: [false; 2],
             beside: [false; 2],
             zero: false,
@@ -407,7 +424,7 @@ fn placed(app: &SolveApp, k: &DeformBody, b: (Vec3, Vec3), u: Vec3) -> Option<Pl
 /// tilts go, which were about the old one, and the offsets keep the point where it was.
 fn follow_direction(app: &SolveApp, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) {
     let Some(u) = bend_box(app, &picked_bodies(inputs)).and_then(|b| ring_dir(app, k, inputs, extra, b)) else { return };
-    let now = (crate::selection::items(inputs, 1).first().cloned(), u);
+    let now = (direction_pick(k, inputs).cloned(), u);
     let Some((pick, old)) = k.direction.replace(now.clone()) else { return };
     if (pick, old) == now {
         return;
@@ -434,15 +451,32 @@ fn follow_direction(app: &SolveApp, k: &mut DeformBody, inputs: &[SelInput], ext
     k.facing = None;
 }
 
-/// What the Direction box says while nothing is picked in it: the direction that is used then.
-pub(crate) fn direction_prompt(s: &solidcraft_engine::Session, d: &crate::dialogs::Dialog, input: &SelInput) -> Option<String> {
-    (input.label == DIRECTION && matches!(d.kind, Kind::DeformBody(_))).then(|| default_direction(s, &d.inputs))
-}
-
-/// The direction an axis or plane runs in while none is picked, in words.
-fn default_direction(s: &solidcraft_engine::Session, inputs: &[SelInput]) -> String {
-    longest(s, inputs)
-        .map_or_else(|| tr!("ui.deform_body.direction_default").to_string(), |axis| tr!("ui.deform_body.direction_default_axis", axis = axis))
+/// Bend: turns the plane along what is picked in Align to, by its tilts, and shows the gizmo on it. The
+/// pick is over once the plane is turned by hand; taken out before, it takes its turn with it.
+fn follow_alignment(app: &SolveApp, k: &mut DeformBody, inputs: &[SelInput], extra: &Map<String, Value>) {
+    let Some(pick) = crate::selection::items(inputs, 1).first() else {
+        if k.aligned.take().is_some_and(|a| a.tilts == k.place[3..]) {
+            for (text, none) in k.place.iter_mut().zip(UNPLACED).skip(3) {
+                *text = none.into();
+            }
+        }
+        return;
+    };
+    // The plane runs along the bodies again, not along another line a feature stored.
+    if k.along.as_ref().is_some_and(|along| !matches!(along, Sel::Axis { name, .. } if ["X", "Y", "Z"].contains(&name.as_str()))) {
+        k.along = None;
+    }
+    let Some(u) = bend_box(app, &picked_bodies(inputs)).and_then(|b| ring_dir(app, k, inputs, extra, b)) else { return };
+    match &k.aligned {
+        Some(a) if a.pick == *pick && a.from == u => k.unalign = a.tilts != k.place[3..],
+        _ => {
+            let Some(to) = crate::dialogs::axis_of(app, pick).and_then(|(_, dir)| unit(dir)) else { return };
+            let tilts = tilt_along(u, to).map(degrees);
+            k.place[3..].clone_from_slice(&tilts);
+            k.aligned = Some(Aligned { pick: pick.clone(), from: u, tilts });
+            k.placing = true;
+        }
+    }
 }
 
 /// The name of the axis along the picked bodies' longest side.
@@ -995,8 +1029,11 @@ fn ring_dir(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extra: &Map<Str
 }
 
 /// The pick of the placed axis's direction: in its box, or, while an axis is to be picked there
-/// instead, as it last was.
+/// instead, as it last was. Bend's box turns its plane instead ([`follow_alignment`]).
 fn direction_pick<'a>(k: &'a DeformBody, inputs: &'a [SelInput]) -> Option<&'a Sel> {
+    if k.op == Op::Bend {
+        return k.along.as_ref();
+    }
     match inputs.iter().find(|i| i.label == DIRECTION) {
         Some(input) => input.items.first(),
         None => k.direction.as_ref().and_then(|(pick, _)| pick.as_ref()),
@@ -1038,6 +1075,9 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut DeformBody, inputs
         follow_direction(app, k, inputs, extra);
     }
     if k.op == Op::Bend {
+        if !k.picked {
+            follow_alignment(app, k, inputs, extra);
+        }
         let mut enter = bend_rows(app, host, k, inputs, extra);
         enter |= limit_rows(app, host, k);
         if host.expanded("deform_advanced", tr!(app, "ui.deform_body.advanced"), false) {
@@ -1723,6 +1763,9 @@ pub fn for_feature(app: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, 
         inputs.push(SelInput::new(BEND_AXIS, DIRECTION_PICKS, false).follows_control());
     }
     refill_axis(app, f, axis, inputs.last_mut(), &mut extra, KEPT_AXIS);
+    if op == Op::Bend && set_round {
+        k.along = inputs.last_mut().and_then(|input| input.items.pop());
+    }
     // A direction that is no pick.
     if set_round && let Some(d) = extra.remove(KEPT_AXIS).and_then(|v| v.get("dir").cloned()) {
         extra.insert(RING_DIR.into(), d);

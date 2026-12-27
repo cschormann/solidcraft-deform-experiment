@@ -297,11 +297,13 @@ pub(crate) fn dismiss(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
     let Some(d) = app.dialog.as_ref().filter(|d| applies(d)) else { return false };
     let shown = matches!(&d.kind, Kind::DeformBody(k) if k.placing && !k.picked);
     let (on_dot, on_gizmo) = under(app, proj, d, p);
-    let open = !shown && !on_dot && plane_takes_clicks(d) && matches!(shown_plane(app, proj, d), Some(v) if on_neutral(proj, &v, p));
+    // Align to takes the click: beside the gizmo it goes on to the line under it.
+    let aligning = is_bend(d) && d.active == 1 && !on_dot && !on_gizmo;
+    let open = !shown && !on_dot && !aligning && plane_takes_clicks(d) && matches!(shown_plane(app, proj, d), Some(v) if on_neutral(proj, &v, p));
     if let Some(Kind::DeformBody(k)) = app.dialog.as_mut().map(|d| &mut d.kind) {
         k.placing = open || (shown && on_gizmo && !on_dot);
     }
-    shown || on_dot || open
+    (shown && !aligning) || on_dot || open
 }
 
 /// Which of the placement's directions (the two across and its own) each arrow and ring of the gizmo

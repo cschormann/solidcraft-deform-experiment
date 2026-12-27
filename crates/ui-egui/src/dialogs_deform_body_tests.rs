@@ -457,7 +457,7 @@ fn bend_runs_on_its_plane_and_follows_the_body() {
     let again = dialogs::for_feature(&h.app, id, None).expect("bend reopens");
     let Kind::DeformBody(k) = &again.kind else { panic!("deform dialog") };
     assert_eq!((k.bend.as_str(), &k.place, k.facing, k.by_radius), ("60 deg", &place, Some(false), false));
-    assert_eq!(again.inputs[1].items, vec![axis("Z")]);
+    assert_eq!((&k.along, again.inputs[1].items.len()), (&Some(axis("Z")), 0), "along Z still, with nothing picked to align to");
 }
 
 /// A bend saved with a ring, as test builds made it, opens as the plane that bends the same: on each
@@ -468,8 +468,9 @@ fn a_bend_saved_with_a_ring_opens_as_a_plane() {
     for along in ["X", "Y", "Z"] {
         for turn in ["0 deg", "90 deg", "-90 deg", "30 deg"] {
             let mut h = bar();
-            let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")], vec![axis(along)]]);
-            bend(&mut d).bend = "10 deg".into();
+            let mut d = dialog(&h, "body.bend", vec![vec![body("Bar")]]);
+            let k = bend(&mut d);
+            (k.along, k.bend) = (Some(axis(along)), "10 deg".into());
             dialogs::run_dialog(&mut h.app, &d).expect("bend runs");
             let f = std::sync::Arc::make_mut(&mut h.app.session.doc).features.last_mut().unwrap();
             let id = f.id;
@@ -564,6 +565,8 @@ fn a_bend_is_placed_or_goes_by_reference_geometry() {
                 assert_eq!(shown(&h), before, "nothing changes until both are picked");
                 assert!(dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).is_err(), "OK waits for the plane");
                 set(&mut h, "Neutral plane", plane("Layer"));
+            } else {
+                assert_eq!(active(&h), "Bodies", "nothing is left to pick");
             }
         }
         let on: Vec<_> = rows.iter().enumerate().filter(|(i, _)| mix & (1 << i) != 0).map(|(_, r)| r.clone()).collect();
@@ -1236,11 +1239,11 @@ fn a_ring_turns_the_plane_about_its_own_direction() {
     }
 }
 
-/// A direction picked for a turned plane or axis starts it straight along that direction, its point
+/// A direction picked for a turned axis starts it straight along that direction, its point
 /// where it was; the choice of directions names the side used while none is chosen.
 #[test]
 fn a_picked_direction_starts_the_placement_afresh() {
-    for (command, longest) in [("body.bend", "Default (longest: Z)"), ("body.twist", "Auto (Z)")] {
+    for (command, longest) in [("body.taper", "Auto (Z)"), ("body.twist", "Auto (Z)")] {
         let mut h = bar();
         h.app.dialog = Some(dialog(&h, command, vec![vec![body("Bar")]]));
         h.frames(4);
@@ -1253,6 +1256,55 @@ fn a_picked_direction_starts_the_placement_afresh() {
         assert_eq!(bend(h.app.dialog.as_mut().unwrap()).place, ["2 mm", "3 mm", "1 mm", "0 deg", "0 deg", "0 deg"], "{command}");
         assert!(h.widget(longest).is_none(), "{command}");
     }
+}
+
+/// Align to turns Bend's plane along the picked line by its tilts, shows the gizmo and keeps the
+/// plane's point. Turned on by hand the pick goes and the turn stays; taken out, the pick takes its turn
+/// with it. The feature keeps the turn.
+#[test]
+fn align_to_turns_the_neutral_plane() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"corner": [0, 0, 0], "length": 80, "width": 16, "height": 12, "body_name": "Bar"})).unwrap();
+    for (name, to) in [("Plan", [40, 30, 0]), ("Slope", [40, 0, -30])] {
+        h.app.run("construct.axis.two_points", json!({"a": {"point": [0, 0, 0]}, "b": {"point": to}, "name": name})).unwrap();
+    }
+    h.app.dialog = Some(dialog(&h, "body.bend", vec![vec![body("Bar")]]));
+    h.frames(4);
+    bend(h.app.dialog.as_mut().unwrap()).place = ["1 mm", "2 mm", "3 mm", "10 deg", "20 deg", "5 deg"].map(Into::into);
+    let align = |h: &mut Harness, to: Option<&str>| {
+        let d = h.app.dialog.as_mut().unwrap();
+        d.active = 1;
+        d.inputs[1].items = to.map(axis).into_iter().collect();
+        bend(d).placing = false;
+        h.frames(3);
+    };
+    let place = |h: &mut Harness| bend(h.app.dialog.as_mut().unwrap()).place.clone();
+    let along = |h: &Harness| frame_of(h, h.app.dialog.as_ref().unwrap()).along;
+    // Along X the three directions are Y, Z and X.
+    align(&mut h, Some("Plan"));
+    assert_eq!(place(&mut h), ["1 mm", "2 mm", "3 mm", "0 deg", "36.87 deg", "0 deg"]);
+    assert!((along(&h) - cad_values::Vec3::new(0.8, 0.6, 0.0)).length() < 1e-5);
+    assert!(bend(h.app.dialog.as_mut().unwrap()).placing);
+    align(&mut h, Some("Slope"));
+    assert!((along(&h) - cad_values::Vec3::new(0.8, 0.0, -0.6)).length() < 1e-5);
+    let turned = place(&mut h);
+    assert_eq!(turned[3], "36.87 deg");
+    // Taken out again.
+    align(&mut h, None);
+    assert_eq!(place(&mut h), ["1 mm", "2 mm", "3 mm", "0 deg", "0 deg", "0 deg"]);
+    // Turned on by hand.
+    align(&mut h, Some("Plan"));
+    bend(h.app.dialog.as_mut().unwrap()).place[5] = "15 deg".into();
+    h.frames(3);
+    let d = h.app.dialog.as_ref().unwrap();
+    assert_eq!((d.inputs[1].items.len(), d.active), (0, 0));
+    assert_eq!(place(&mut h)[3..], ["0 deg", "36.87 deg", "15 deg"]);
+    let d = h.app.dialog.take().unwrap();
+    let shown = frame_of(&h, &d);
+    dialogs::run_dialog(&mut h.app, &d).expect("bend runs");
+    let id = h.app.session.doc.features.last().unwrap().id;
+    h.app.run("timeline.step_back", json!({})).unwrap();
+    assert!(same_bend(&shown, &frame_of(&h, &dialogs::for_feature(&h.app, id, None).expect("reopens"))));
 }
 
 /// Bodies a script had carried rigidly are not shown in the dialogs, and an edit through them keeps

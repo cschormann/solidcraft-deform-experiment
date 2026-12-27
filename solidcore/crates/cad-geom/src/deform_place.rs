@@ -133,6 +133,28 @@ pub fn plane_turned(u: Vec3, tilt: [f64; 3]) -> [Vec3; 3] {
     })
 }
 
+/// The tilts [`plane_turned`] takes that bring `u` onto the line along the unit `to` by the smallest
+/// turn, whichever way round the line is given.
+#[must_use]
+pub fn tilt_along(u: Vec3, to: Vec3) -> [f64; 3] {
+    let (a, b) = place_across(u);
+    let [x, y, z] = components(to, [a, b, u]);
+    // Square to `u`, as far either way: the positive way.
+    let back = if z.abs() > 1e-9 { z } else { x + y } < 0.0;
+    let [x, y, z] = if back { [-x, -y, -z] } else { [x, y, z] };
+    // The turn that takes the third of three directions to `x, y, z`, as turns about each of them.
+    let part = 1.0 / (1.0 + z.max(0.0));
+    let across = det::hypot(y, z);
+    if across < 1e-9 {
+        return [0.0, det::atan2(x, across), 0.0];
+    }
+    [
+        det::atan2(-y, z),
+        det::atan2(x, across),
+        det::atan2(x * y * part, 1.0 - x * x * part),
+    ]
+}
+
 /// A plane on a box, as [`turned_plane`] places it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TurnedPlane {
@@ -335,6 +357,44 @@ mod tests {
             (Vec3::new(1.0, 2.0, 4.0), Vec3::Z, Vec3::Y)
         );
         assert_eq!((p.axis, p.ends), (Vec3::X * -1.0, (-4.0, 2.0)));
+    }
+
+    /// A plane turned onto a line runs along it, whichever way round the line is, having turned about
+    /// the direction square to both: that one stays.
+    #[test]
+    fn a_plane_turns_onto_a_line_the_short_way() {
+        for u in [Vec3::X, Vec3::Y, Vec3::Z] {
+            for to in [
+                Vec3::X,
+                Vec3::Y,
+                Vec3::Z,
+                Vec3::new(0.6, 0.8, 0.0),
+                Vec3::new(0.0, -0.6, 0.8),
+                Vec3::new(2.0, -3.0, 6.0) * (1.0 / 7.0),
+                Vec3::new(-6.0, 2.0, 3.0) * (1.0 / 7.0),
+            ] {
+                let tilt = tilt_along(u, to);
+                let turned = plane_turned(u, tilt);
+                let from = plane_turned(u, [0.0; 3]);
+                assert!(
+                    (turned[2].dot(to).abs() - 1.0).abs() < 1e-12,
+                    "{u:?} {to:?}"
+                );
+                assert!(turned[2].dot(u) > -1e-12, "at most a quarter: {u:?} {to:?}");
+                let about = u.cross(turned[2]);
+                for (was, now) in from.into_iter().zip(turned) {
+                    assert!(
+                        (was.dot(about) - now.dot(about)).abs() < 1e-12,
+                        "{u:?} {to:?}"
+                    );
+                }
+                assert!(near(
+                    turned[2],
+                    plane_turned(u, tilt_along(u, to * -1.0))[2]
+                ));
+            }
+            assert_eq!(tilt_along(u, u), [0.0; 3]);
+        }
     }
 
     /// The ways a taper scales by, turned to X and Y, and seen in a plane at a slant.
