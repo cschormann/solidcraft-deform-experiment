@@ -70,6 +70,7 @@ fn taper(r: &Record, scale: f64) -> Record {
         origin: [0.0, 0.0, 0.0],
         axis: [0.0, 0.0, 1.0],
         direction: None,
+        scale_across: None,
         length: 16.0,
         scale,
         profile: law(),

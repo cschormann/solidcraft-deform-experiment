@@ -29,6 +29,9 @@ pub struct TaperOptions {
     /// The one direction across the axis to scale (square to `axis`), for a wedge; `None` to
     /// scale both ways across it.
     pub direction: Option<[f64; 3]>,
+    /// The end slice's size as a ratio of the start slice's the other way across the axis, square
+    /// to `direction` (which it needs); `None` leaves that way as it is.
+    pub scale_across: Option<f64>,
     /// How far along the axis the taper runs, in millimetres.
     pub length: f64,
     /// The end slice's size as a ratio of the start slice's (above zero; for the even and
@@ -73,6 +76,19 @@ pub fn taper_body_with_history(
     if !(options.tolerance.is_finite() && options.tolerance > 0.0) {
         return Err(Error::Argument);
     }
+    let map = taper_map(options)?;
+    let tools = end_tools(target, &map)?;
+    let deform_opts = DeformOptions {
+        tolerance: options.tolerance,
+        faces: None,
+    };
+    deformed("taper::body", target, &tools, contract, |k, brep| {
+        deform_brep_naming(k, brep, &map, &deform_opts)
+    })
+}
+
+/// The kernel's map for `options`.
+fn taper_map(options: &TaperOptions) -> Result<TaperMap> {
     let map = TaperMap::with_law(
         options.origin,
         options.axis,
@@ -82,14 +98,11 @@ pub fn taper_body_with_history(
         options.profile.clone(),
     )
     .map_err(status)?;
-    let tools = end_tools(target, &map)?;
-    let deform_opts = DeformOptions {
-        tolerance: options.tolerance,
-        faces: None,
-    };
-    deformed("taper::body", target, &tools, contract, |k, brep| {
-        deform_brep_naming(k, brep, &map, &deform_opts)
-    })
+    match options.scale_across {
+        None => Ok(map),
+        Some(_) if options.direction.is_none() => Err(Error::Argument),
+        Some(scale) => map.scaled_across(scale).map_err(status),
+    }
 }
 
 /// The planes to split `target`'s faces at, the start and end planes of the taper that the
@@ -128,15 +141,7 @@ pub fn taper_carry(
     anchor: [f64; 3],
     normal: Option<[f64; 3]>,
 ) -> Result<[[f64; 4]; 4]> {
-    let map = TaperMap::with_law(
-        options.origin,
-        options.axis,
-        options.direction,
-        options.length,
-        options.scale,
-        options.profile.clone(),
-    )
-    .map_err(status)?;
+    let map = taper_map(options)?;
     crate::session::run("taper::carry", |k| {
         rigid_carry(
             &map,

@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use crate::{
     SolveApp,
     dialogs::Kind,
-    dialogs_deform_body::{DeformBody, Op, amount, bend_frame, picked_bodies, profile, range},
+    dialogs_deform_body::{DeformBody, Op, bend_frame, picked_bodies, profile, range},
     gpu::GpuScene,
     preview::{Built, Colors},
     selection::SelInput,
@@ -31,9 +31,9 @@ pub(crate) fn axis_map(app: &SolveApp, k: &DeformBody, inputs: &[SelInput], extr
         profile = profile.less(twist.there);
         SliceEnd::Turn(twist.whole)
     } else {
-        SliceEnd::Scale(amount(app, k)?, g.across.is_none())
+        SliceEnd::Scale(g.scales?)
     };
-    // The way a wedge scales must be square to the axis, or there is no map; the kernel's answer says so.
+    // The way the first scale goes must be square to the axis, or there is no map; the kernel's answer says so.
     AxisMap::new((g.origin, g.dir), (g.start, g.length), g.across, end, profile)
 }
 

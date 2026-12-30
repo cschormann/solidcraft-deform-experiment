@@ -14,10 +14,11 @@
 //! p' = o + s(z) x e1 + t(z) y e2 + z a,   s(z) = 1 + (K - 1) f(clamp(z, 0, L) / L)
 //! ```
 //!
-//! with `L` the taper's length, `f` its law, and `t = s` for a taper both ways across the axis
-//! or `t = 1` for one in the direction `e1` only (a wedge). The Jacobian determinant is `s t`,
-//! so the map is one to one while the scale stays above zero, which [`TaperMap::with_law`]
-//! checks along the whole taper. It does not keep volumes.
+//! with `L` the taper's length, `f` its law, and `t = s` for a taper both ways across the axis,
+//! `t = 1` for one in the direction `e1` only (a wedge), or `t = 1 + (K2 - 1) f` with an end's
+//! scale `K2` of its own along `e2` ([`TaperMap::scaled_across`]). The Jacobian determinant is
+//! `s t`, so the map is one to one while both scales stay above zero, which
+//! [`TaperMap::with_law`] checks along the whole taper. It does not keep volumes.
 //!
 //! As for a twist ([`crate::deform::TwistMap`]), the clamp creases the image at the planes
 //! `z = 0` and `z = L` where the law's slope is not zero; the caller splits the body's faces
@@ -88,15 +89,14 @@ pub struct TaperMap {
     /// Columns of the frame: `e1`, `e2`, `a` (the axis).
     basis: [[f64; 3]; 3],
     length: f64,
-    /// The end's scale `K`.
-    scale: f64,
-    /// Whether `e2` is scaled too (`t = s`), or only `e1` (`t = 1`).
-    both: bool,
+    /// The end's scale along `e1` (`K`) and along `e2`: the same for a taper both ways, 1 for
+    /// one along `e1` only.
+    scales: [f64; 2],
     /// The law `f`, over `u = z / L`.
     profile: Arc<Law>,
-    /// `s` before the start and past the end.
-    start_scale: f64,
-    end_scale: f64,
+    /// `s` and `t` before the start and past the end.
+    start_scales: [f64; 2],
+    end_scales: [f64; 2],
     piece: Piece,
 }
 
@@ -136,9 +136,42 @@ fn pair(i: Ivl) -> (f64, f64) {
     (i.lo, i.hi)
 }
 
+/// How far, along each way across the axis, a slice is scaled where the law's value is `f`.
+fn scaled_by(scales: [f64; 2], f: f64) -> [f64; 2] {
+    scales.map(|k| 1.0 + (k - 1.0) * f)
+}
+
 fn all_finite<'a>(it: impl IntoIterator<Item = &'a (f64, f64)>) -> bool {
     it.into_iter()
         .all(|(lo, hi)| lo.is_finite() && hi.is_finite())
+}
+
+/// Refuses an end's `scale` that is not above zero or past [`MAX_SCALE`], or with which `profile`
+/// takes a slice there somewhere along the taper.
+fn check_scale(profile: &Law, scale: f64) -> Result<()> {
+    if !(scale.is_finite() && scale > 1.0 / MAX_SCALE && scale < MAX_SCALE) {
+        return Err(SolidError::invalid_input(
+            OP,
+            "the taper's scale must be above zero and not too large",
+        ));
+    }
+    // The scale over each of 64 stretches of `u`, enclosed: above zero and below the cap.
+    let grow = Ivl::from(scale - 1.0);
+    let in_range = (0..64_u32).all(|i| {
+        let u = Ivl::new(f64::from(i) / 64.0, f64::from(i + 1) / 64.0);
+        profile.jet(u).is_some_and(|j| {
+            let s = Ivl::from(1.0) + grow * j.v;
+            s.lo > 1.0 / MAX_SCALE && s.hi < MAX_SCALE
+        })
+    });
+    if in_range {
+        Ok(())
+    } else {
+        Err(SolidError::invalid_input(
+            OP,
+            "the taper shrinks a slice to nothing, or grows it too far, somewhere along it",
+        ))
+    }
 }
 
 impl TaperMap {
@@ -185,12 +218,6 @@ impl TaperMap {
                 "the taper's length must be above zero",
             ));
         }
-        if !(scale.is_finite() && scale > 1.0 / MAX_SCALE && scale < MAX_SCALE) {
-            return Err(SolidError::invalid_input(
-                OP,
-                "the taper's scale must be above zero and not too large",
-            ));
-        }
         let a =
             unit(axis).ok_or_else(|| SolidError::invalid_input(OP, "the taper axis is zero"))?;
         let e1 = if let Some(d) = direction {
@@ -234,37 +261,48 @@ impl TaperMap {
                 "the taper's formula is not defined, or not smooth, somewhere from u = 0 to 1",
             ));
         }
-        // The scale over each of 64 stretches of `u`, enclosed: above zero and below the cap.
-        let grow = Ivl::from(scale - 1.0);
-        let in_range = (0..64_u32).all(|i| {
-            let u = Ivl::new(f64::from(i) / 64.0, f64::from(i + 1) / 64.0);
-            profile.jet(u).is_some_and(|j| {
-                let s = Ivl::from(1.0) + grow * j.v;
-                s.lo > 1.0 / MAX_SCALE && s.hi < MAX_SCALE
-            })
-        });
-        if !in_range {
-            return Err(SolidError::invalid_input(
-                OP,
-                "the taper shrinks a slice to nothing, or grows it too far, somewhere along it",
-            ));
-        }
+        check_scale(&profile, scale)?;
         let (Some(f0), Some(f1)) = (profile.value(0.0), profile.value(1.0)) else {
             return Err(SolidError::invalid_input(
                 OP,
                 "the taper's formula is not defined at its ends",
             ));
         };
+        let scales = [scale, if direction.is_none() { scale } else { 1.0 }];
         Ok(Self {
             origin,
             basis,
             length,
-            scale,
-            both: direction.is_none(),
+            scales,
             profile: Arc::new(profile),
-            start_scale: 1.0 + (scale - 1.0) * f0,
-            end_scale: 1.0 + (scale - 1.0) * f1,
+            start_scales: scaled_by(scales, f0),
+            end_scales: scaled_by(scales, f1),
             piece: Piece::Whole,
+        })
+    }
+
+    /// This taper with its end scaled by `scale` along the direction across the axis that is
+    /// square to its own `direction`, instead of not at all: each slice then changes by its own
+    /// factor each way.
+    ///
+    /// # Errors
+    ///
+    /// [`SolidError::InvalidInput`] for a scale [`TaperMap::with_law`] refuses.
+    pub fn scaled_across(self, scale: f64) -> Result<Self> {
+        check_scale(&self.profile, scale)?;
+        let ends = [self.profile.value(0.0), self.profile.value(1.0)];
+        let [Some(f0), Some(f1)] = ends else {
+            return Err(SolidError::invalid_input(
+                OP,
+                "the taper's formula is not defined at its ends",
+            ));
+        };
+        let scales = [self.scales[0], scale];
+        Ok(Self {
+            scales,
+            start_scales: scaled_by(scales, f0),
+            end_scales: scaled_by(scales, f1),
+            ..self
         })
     }
 
@@ -324,10 +362,10 @@ impl TaperMap {
         self.length
     }
 
-    /// The end's scale.
+    /// The end's scale: along the taper's one direction where it has one, else both ways.
     #[must_use]
     pub fn scale(&self) -> f64 {
-        self.scale
+        self.scales[0]
     }
 
     /// Column `c` of the frame (0 `e1`, 1 `e2`, 2 `a`).
@@ -367,22 +405,22 @@ impl TaperMap {
         }))
     }
 
-    /// The scale at axial coordinate `z` (not a number where the law is not defined).
-    fn scale_at(&self, z: f64) -> f64 {
+    /// The scales `(s, t)` at axial coordinate `z` (not numbers where the law is not defined).
+    fn scale_at(&self, z: f64) -> [f64; 2] {
         let within = |z: f64| {
             self.profile
                 .value(z / self.length)
-                .map_or(f64::NAN, |f| 1.0 + (self.scale - 1.0) * f)
+                .map_or([f64::NAN; 2], |f| scaled_by(self.scales, f))
         };
         match self.piece {
-            Piece::Before => self.start_scale,
+            Piece::Before => self.start_scales,
             Piece::Within => within(z),
-            Piece::After => self.end_scale,
+            Piece::After => self.end_scales,
             Piece::Whole => {
                 if z <= 0.0 {
-                    self.start_scale
+                    self.start_scales
                 } else if z >= self.length {
-                    self.end_scale
+                    self.end_scales
                 } else {
                     within(z)
                 }
@@ -390,18 +428,25 @@ impl TaperMap {
         }
     }
 
-    /// The scale `s = 1 + (K - 1) f(z / L)` and its first three derivatives along the axis
-    /// over `z`, enclosed (the law unclamped); `None` where the law is not defined.
-    fn scale_jet(&self, z: Ivl) -> Option<[Ivl; 4]> {
+    /// The scales `s = 1 + (K - 1) f(z / L)` and `t` and their first three derivatives along the
+    /// axis over `z`, enclosed (the law unclamped); `None` where the law is not defined. A way
+    /// that is not scaled is exactly 1.
+    fn scale_jets(&self, z: Ivl) -> Option<[[Ivl; 4]; 2]> {
         let l = Ivl::from(self.length);
         let j = self.profile.jet(z / l)?;
-        let g = Ivl::from(self.scale - 1.0);
-        Some([
-            Ivl::from(1.0) + g * j.v,
-            g * j.d1 / l,
-            g * j.d2 / (l * l),
-            g * j.d3 / (l * l * l),
-        ])
+        Some(self.scales.map(|k| {
+            let (one, zero) = (Ivl::from(1.0), Ivl::from(0.0));
+            if k == 1.0 {
+                return [one, zero, zero, zero];
+            }
+            let g = Ivl::from(k - 1.0);
+            [
+                one + g * j.v,
+                g * j.d1 / l,
+                g * j.d2 / (l * l),
+                g * j.d3 / (l * l * l),
+            ]
+        }))
     }
 
     /// The single piece this map is over axial coordinates `z`: its own, or for the whole taper
@@ -416,34 +461,33 @@ impl TaperMap {
         }
     }
 
-    /// The scale and its rate (`ds/dz`) over axial coordinates `z`, enclosed: for a box that
-    /// crosses a plane the rate jumps at, the hull of the rates on both sides, which still
+    /// Each way's scale and its rate (`ds/dz`) over axial coordinates `z`, enclosed: for a box
+    /// that crosses a plane the rate jumps at, the hull of the rates on both sides, which still
     /// encloses every difference quotient (the map is continuous and smooth piece by piece).
     /// `None` where the law is not defined.
-    fn scale_rate(&self, z: Ivl) -> Option<(Ivl, Ivl)> {
+    fn scale_rates(&self, z: Ivl) -> Option<[(Ivl, Ivl); 2]> {
         let zero = Ivl::from(0.0);
         match self.piece_over(z) {
-            Some(Piece::Before) => Some((Ivl::from(self.start_scale), zero)),
-            Some(Piece::After) => Some((Ivl::from(self.end_scale), zero)),
-            Some(Piece::Within) => self.scale_jet(z).map(|[s, s1, ..]| (s, s1)),
+            Some(Piece::Before) => Some(self.start_scales.map(|s| (Ivl::from(s), zero))),
+            Some(Piece::After) => Some(self.end_scales.map(|s| (Ivl::from(s), zero))),
+            Some(Piece::Within) => Some(self.scale_jets(z)?.map(|[s, s1, ..]| (s, s1))),
             Some(Piece::Whole) | None => {
                 let clamped = Ivl::new(z.lo.clamp(0.0, self.length), z.hi.clamp(0.0, self.length));
-                let [s, s1, ..] = self.scale_jet(clamped)?;
-                Some((s, s1.hull(zero)))
+                Some(
+                    self.scale_jets(clamped)?
+                        .map(|[s, s1, ..]| (s, s1.hull(zero))),
+                )
             }
         }
     }
 
-    /// `(s, [s′, s″, s‴])` over the local box `x` of a single piece (`None` where it crosses a
-    /// plane the rate jumps at, or the law is not defined).
-    fn smooth_parts(&self, x: &[Ivl; 3]) -> Option<(Ivl, [Ivl; 3])> {
-        let zero = Ivl::from(0.0);
+    /// Each way's `[s′, s″, s‴]` over the local box `x` of a single piece (`None` where it crosses
+    /// a plane the rate jumps at, or the law is not defined).
+    fn smooth_parts(&self, x: &[Ivl; 3]) -> Option<[[Ivl; 3]; 2]> {
         match self.piece_over(x[2])? {
-            Piece::Before => Some((Ivl::from(self.start_scale), [zero; 3])),
-            Piece::After => Some((Ivl::from(self.end_scale), [zero; 3])),
+            Piece::Before | Piece::After => Some([[Ivl::from(0.0); 3]; 2]),
             Piece::Within | Piece::Whole => {
-                let [s, s1, s2, s3] = self.scale_jet(x[2])?;
-                Some((s, [s1, s2, s3]))
+                Some(self.scale_jets(x[2])?.map(|[_, s1, s2, s3]| [s1, s2, s3]))
             }
         }
     }
@@ -483,8 +527,7 @@ impl TaperMap {
     /// The tapered point of world point `p`.
     fn tapered(&self, p: [f64; 3]) -> [f64; 3] {
         let [x, y, z] = self.local(p);
-        let s = self.scale_at(z);
-        let t = if self.both { s } else { 1.0 };
+        let [s, t] = self.scale_at(z);
         combine(&[
             (1.0, self.origin),
             (s * x, self.col(0)),
@@ -493,11 +536,10 @@ impl TaperMap {
         ])
     }
 
-    /// The world vector `v` (a normal) as the taper at scale `s` turns normals: the inverse
-    /// transpose of the slice's scaling, up to a positive factor.
-    fn normal_at_scale(&self, s: f64, v: [f64; 3]) -> [f64; 3] {
+    /// The world vector `v` (a normal) as the taper at the scales `s` and `t` turns normals: the
+    /// inverse transpose of the slice's scaling, up to a positive factor.
+    fn normal_at_scale(&self, [s, t]: [f64; 2], v: [f64; 3]) -> [f64; 3] {
         let (e1, e2, a) = (self.col(0), self.col(1), self.col(2));
-        let t = if self.both { s } else { 1.0 };
         combine(&[(dot(v, e1) / s, e1), (dot(v, e2) / t, e2), (dot(v, a), a)])
     }
 }
@@ -523,10 +565,9 @@ impl SpaceMap for TaperMap {
         let Some(x) = self.local_box(p_box) else {
             return Ok(None);
         };
-        let Some((s, _)) = self.scale_rate(x[2]) else {
+        let Some([(s, _), (t, _)]) = self.scale_rates(x[2]) else {
             return Ok(None);
         };
-        let t = if self.both { s } else { Ivl::from(1.0) };
         let v = self.world([s * x[0], t * x[1], x[2]]);
         let [o0, o1, o2] = self.origin;
         let out = [
@@ -541,11 +582,10 @@ impl SpaceMap for TaperMap {
         let Some(x) = self.local_box(p_box) else {
             return Ok(None);
         };
-        let Some((s, k)) = self.scale_rate(x[2]) else {
+        let Some([(s, k), (t, kt)]) = self.scale_rates(x[2]) else {
             return Ok(None);
         };
         let (z, one) = (Ivl::from(0.0), Ivl::from(1.0));
-        let (t, kt) = if self.both { (s, k) } else { (one, z) };
         // Rows: the image's `e1`, `e2`, `a` components; columns: `x`, `y`, `z`.
         let local = [[s, z, k * x[0]], [z, t, kt * x[1]], [z, z, one]];
         let j = self.in_world(&local).map(|row| row.map(pair));
@@ -563,21 +603,14 @@ impl SpaceMap for TaperMap {
         let Some(x) = self.local_box(p_box) else {
             return Ok(None);
         };
-        let Some((_, [k1, k2, _])) = self.smooth_parts(&x) else {
+        let Some([[k1, k2, _], [t1, t2, _]]) = self.smooth_parts(&x) else {
             return Ok(None);
         };
         let z = Ivl::from(0.0);
         // Local second derivatives of the image's `e1` and `e2` components (the `a`
         // component's are zero): only their `xz`, `yz` and `zz` entries are not zero:
-        // `x'_xz = s′`, `x'_zz = s″ x`, and for a taper both ways `y'_yz = s′`, `y'_zz = s″ y`.
-        let local = [
-            (k1, z, k2 * x[0]),
-            if self.both {
-                (z, k1, k2 * x[1])
-            } else {
-                (z, z, z)
-            },
-        ];
+        // `x'_xz = s′`, `x'_zz = s″ x`, `y'_yz = t′`, `y'_zz = t″ y`.
+        let local = [(k1, z, k2 * x[0]), (z, t1, t2 * x[1])];
         // World `H_ijl = Σ_p b_ip (xz_p (b_j0 b_l2 + b_j2 b_l0) + yz_p (b_j1 b_l2 + b_j2 b_l1)
         //   + zz_p b_j2 b_l2)`.
         let mut h: Hessian3 = [[[(0.0, 0.0); 3]; 3]; 3];
@@ -608,21 +641,14 @@ impl SpaceMap for TaperMap {
         let Some(x) = self.local_box(p_box) else {
             return Ok(None);
         };
-        let Some((_, [_, k2, k3])) = self.smooth_parts(&x) else {
+        let Some([[_, k2, k3], [_, t2, t3]]) = self.smooth_parts(&x) else {
             return Ok(None);
         };
         let z = Ivl::from(0.0);
         // Local third derivatives: only those with at least two `z`s are not zero, and a mixed
-        // one is the same in any order: `x'_xzz = s″`, `x'_zzz = s‴ x`, and for a taper both
-        // ways `y'_yzz = s″`, `y'_zzz = s‴ y`.
-        let local = [
-            (k2, z, k3 * x[0]),
-            if self.both {
-                (z, k2, k3 * x[1])
-            } else {
-                (z, z, z)
-            },
-        ];
+        // one is the same in any order: `x'_xzz = s″`, `x'_zzz = s‴ x`, `y'_yzz = t″`,
+        // `y'_zzz = t‴ y`.
+        let local = [(k2, z, k3 * x[0]), (z, t2, t3 * x[1])];
         // World `T_ijlm = Σ_p b_ip (xzz_p S_0 + yzz_p S_1 + zzz_p b_j2 b_l2 b_m2)`, with
         // `S_q = b_jq b_l2 b_m2 + b_j2 b_lq b_m2 + b_j2 b_l2 b_mq`.
         let mut t: Third3 = [[[[(0.0, 0.0); 3]; 3]; 3]; 3];
@@ -675,13 +701,16 @@ impl SpaceMap for TaperMap {
         curve: &Curve,
         interval: Extent1d,
     ) -> Result<Option<(Curve, Extent1d)>> {
-        Ok((self.piece == Piece::Before && self.start_scale == 1.0)
-            .then(|| (curve.clone(), interval)))
+        Ok(
+            (self.piece == Piece::Before && self.start_scales == [1.0; 2])
+                .then(|| (curve.clone(), interval)),
+        )
     }
 
     /// Every direction square to the axis: a line along one lies in one slice, which the taper
-    /// scales linearly. The Jacobian is the slice's scaling plus `s′` times the distance from
-    /// the axis for each unit along it, so it stretches by at most `max(s, 1) + |s′| r`.
+    /// scales linearly. The Jacobian is the slice's scaling plus at most `s′` or `t′` times the
+    /// distance from the axis for each unit along it, so it stretches by at most
+    /// `max(s, t, 1) + max(|s′|, |t′|) r`.
     fn straight_direction_near(
         &self,
         k: &Kernel,
@@ -703,13 +732,14 @@ impl SpaceMap for TaperMap {
         let Some(x) = self.local_box(p_box) else {
             return Ok(None);
         };
-        let Some((s, rate)) = self.scale_rate(x[2]) else {
+        let Some([(s, k), (t, kt)]) = self.scale_rates(x[2]) else {
             return Ok(None);
         };
         let reach = (Ivl::from(x[0].mag()) * Ivl::from(x[0].mag())
             + Ivl::from(x[1].mag()) * Ivl::from(x[1].mag()))
         .sqrt();
-        let lip = (Ivl::from(s.hi.max(1.0)) + Ivl::from(rate.mag()) * reach).hi * (1.0 + 1e-9);
+        let most = Ivl::from(s.hi.max(t.hi).max(1.0));
+        let lip = (most + Ivl::from(k.mag().max(kt.mag())) * reach).hi * (1.0 + 1e-9);
         Ok(lip.is_finite().then_some((kept, lip)))
     }
 
@@ -726,7 +756,7 @@ impl SpaceMap for TaperMap {
 
     /// Two scalings about the axis by factors `δ` apart differ by at most `r |δ|` at distance
     /// `r` from it; a piece's scale differs from the taper's only past the slab it holds, there
-    /// by at most `|K - 1| max|f′| Δu` (the mean value theorem, `f′` over the stretch `Δu` of `u`
+    /// by at most `|K - 1| max|f′| Δu` (`K` the way that changes more; the mean value theorem, `f′` over the stretch `Δu` of `u`
     /// past it), as for a twist ([`crate::deform::TwistMap`]).
     fn piece_gap(&self, piece: usize, p_box: Box3) -> Option<f64> {
         self.local_piece_gap(piece, self.local_box(p_box)?)
@@ -761,7 +791,8 @@ impl TaperMap {
             + Ivl::from(x[1].mag()) * Ivl::from(x[1].mag()))
         .sqrt();
         let (z, l) = (x[2], Ivl::from(self.length));
-        let g = Ivl::from((self.scale - 1.0).abs());
+        let [g1, g2] = self.scales.map(|k| (k - 1.0).abs());
+        let g = Ivl::from(g1.max(g2));
         // `|K - 1| max|f′| (u1 - u0)` over `u` from `z0 / L` to `z1 / L` (zero when that is empty).
         let swing = |z0: f64, z1: f64| -> Option<Ivl> {
             if z0.is_nan() || z1.is_nan() || z1 <= z0 {
@@ -793,7 +824,7 @@ impl TaperMap {
     ) -> Result<Option<Surface>> {
         match self.piece {
             Piece::Whole => return Ok(None),
-            Piece::Before if self.start_scale == 1.0 => return Ok(Some(surface.clone())),
+            Piece::Before if self.start_scales == [1.0; 2] => return Ok(Some(surface.clone())),
             _ => {}
         }
         // A slice square to the axis: a plane whose normal is along it. The taper scales it
@@ -882,6 +913,26 @@ mod tests {
         ));
     }
 
+    /// A scale of its own each way: along +z over 10, to half size in x and one and a half in y,
+    /// halfway a point is at three quarters and five quarters; one the law takes to nothing is
+    /// refused.
+    #[test]
+    fn each_way_across_has_its_own_scale() {
+        let k = Kernel::default();
+        let wedge = |law| {
+            let (o, a) = ([0.0; 3], [0.0, 0.0, 1.0]);
+            TaperMap::with_law(o, a, Some([1.0, 0.0, 0.0]), 10.0, 0.5, law).unwrap()
+        };
+        let m = wedge(Law::even()).scaled_across(1.5).unwrap();
+        let at = |z: f64| m.map_point(&k, Point3::new(2.0, -4.0, z)).unwrap();
+        assert!(close(at(-3.0), [2.0, -4.0, -3.0], 1e-12));
+        assert!(close(at(5.0), [1.5, -5.0, 5.0], 1e-12));
+        assert!(close(at(14.0), [1.0, -6.0, 14.0], 1e-12));
+        for scale in [0.0, -1.0, f64::NAN, 1e4] {
+            assert!(wedge(Law::even()).scaled_across(scale).is_err(), "{scale}");
+        }
+    }
+
     fn slanted_with(direction: Option<[f64; 3]>, scale: f64, law: Law) -> TaperMap {
         TaperMap::with_law(
             [0.5, -1.0, 2.0],
@@ -900,7 +951,7 @@ mod tests {
     /// Box, Jacobian, Hessian and third-derivative enclosures over a box inside the taper
     /// contain the map, its differences, and the differences of its Hessian (enclosed at single
     /// points) at sample points of the box, in every entry: for even, eased and formula laws,
-    /// both ways across the axis and in one direction.
+    /// both ways across the axis, in one direction and with a scale each way.
     #[test]
     fn enclosures_contain_samples() {
         let wavy = Law::var()
@@ -915,7 +966,11 @@ mod tests {
                 (2.5, Law::eased(Continuity::Curvature, Continuity::Tangent)),
                 (0.6, wavy.clone()),
             ] {
-                enclosures_contain_samples_of(&slanted_with(direction, scale, law));
+                let m = slanted_with(direction, scale, law);
+                enclosures_contain_samples_of(&m);
+                if direction.is_some() {
+                    enclosures_contain_samples_of(&m.scaled_across(1.7).unwrap());
+                }
             }
         }
     }

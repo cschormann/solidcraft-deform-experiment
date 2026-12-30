@@ -5,7 +5,7 @@
 
 use crate::det::{self, DetMath};
 use crate::vec_geom::Vec3Geom as _;
-use cad_values::Vec3;
+use cad_values::{Vec2, Vec3};
 
 /// The two directions an axis along the unit `u` is moved and tilted by: square to `u` and each
 /// other, right-handed in the order first, second, `u`. For an axis along X, Y or Z they are the
@@ -22,6 +22,35 @@ pub fn place_across(u: Vec3) -> (Vec3, Vec3) {
     let v = seed - u * seed.dot(u);
     let first = v * (1.0 / v.length());
     (first, u.cross(first))
+}
+
+/// The two ways across the axis along the unit `u` a taper scales by: `first` (unit, square to it),
+/// else [`place_across`]'s, and the one square to both.
+#[must_use]
+pub fn ways_across(u: Vec3, first: Option<Vec3>) -> [Vec3; 2] {
+    let first = first.unwrap_or_else(|| place_across(u).0);
+    [first, u.cross(first)]
+}
+
+/// The turn (column-major) that brings the units `a` and `b`, square to each other, to X and Y.
+#[must_use]
+pub fn turn_to_xy([a, b]: [Vec3; 2]) -> [[f64; 4]; 4] {
+    let c = a.cross(b);
+    [
+        [a.x, b.x, c.x, 0.0],
+        [a.y, b.y, c.y, 0.0],
+        [a.z, b.z, c.z, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
+/// The unit `way` as it runs in the plane of the units `x` and `y`: its direction there, and how
+/// much of a length along that direction lies along `way`. `None` where it is square to the plane.
+#[must_use]
+pub fn way_in_plane(way: Vec3, x: Vec3, y: Vec3) -> Option<(Vec2, f64)> {
+    let (a, b) = (way.dot(x), way.dot(y));
+    let share = det::hypot(a, b);
+    (share > 1e-9).then(|| (Vec2::new(a / share, b / share), share))
 }
 
 /// Two directions square to the unit direction `u` and to each other, fixed by `u` alone, so a turn
@@ -104,6 +133,28 @@ pub fn plane_turned(u: Vec3, tilt: [f64; 3]) -> [Vec3; 3] {
     })
 }
 
+/// The tilts [`plane_turned`] takes that bring `u` onto the line along the unit `to` by the smallest
+/// turn, whichever way round the line is given.
+#[must_use]
+pub fn tilt_along(u: Vec3, to: Vec3) -> [f64; 3] {
+    let (a, b) = place_across(u);
+    let [x, y, z] = components(to, [a, b, u]);
+    // Square to `u`, as far either way: the positive way.
+    let back = if z.abs() > 1e-9 { z } else { x + y } < 0.0;
+    let [x, y, z] = if back { [-x, -y, -z] } else { [x, y, z] };
+    // The turn that takes the third of three directions to `x, y, z`, as turns about each of them.
+    let part = 1.0 / (1.0 + z.max(0.0));
+    let across = det::hypot(y, z);
+    if across < 1e-9 {
+        return [0.0, det::atan2(x, across), 0.0];
+    }
+    [
+        det::atan2(-y, z),
+        det::atan2(x, across),
+        det::atan2(x * y * part, 1.0 - x * x * part),
+    ]
+}
+
 /// A plane on a box, as [`turned_plane`] places it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TurnedPlane {
@@ -140,6 +191,63 @@ pub fn turned_plane(
         normal,
         axis: along.cross(normal),
         ends: box_along((min, max), origin, along),
+    }
+}
+
+/// The plane through `point` with the unit normal `normal` as a bend runs on it, for the box
+/// `(min, max)`: along the unit `u` as seen in it, from the point under the middle of the box. It
+/// faces the first of the two directions across `u` ([`place_across`]) or the second
+/// (`faces_second`), whichever way round its normal was given.
+#[must_use]
+pub fn picked_plane(
+    (min, max): (Vec3, Vec3),
+    u: Vec3,
+    faces_second: bool,
+    (point, normal): (Vec3, Vec3),
+) -> TurnedPlane {
+    let (a, b) = place_across(u);
+    let (facing, other) = if faces_second { (b, a) } else { (a, b) };
+    // The first of these the normal is not square to says which way round it is.
+    let side = [facing, other, u]
+        .into_iter()
+        .map(|way| normal.dot(way))
+        .find(|part| part.abs() > 1e-6);
+    let normal = if side.is_some_and(|part| part < 0.0) {
+        normal * -1.0
+    } else {
+        normal
+    };
+    // Square to the plane, `u` says nothing: then the way the plane was to face.
+    let along = square_across(u, normal)
+        .or_else(|| square_across(facing, normal))
+        .unwrap_or(other);
+    let mid = (min + max) * 0.5;
+    let origin = mid - normal * (mid - point).dot(normal);
+    TurnedPlane {
+        origin,
+        along,
+        normal,
+        axis: along.cross(normal),
+        ends: box_along((min, max), origin, along),
+    }
+}
+
+/// Whether the directions `a` and `b` run more against each other than square to each other.
+#[must_use]
+pub fn opposed(a: Vec3, b: Vec3) -> bool {
+    a.dot(b) < -1e-9
+}
+
+/// Whether a plane along the unit `u` that bends round the unit `axis` faces the second of the two
+/// directions across `u`: as `set`, else the one a box of `size` is thinnest along
+/// ([`thinnest_is_second`]), unless only the other is square to `axis`.
+#[must_use]
+pub fn faces_round(size: Vec3, u: Vec3, axis: Vec3, set: Option<bool>) -> bool {
+    let (a, b) = place_across(u);
+    match [a, b].map(|way| way.dot(axis).abs() < 1e-6) {
+        [true, false] => false,
+        [false, true] => true,
+        _ => set.unwrap_or_else(|| thinnest_is_second(size, u)),
     }
 }
 
@@ -249,5 +357,92 @@ mod tests {
             (Vec3::new(1.0, 2.0, 4.0), Vec3::Z, Vec3::Y)
         );
         assert_eq!((p.axis, p.ends), (Vec3::X * -1.0, (-4.0, 2.0)));
+    }
+
+    /// A plane turned onto a line runs along it, whichever way round the line is, having turned about
+    /// the direction square to both: that one stays.
+    #[test]
+    fn a_plane_turns_onto_a_line_the_short_way() {
+        for u in [Vec3::X, Vec3::Y, Vec3::Z] {
+            for to in [
+                Vec3::X,
+                Vec3::Y,
+                Vec3::Z,
+                Vec3::new(0.6, 0.8, 0.0),
+                Vec3::new(0.0, -0.6, 0.8),
+                Vec3::new(2.0, -3.0, 6.0) * (1.0 / 7.0),
+                Vec3::new(-6.0, 2.0, 3.0) * (1.0 / 7.0),
+            ] {
+                let tilt = tilt_along(u, to);
+                let turned = plane_turned(u, tilt);
+                let from = plane_turned(u, [0.0; 3]);
+                assert!(
+                    (turned[2].dot(to).abs() - 1.0).abs() < 1e-12,
+                    "{u:?} {to:?}"
+                );
+                assert!(turned[2].dot(u) > -1e-12, "at most a quarter: {u:?} {to:?}");
+                let about = u.cross(turned[2]);
+                for (was, now) in from.into_iter().zip(turned) {
+                    assert!(
+                        (was.dot(about) - now.dot(about)).abs() < 1e-12,
+                        "{u:?} {to:?}"
+                    );
+                }
+                assert!(near(
+                    turned[2],
+                    plane_turned(u, tilt_along(u, to * -1.0))[2]
+                ));
+            }
+            assert_eq!(tilt_along(u, u), [0.0; 3]);
+        }
+    }
+
+    /// The ways a taper scales by, turned to X and Y, and seen in a plane at a slant.
+    #[test]
+    fn ways_across_an_axis() {
+        assert_eq!(ways_across(Vec3::X, None), [Vec3::Y, Vec3::Z]);
+        assert_eq!(ways_across(Vec3::Z, Some(Vec3::Y)), [Vec3::Y, -Vec3::X]);
+        let turn = turn_to_xy([Vec3::Y, Vec3::Z]);
+        // Y goes to X, Z to Y and X to Z.
+        assert_eq!(turn[0], [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(turn[1], [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(turn[2], [0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(way_in_plane(Vec3::Z, Vec3::X, Vec3::Y), None);
+        let slanted = Vec3::new(0.6, 0.0, 0.8);
+        let (d, share) = way_in_plane(slanted, Vec3::X, Vec3::Y).unwrap();
+        assert!((d.x - 1.0).abs() < 1e-12 && d.y == 0.0 && (share - 0.6).abs() < 1e-12);
+    }
+
+    /// A bend on a picked plane runs along the direction as seen in it, from under the box's middle,
+    /// and faces the same way whichever way round the plane was given.
+    #[test]
+    fn a_picked_plane_is_run_along_from_under_the_middle() {
+        let b = (Vec3::ZERO, Vec3::new(80.0, 16.0, 12.0));
+        for normal in [Vec3::Z, -Vec3::Z] {
+            let p = picked_plane(b, Vec3::X, true, (Vec3::new(5.0, 5.0, 0.0), normal));
+            assert_eq!((p.origin, p.along), (Vec3::new(40.0, 8.0, 0.0), Vec3::X));
+            assert_eq!(
+                (p.normal, p.axis, p.ends),
+                (Vec3::Z, -Vec3::Y, (-40.0, 40.0))
+            );
+        }
+        // Square to the direction, it runs the way it was to face.
+        let end = picked_plane(b, Vec3::X, true, (Vec3::ZERO, Vec3::X));
+        assert_eq!((end.along, end.normal), (Vec3::Z, Vec3::X));
+    }
+
+    #[test]
+    fn directions_square_to_each_other_are_not_opposed() {
+        let slant = Vec3::new(-0.6, 0.8, 0.0);
+        assert!(opposed(Vec3::X, slant) && !opposed(Vec3::Y, slant) && !opposed(Vec3::Z, slant));
+    }
+
+    /// Round an axis along the thinnest way across, the plane faces the other one.
+    #[test]
+    fn a_plane_faces_square_to_the_axis_it_bends_round() {
+        let size = Vec3::new(80.0, 16.0, 12.0);
+        let faces = |axis, set| faces_round(size, Vec3::X, axis, set);
+        assert!(faces(Vec3::Y, Some(false)) && !faces(Vec3::Z, Some(true)));
+        assert!(faces(Vec3::X, None) && !faces(Vec3::X, Some(false)));
     }
 }

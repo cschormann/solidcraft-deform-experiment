@@ -7,7 +7,10 @@
 //!
 //! A bend set by a plane on the bodies (`placed`: `amount`, an angle or a radius, `faces_second`,
 //! `offset_1`..`offset_3`, `tilt_1`..`tilt_3`) saves the way the plane runs in `axis` and no
-//! `neutral`: the plane is worked out from the bodies on every evaluation. A bend that bends only a
+//! `neutral`: the plane is worked out from the bodies on every evaluation. With a `neutral` that is the
+//! plane, and `placed` gives the way it bends along it; an `amount` of type `axis` bends
+//! round that, its distance from the plane the radius. A limit then stands in for the bodies' end on its
+//! side, as it does beside a `range`. A bend that bends only a
 //! part of the bodies' length saves how far inside their ends it starts and ends (`range`: `start`,
 //! `end`). Test builds of the deform
 //! fork saved a `ring` (`position`, `distance`, `offset`, `turn`) instead, which still reads and

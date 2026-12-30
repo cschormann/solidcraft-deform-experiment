@@ -31,11 +31,23 @@ pub trait ToolBody {
         self.show(fields);
     }
 
+    /// Present the fields a dialog was opened for. A host whose form scrolls brings them into view
+    /// when it opens, as it does a new note; after that they stay where the user scrolls them.
+    fn show_in_view<'a>(&mut self, fields: impl IntoIterator<Item = Field<'a>>, _first_frame: &mut Option<u64>) -> bool {
+        self.show(fields)
+    }
+
     /// Present a disclosure before generating its potentially expensive contents.
     fn expanded(&mut self, id: &str, label: &str, default_open: bool) -> bool {
         let mut expanded = true;
         self.show([Field::content(id, solidcraft_ui_intent::form::Content::Disclosure { label, default_open, expanded: &mut expanded })]);
         expanded
+    }
+
+    /// [`ToolBody::expanded`] with an eye at the right of its heading, lit while `shown`, for what
+    /// the group places in the view, with `tip` as its tooltip. Also whether the eye was clicked.
+    fn expanded_with_eye(&mut self, id: &str, label: &str, _shown: bool, _tip: &str) -> (bool, bool) {
+        (self.expanded(id, label, false), false)
     }
 
     fn request_repaint(&self) {
@@ -105,6 +117,26 @@ pub trait ToolBody {
     }
 
     fn separator(&mut self) {}
+
+    /// The row of a value that is either placed or picked, with the button for each at its end
+    /// (`tips` names them), the one in use (`picked`) lit: the pick box labelled `pick` (its
+    /// label, and the name shown), else `fields`. Returns the keyboard commit intent and the button clicked, `true` for the pick's.
+    fn placed_or_picked<'a>(
+        &mut self,
+        _id: &str,
+        _picked: bool,
+        _tips: [&str; 2],
+        _pick: Option<(&'static str, &str)>,
+        fields: impl IntoIterator<Item = Field<'a>>,
+    ) -> (bool, Option<bool>) {
+        (self.show(fields), None)
+    }
+
+    /// The held pick box `label` in a row of its own, here, called `shown`.
+    fn pick_row(&mut self, _label: &'static str, _shown: &str) -> bool {
+        false
+    }
+
     fn highlighted<'a>(&mut self, _name: &str, _lit: bool, fields: impl IntoIterator<Item = Field<'a>>) -> bool {
         self.show(fields)
     }
