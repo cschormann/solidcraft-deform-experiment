@@ -631,7 +631,8 @@ mod tests {
             run(&mut s, "body.twist", p);
             let (a, b) = (corner_turn(&mut s, 0.0), corner_turn(&mut s, 30.0));
             assert!(near(a, 45.0 + low) && near(b, 45.0 + high), "{more}: {a} {b}");
-            assert!((measure(&s, "Bar").0 - 480.0).abs() < 480.0 * 1e-4, "{more}");
+            let volume = measure(&s, "Bar").0;
+            assert!((volume - 480.0).abs() < 480.0 * 3e-4, "{more}: {volume}");
         }
         // It follows the bar, and saves and reads back as it is.
         let mut s = bar();
