@@ -3882,6 +3882,12 @@ impl Dialog {
         if self.active_input().is_some_and(|i| i.rejects(&sel)) {
             return;
         }
+        if self.active == 1
+            && let Kind::LatticeBody(k) = &mut self.kind
+            && crate::lattice_curves::picked_again(k, &sel)
+        {
+            return;
+        }
         // Align Scan takes source points even when the viewport shows them in a new placement.
         if let Kind::ScanAlign(form) = &self.kind
             && let Sel::PointCloudPoint { cloud, index, point } = &mut sel
@@ -4163,6 +4169,8 @@ impl Dialog {
     /// Box selection result: replace (or add to) the active input.
     pub fn take_box(&mut self, s: &Session, sels: Vec<Sel>, add: bool) {
         self.drag_undo.picked();
+        // A box adds guide curves: those already in keep their pivots.
+        let add = add || (self.active == 1 && matches!(self.kind, Kind::LatticeBody(_)));
         if let Kind::Section { placement, .. } = &self.kind {
             if placement.target != 0 {
                 return;
