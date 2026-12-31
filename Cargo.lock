@@ -6556,17 +6556,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "scx-space"
-version = "0.8.0"
-dependencies = [
- "scx-boolean",
- "scx-brep",
- "scx-deform",
- "scx-num",
- "scx-surface",
-]
-
-[[package]]
 name = "scx-ssi"
 version = "0.8.0"
 dependencies = [
@@ -6699,6 +6688,18 @@ name = "scx-threads"
 version = "0.8.0"
 dependencies = [
  "scx-num",
+]
+
+[[package]]
+name = "scx-warp"
+version = "0.8.0"
+dependencies = [
+ "scx-boolean",
+ "scx-brep",
+ "scx-check",
+ "scx-deform",
+ "scx-num",
+ "scx-surface",
 ]
 
 [[package]]
@@ -7959,7 +7960,6 @@ dependencies = [
  "scx-repair",
  "scx-sheetmetal",
  "scx-sketch",
- "scx-space",
  "scx-ssi",
  "scx-step",
  "scx-stitch",
@@ -7968,6 +7968,7 @@ dependencies = [
  "scx-taper",
  "scx-tess",
  "scx-threads",
+ "scx-warp",
  "scx-weld",
  "serde",
  "serde_json",
@@ -8017,7 +8018,6 @@ dependencies = [
  "scx-num",
  "scx-nurbs",
  "scx-nurbs-surface",
- "scx-space",
  "solidcraft-values",
 ]
 

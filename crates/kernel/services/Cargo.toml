@@ -22,5 +22,4 @@ scx-mesh = { workspace = true }
 scx-num = { workspace = true }
 scx-nurbs = { workspace = true }
 scx-nurbs-surface = { workspace = true }
-scx-space = { workspace = true }
 solidcraft-values = { workspace = true }

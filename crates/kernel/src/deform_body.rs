@@ -1,12 +1,10 @@
 //! The deform features of a body: bent round an axis, tapered or twisted along one, or deformed by
 //! a lattice of points and guide curves ([`crate::services`]'s `bend`, `taper`, `twist` and
-//! `lattice` hold their options). scx-space makes the body; a face cut where a deformation starts
-//! or ends is split, every other face is the face it was, so names and picks carry over.
+//! `lattice` hold their options). scx-warp makes the body: a face the deformation starts or ends in
+//! is split there, every other face is the face it was, so names and picks carry over.
 
-use scx_brep::op::{Cx, Done};
-use scx_deform::{NoItems, SpaceMap};
+use scx_deform::{MapFault, SpaceMap};
 use scx_num::units::Length;
-use scx_space::{SpaceError, bent, caged, moved};
 
 use crate::body::Body;
 use crate::scx::{point, vector, with_cx};
@@ -17,12 +15,13 @@ use crate::services::twist::{Limit, TwistOptions, box_cover, twist_map, twist_st
 use crate::surfaces::made_body;
 use crate::{KernelError, Result};
 
-/// `make` run on `target`'s scx body and box with a fit `tolerance` (mm), as the body `what` names.
-fn deformed(
+/// `target` moved by the map `make` gives for its box, with a fit `tolerance` (mm), as the body
+/// `what` names.
+fn deformed<M: SpaceMap>(
     target: &Body,
     what: &str,
     tolerance: f64,
-    make: impl FnOnce(&scx_brep::Brep, [[f64; 3]; 2], Length, &mut Cx<'_>) -> std::result::Result<Done<NoItems>, SpaceError>,
+    make: impl FnOnce([f64; 3], [f64; 3]) -> std::result::Result<M, MapFault>,
 ) -> Result<Body> {
     if crate::watch::cancelled() {
         return Err(crate::watch::cancelled_error(&what.to_lowercase()));
@@ -34,9 +33,10 @@ fn deformed(
     let body = target.scx()?;
     let b = body.bounding_box().ok_or_else(|| KernelError::Failed(format!("{what}: the body has no box")))?;
     let (lo, hi) = (b.min(), b.max());
-    let reach = [[lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]];
-    let done = with_cx(|cx| make(body, reach, Length::from_mm(tolerance), cx)).map_err(|e| KernelError::Failed(format!("{what}: {e}")))?;
-    Ok(made_body(done.body, &done.changes, &[target])?.inherit_regularization_protection(target))
+    let failed = |e: String| KernelError::Failed(format!("{what}: {e}"));
+    let map = make([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]).map_err(|e| failed(e.to_string()))?;
+    let done = with_cx(|cx| scx_warp::warp(body, &map, Length::from_mm(tolerance), cx)).map_err(|e| failed(e.to_string()))?;
+    Ok(made_body(done.body.into_body(), &done.changes, &[target])?.inherit_regularization_protection(target))
 }
 
 /// `target` bent round an axis as `options` say.
@@ -45,10 +45,7 @@ fn deformed(
 /// The run was cancelled, or the kernel's refusal (a bend tighter than the part, a part a full
 /// turn long).
 pub fn bend_body(target: &Body, options: &BendOptions) -> Result<Body> {
-    deformed(target, "Bend", options.tolerance, |body, [lo, hi], aim, cx| {
-        let map = bend_map(options)?;
-        bent(body, &map, &map.cut_planes(lo, hi), aim, cx)
-    })
+    deformed(target, "Bend", options.tolerance, |_, _| bend_map(options))
 }
 
 /// `target` tapered along an axis as `options` say.
@@ -56,10 +53,7 @@ pub fn bend_body(target: &Body, options: &BendOptions) -> Result<Body> {
 /// # Errors
 /// The run was cancelled, or the kernel's refusal.
 pub fn taper_body(target: &Body, options: &TaperOptions) -> Result<Body> {
-    deformed(target, "Taper", options.tolerance, |body, [lo, hi], aim, cx| {
-        let map = taper_map(options)?;
-        moved(body, &map, &map.cut_planes(lo, hi), aim, cx)
-    })
+    deformed(target, "Taper", options.tolerance, |_, _| taper_map(options))
 }
 
 /// `target` twisted about an axis as `options` say.
@@ -67,9 +61,8 @@ pub fn taper_body(target: &Body, options: &TaperOptions) -> Result<Body> {
 /// # Errors
 /// The run was cancelled, or the kernel's refusal.
 pub fn twist_body(target: &Body, options: &TwistOptions) -> Result<Body> {
-    deformed(target, "Twist", options.tolerance, |body, [lo, hi], aim, cx| {
-        let map = twist_map(options, box_cover(options.origin, options.axis, lo, hi))?;
-        moved(body, &map, &map.cut_planes(lo, hi), aim, cx)
+    deformed(target, "Twist", options.tolerance, |lo, hi| {
+        twist_map(options, box_cover(options.origin, options.axis, lo, hi))
     })
 }
 
@@ -78,13 +71,13 @@ pub fn twist_body(target: &Body, options: &TwistOptions) -> Result<Body> {
 /// # Errors
 /// The run was cancelled, or the kernel's refusal (a lattice that folds).
 pub fn lattice_body(target: &Body, options: &LatticeOptions) -> Result<Body> {
-    deformed(target, "Lattice", options.tolerance, |body, _, aim, cx| caged(body, &lattice_map(options)?, aim, cx))
+    deformed(target, "Lattice", options.tolerance, |_, _| lattice_map(options))
 }
 
 /// The rigid motion (a row-vector 4x4 matrix, `out = [x y z 1] · m`) that carries a body through
 /// `map` at `anchor` without deforming it, and with `normal` turned to stay seated.
 fn carried(what: &str, map: &dyn SpaceMap, anchor: [f64; 3], normal: Option<[f64; 3]>) -> Result<[[f64; 4]; 4]> {
-    let a = scx_space::carry::rigid_carry(map, point(anchor), normal).map_err(|e| KernelError::Failed(format!("{what}: {e}")))?;
+    let a = scx_deform::space::carry::rigid_carry(map, point(anchor), normal).map_err(|e| KernelError::Failed(format!("{what}: {e}")))?;
     let row = |v: [f64; 3]| {
         let v = a.apply_vec(vector(v));
         [v.x, v.y, v.z, 0.0]

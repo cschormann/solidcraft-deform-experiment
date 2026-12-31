@@ -35,6 +35,7 @@ scx-algo = { workspace = true }
 scx-cadir = { workspace = true }
 scx-cadir-model = { workspace = true }
 scx-deform = { workspace = true }
+scx-warp = { workspace = true }
 scx-drawing = { workspace = true }
 scx-dxf = { workspace = true }
 scx-forms = { workspace = true }
@@ -51,7 +52,6 @@ scx-profile = { workspace = true }
 scx-repair = { workspace = true }
 scx-sheetmetal = { workspace = true }
 scx-sketch = { workspace = true }
-scx-space = { workspace = true }
 scx-ssi = { workspace = true }
 scx-stitch = { workspace = true }
 scx-surfacing = { workspace = true }

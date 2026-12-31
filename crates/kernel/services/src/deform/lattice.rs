@@ -1,8 +1,8 @@
 //! The options of a body's deformation by a lattice of control points round it, its guide curves
 //! and its map ([`lattice_map`]).
 
-pub use scx_space::guides::{Guide, Guides, Pivot};
-pub use scx_space::lattice::LatticeMap;
+pub use scx_deform::space::guides::{Guide, Guides, Pivot};
+pub use scx_deform::space::lattice::LatticeMap;
 
 use super::{Result, refused};
 

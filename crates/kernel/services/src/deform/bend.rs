@@ -1,6 +1,6 @@
 //! The options of a body's bend round an axis, and their map ([`bend_map`]).
 
-pub use scx_space::bend::{BendMap, Limit, Neutral};
+pub use scx_deform::space::bend::{BendMap, Limit, Neutral};
 
 use super::Result;
 

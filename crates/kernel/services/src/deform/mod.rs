@@ -1,5 +1,5 @@
 //! The options of the deform features of a body (Bend, Taper, Twist, Curve/Lattice Deform) and the
-//! maps of space they stand for (scx-space). They make no body.
+//! maps of space they stand for (scx-deform). They make no body.
 
 /// A body bent round an axis.
 pub mod bend;

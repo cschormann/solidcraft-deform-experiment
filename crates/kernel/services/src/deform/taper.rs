@@ -1,7 +1,7 @@
 //! The options of a body's taper along an axis, and their map ([`taper_map`]).
 
-pub use scx_space::law::{Continuity, Law};
-pub use scx_space::taper::TaperMap;
+pub use scx_deform::space::law::{Continuity, Law};
+pub use scx_deform::space::taper::TaperMap;
 
 use super::{Result, refused};
 

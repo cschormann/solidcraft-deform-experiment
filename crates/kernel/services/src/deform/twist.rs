@@ -1,9 +1,9 @@
 //! The options of a body's twist about an axis, and their map ([`twist_map`]).
 
-pub use scx_space::bend::Limit;
-pub use scx_space::law::{Continuity, Law};
-pub use scx_space::twist::{Aligned, TwistMap, box_cover, widest_across};
-use scx_space::twist::{align, station};
+pub use scx_deform::space::bend::Limit;
+pub use scx_deform::space::law::{Continuity, Law};
+pub use scx_deform::space::twist::{Aligned, TwistMap, box_cover, widest_across};
+use scx_deform::space::twist::{align, station};
 
 use super::{MapFault, Result, refused};
 
