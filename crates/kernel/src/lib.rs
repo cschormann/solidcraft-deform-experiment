@@ -709,6 +709,7 @@ pub use repair::SewnGap;
 pub use repair::repair;
 pub use route::Which;
 pub use route::affine;
+pub use route::affine::region_reach_in_plane;
 pub use route::axes::{revolution_axis, weld_section_ends};
 pub use route::box_solid;
 pub use route::chamfer;
@@ -1062,6 +1063,7 @@ pub use seam_ends::{SeamEndsSetApart, seam_ends_rejoined, seam_ends_set_apart};
 pub fn with_voids_kept<T>(f: impl FnOnce() -> T) -> T {
     scx::ops::blend::within_voids(true, f)
 }
+pub use deform_body::{bend_body, bend_carry, lattice_body, taper_body, taper_carry, twist_body, twist_carry};
 pub use edge_rests::rounds_left_on_edges;
 pub use route::split_body;
 pub use route::split_body_by_faces;
@@ -1256,7 +1258,6 @@ pub use surface_trim::trim_sheet_keep;
 pub use surface_trim::{FurtherSide, OtherThere, ShortSides};
 pub use surface_trim::{extrude_to_next, wall_to_next};
 pub use surface_untrim::untrim;
-pub use deform_body::{bend_body, bend_carry, lattice_body, taper_body, taper_carry, twist_body, twist_carry};
 pub use surfaces::SheetFacings;
 pub use surfaces::SpaceLoftSection;
 pub use surfaces::as_surface;

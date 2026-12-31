@@ -61,9 +61,7 @@ pub fn taper_body(target: &Body, options: &TaperOptions) -> Result<Body> {
 /// # Errors
 /// The run was cancelled, or the kernel's refusal.
 pub fn twist_body(target: &Body, options: &TwistOptions) -> Result<Body> {
-    deformed(target, "Twist", options.tolerance, |lo, hi| {
-        twist_map(options, box_cover(options.origin, options.axis, lo, hi))
-    })
+    deformed(target, "Twist", options.tolerance, |lo, hi| twist_map(options, box_cover(options.origin, options.axis, lo, hi)))
 }
 
 /// `target` deformed by the lattice of points round it `options` describe.

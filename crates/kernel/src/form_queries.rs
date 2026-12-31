@@ -129,7 +129,7 @@ pub mod view {
     use super::*;
     use scx_forms::view_queries as scx;
 
-    pub use scx::{MAX_CURVES, Projection, pixel_component, pixel_distance, pixel_segment_distance};
+    pub use scx::{MAX_CURVES, Projection, pixel_component, pixel_distance, pixel_in_convex, pixel_line_nearest, pixel_segment_distance};
 
     /// Angle around an oriented manipulation ring.
     pub fn ring_angle(delta: Vec3, x: Vec3, y: Vec3) -> f64 {

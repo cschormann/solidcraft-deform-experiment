@@ -51,30 +51,16 @@ pub fn lattice_guides(options: &LatticeOptions) -> Result<Guides> {
 /// is not finite; the map's refusal.
 pub fn lattice_map(options: &LatticeOptions) -> Result<LatticeMap> {
     let finite = |v: &[f64; 3]| v.iter().all(|x| x.is_finite());
-    if options.counts.iter().any(|n| !COUNTS.contains(n))
-        || !finite(&options.min)
-        || !finite(&options.max)
-    {
+    if options.counts.iter().any(|n| !COUNTS.contains(n)) || !finite(&options.min) || !finite(&options.max) {
         return Err(refused());
     }
-    let mut map = LatticeMap::around(
-        options.min,
-        options.max,
-        PADDING,
-        [DEGREE; 3],
-        options.counts,
-    )
-    ?;
+    let mut map = LatticeMap::around(options.min, options.max, PADDING, [DEGREE; 3], options.counts)?;
     if !options.guides.is_empty() {
         let guides = lattice_guides(options)?;
         map.apply(|p| guides.carry(p));
     }
     for ([i, j, k], by) in &options.moves {
-        if *i >= options.counts[0]
-            || *j >= options.counts[1]
-            || *k >= options.counts[2]
-            || !finite(by)
-        {
+        if *i >= options.counts[0] || *j >= options.counts[1] || *k >= options.counts[2] || !finite(by) {
             return Err(refused());
         }
         map.move_control_point(*i, *j, *k, *by);

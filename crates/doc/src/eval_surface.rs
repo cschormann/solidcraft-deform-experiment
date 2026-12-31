@@ -4,12 +4,9 @@
 
 use super::*;
 use crate::{FaceAt, FilletTrim, RuledCorners, RuledMode, SheetSection};
-use solidcraft_math::{
-    axis_geom::span_along_axis,
-    deform_place::{
-        TurnedPlane, box_along, opposed, picked_plane, ring_ways, square_across, tilted_axis, turn_to_xy, turned_plane, way_in_plane, ways_across,
-    },
-    slice_map::bend_along,
+use solidcraft_kernel::axis_geom::span_along_axis;
+use solidcraft_kernel::services::deform_place::{
+    TurnedPlane, bend_along, box_along, opposed, picked_plane, ring_ways, square_across, tilted_axis, turn_to_xy, turned_plane, ways_across,
 };
 use solidcraft_values::Seg2;
 
@@ -257,8 +254,8 @@ pub fn neutral_plane(around: (Vec3, Vec3), dir: Vec3, faces_second: bool, offset
 ///
 /// No direction or normal.
 pub fn picked_neutral(around: (Vec3, Vec3), dir: Vec3, faces_second: bool, (point, normal): (Vec3, Vec3)) -> Result<TurnedPlane> {
-    let unit = |v: Vec3| crate::unit_direction(v).ok_or_else(|| DocError::Invalid("Bend: the neutral plane needs a direction".into()));
-    Ok(picked_plane(around, unit(dir)?, faces_second, (point, unit(normal)?)))
+    let way = |v: Vec3| crate::unit_direction(v).ok_or_else(|| DocError::Invalid("Bend: the neutral plane needs a direction".into()));
+    Ok(picked_plane(around, way(dir)?, faces_second, (point, way(normal)?)))
 }
 
 /// The bend of `plane` by the angle or radius of `amount`, between the insets `inset`, each from the
@@ -348,7 +345,7 @@ fn bend_placed(
     inset: [f64; 2],
     picked: [Option<&crate::construct::GeoRef>; 2],
 ) -> Result<Option<BendRound>> {
-    let (length, angle) = (|e| val(vals, e, Kind::Length), |e| val(vals, e, Kind::Angle));
+    let (mm, angle) = (|e| val(vals, e, Kind::Length), |e| val(vals, e, Kind::Angle));
     let around = bend_ring_box(doc, st, component, names)?;
     let dir = bend_axis(doc, vals, st, component, axis)?.1;
     let round = match &plane.amount {
@@ -364,13 +361,13 @@ fn bend_placed(
             around,
             dir,
             plane.faces_second,
-            [length(&plane.offset_1)?, length(&plane.offset_2)?, length(&plane.offset_3)?],
+            [mm(&plane.offset_1)?, mm(&plane.offset_2)?, mm(&plane.offset_3)?],
             [angle(&plane.tilt_1)?, angle(&plane.tilt_2)?, angle(&plane.tilt_3)?],
         )?,
     };
     let amount = match (&plane.amount, round) {
         (crate::BendAmount::Angle { angle: e }, _) => (Kind::Angle, angle(e)?),
-        (crate::BendAmount::Radius { radius }, _) => (Kind::Length, length(radius)?),
+        (crate::BendAmount::Radius { radius }, _) => (Kind::Length, mm(radius)?),
         (crate::BendAmount::Axis { .. }, None) => return Err(DocError::Invalid("Bend: the bend axis is missing".into())),
         (crate::BendAmount::Axis { .. }, Some((o, d))) => {
             let neutral = (at.origin, at.normal, true);
@@ -3161,11 +3158,7 @@ fn reference_size(
         let solved = sketch_in_feature_frame(doc, super::require_sketch(doc, st, *sketch, "sketch")?, component)?;
         let bounds = |p: &&Profile| p.outer_curves.iter().chain(p.hole_curves.iter().flatten()).any(|c| c == curve);
         if let Some(profile) = solved.profiles.iter().filter(bounds).min_by(|a, b| a.area.total_cmp(&b.area)) {
-            let size = |way: Vec3| {
-                let Some((d, share)) = way_in_plane(way, solved.plane.x, solved.plane.y) else { return Some(0.0) };
-                let (lo, hi) = kernel::affine::region_extent_along(&profile.region, d, 1e-9)?;
-                Some((hi - lo) * share)
-            };
+            let size = |way: Vec3| kernel::region_reach_in_plane(&profile.region, &solved.plane, way);
             if let [Some(a), Some(b)] = ways.map(size) {
                 return Ok([a, b]);
             }

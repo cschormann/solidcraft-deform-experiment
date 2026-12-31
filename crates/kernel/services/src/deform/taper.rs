@@ -37,15 +37,7 @@ pub struct TaperOptions {
 ///
 /// The kernel's refusal of them.
 pub fn taper_map(options: &TaperOptions) -> Result<TaperMap> {
-    let map = TaperMap::with_law(
-        options.origin,
-        options.axis,
-        options.direction,
-        options.length,
-        options.scale,
-        options.profile.clone(),
-    )
-    ?;
+    let map = TaperMap::with_law(options.origin, options.axis, options.direction, options.length, options.scale, options.profile.clone())?;
     match options.scale_across {
         None => Ok(map),
         Some(_) if options.direction.is_none() => Err(refused()),

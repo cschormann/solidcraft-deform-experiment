@@ -49,7 +49,8 @@ fn round_default(value: f64) -> f64 {
 
 /// The power of ten in the design's unit nearest `mm`: `100 mm` for 120 mm, `1000 mm` for 750 mm.
 pub(crate) fn nearest_decade(doc: &Document, mm: f64) -> String {
-    let scale = unit_info(unit(doc)).map_or(1.0, |(_, scale)| scale);
+    let scale = solidcraft_engine::doc::expr::length_unit_or_mm(&doc.units);
+    let scale = unit_info(scale).map_or(1.0, |(_, scale)| scale);
     let value = mm / scale;
     if !(value.is_finite() && value > 0.0) {
         return in_design_unit(doc, "1");

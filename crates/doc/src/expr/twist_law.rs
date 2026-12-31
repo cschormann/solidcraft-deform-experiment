@@ -314,10 +314,8 @@ impl LawParser<'_> {
                 if id == "pi" || id == "PI" {
                     return Ok(Sym::Num(Value::num(std::f64::consts::PI)));
                 }
-                if let Some(u) = unit(&id) {
-                    return Ok(Sym::Num(u));
-                }
-                Ok(Sym::Num((self.lookup)(&id)?))
+                let measure = Some(id.as_str()).and_then(unit);
+                Ok(Sym::Num(measure.map_or_else(|| (self.lookup)(&id), Ok)?))
             }
             Some(Tok::Op(c)) => Err(DocError::Expr(format!("unexpected `{c}`"))),
             None => Err(DocError::Expr("unexpected end of formula".into())),

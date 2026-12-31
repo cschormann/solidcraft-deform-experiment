@@ -51,29 +51,14 @@ pub fn twist_map(options: &TwistOptions, cover: [f64; 2]) -> Result<TwistMap> {
         if !options.limits.is_empty() {
             return Err(refused());
         }
-        return TwistMap::with_law(
-            options.origin,
-            options.axis,
-            options.length,
-            options.angle,
-            options.profile.clone(),
-        )
-        ;
+        return TwistMap::with_law(options.origin, options.axis, options.length, options.angle, options.profile.clone());
     };
     if options.profile != Law::even() {
         return Err(refused());
     }
-    let pad = 1.0 + 1e-3 * (cover[1] - cover[0]).abs();
-    TwistMap::steady(
-        options.origin,
-        options.axis,
-        zero,
-        options.angle,
-        options.length,
-        &options.limits,
-        [cover[0] - pad, cover[1] + pad],
-    )
-    
+    let [from, to] = cover;
+    let pad = 1.0 + 1e-3 * (to - from).abs();
+    TwistMap::steady(options.origin, options.axis, zero, options.angle, options.length, &options.limits, [from - pad, to + pad])
 }
 
 /// How far along the axis through `origin` along `axis` the plane square to it that `place` gives
@@ -92,11 +77,7 @@ pub fn twist_station(origin: [f64; 3], axis: [f64; 3], place: &Limit) -> Result<
 /// # Errors
 ///
 /// A refusal when one of them is not finite or runs along the axis.
-pub fn twist_align(
-    origin: [f64; 3],
-    axis: [f64; 3],
-    side: [f64; 3],
-    line: ([f64; 3], [f64; 3]),
-) -> Result<Aligned> {
-    align(origin, axis, side, line).map_err(|_| MapFault::new("twist", "the line to align to and the side aligned must not run along the twist's axis"))
+pub fn twist_align(origin: [f64; 3], axis: [f64; 3], side: [f64; 3], line: ([f64; 3], [f64; 3])) -> Result<Aligned> {
+    align(origin, axis, side, line)
+        .map_err(|_| MapFault::new("twist", "the line to align to and the side aligned must not run along the twist's axis"))
 }

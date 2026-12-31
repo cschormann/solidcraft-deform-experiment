@@ -32,21 +32,9 @@ impl BendOptions {
     ///
     /// The kernel's refusal of the axis and plane (not finite, not parallel to rounding, an axis
     /// in the plane, a neutral line along the axis).
-    pub fn round_axis(
-        axis_origin: [f64; 3],
-        axis_dir: [f64; 3],
-        neutral: Neutral,
-        tolerance: f64,
-    ) -> Result<Self> {
+    pub fn round_axis(axis_origin: [f64; 3], axis_dir: [f64; 3], neutral: Neutral, tolerance: f64) -> Result<Self> {
         let map = BendMap::round_axis(axis_origin, axis_dir, neutral)?;
-        Ok(Self {
-            origin: map.origin(),
-            normal: map.normal(),
-            axis: map.axis(),
-            radius: map.radius(),
-            limits: Vec::new(),
-            tolerance,
-        })
+        Ok(Self { origin: map.origin(), normal: map.normal(), axis: map.axis(), radius: map.radius(), limits: Vec::new(), tolerance })
     }
 }
 

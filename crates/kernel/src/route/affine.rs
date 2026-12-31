@@ -10,7 +10,7 @@ use scx_num::math::{self, Affine as Map};
 use scx_num::units::Resolution;
 use scx_num::vector2d::{Point2, Vec2 as XVec2};
 use scx_num::vector3d::{Point3, Vec3 as XVec3};
-use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 pub use solidcraft_kernel_api::affine::{AffineRefused, AxisRefusal, LoopPlacement, Matrix, OffsetQuad, SignedArea};
 
@@ -628,6 +628,14 @@ pub fn region_extent_along(region: &Region2, d: Vec2, eps: f64) -> Option<(f64, 
     let outer = loose_loop(&region.outer)?;
     let d = XVec2::new(d.x, d.y).normalized()?;
     outer.extent_along(d, eps).ok()
+}
+
+/// How far `region`, drawn on `plane`, reaches along the unit `way` in space: 0 where `way` is
+/// square to the plane. `None` where [`region_extent_along`] is.
+pub fn region_reach_in_plane(region: &Region2, plane: &Plane, way: Vec3) -> Option<f64> {
+    let Some((d, share)) = crate::services::deform_place::way_in_plane(way, plane.x, plane.y) else { return Some(0.0) };
+    let (lo, hi) = region_extent_along(region, d, 1e-9)?;
+    Some((hi - lo) * share)
 }
 
 /// How far `region` reaches behind the point `p` against the unit `d`: `d · p` less its least
