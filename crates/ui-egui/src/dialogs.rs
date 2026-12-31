@@ -804,6 +804,10 @@ crate::dialog_descriptor::dialog_descriptors! {
             Weld(Box<crate::dialogs_weld::WeldDialog>),
             /// Dogbone reliefs in inside corners (`dialogs_dogbone`).
             Dogbone(crate::dialogs_dogbone::Dogbone),
+            /// Twist, Taper or Bend Body (`body.twist`, `body.taper`, `body.bend`; `dialogs_deform_body`).
+            DeformBody(crate::dialogs_deform_body::DeformBody),
+            /// Curve/Lattice Deform (`dialogs_lattice`).
+            LatticeBody(Box<crate::dialogs_lattice::LatticeBody>),
             /// Tab and Slot (`dialogs_tab_slot`).
             TabSlot(crate::dialogs_tab_slot::TabSlot),
             /// Living Hinge (`dialogs_living_hinge`).
@@ -2211,6 +2215,8 @@ impl Dialog {
                     .or_else(|| crate::dialogs_end_plate::start(app, id))
                     .or_else(|| crate::dialogs_weld::start(app, id))
                     .or_else(|| crate::dialogs_dogbone::start(app, id))
+                    .or_else(|| crate::dialogs_deform_body::start(app, id))
+                    .or_else(|| crate::dialogs_lattice::start(app, id))
                     .or_else(|| crate::dialogs_tab_slot::start(app, id))
                     .or_else(|| crate::dialogs_cell_grid::start(app, id))
                     .or_else(|| crate::dialogs_living_hinge::start(app, id))
@@ -2783,6 +2789,9 @@ impl Dialog {
         let optional = |index: usize| {
             (index == 1 && matches!(self.kind, Kind::Primitive { cmd: "solid.coil", .. }))
                 || ((index == 0 || index >= 3) && matches!(self.kind, Kind::Align { .. }))
+                // Curve/Lattice Deform needs no guide curves.
+                || (index == 1 && matches!(self.kind, Kind::LatticeBody(_)))
+                || crate::dialogs_deform_body::optional_pick(&self.kind, self.inputs[index].label)
                 || (index == 2 && matches!(self.kind, Kind::TangentPlane { .. }))
                 || matches!(self.inputs[index].label, "joint.side_1_snap" | "joint.side_2_snap")
                 || crate::dialogs_move::optional_pivot(&self.kind, index)
@@ -2824,6 +2833,8 @@ impl Dialog {
             | Kind::EndCap(_)
             | Kind::EndPlate(_)
             | Kind::Dogbone(_)
+            | Kind::DeformBody(_)
+            | Kind::LatticeBody(_)
             | Kind::CellGrid(_)
             | Kind::LivingHinge(_)
             | Kind::RotateMember(_)
@@ -5693,6 +5704,8 @@ fn title(k: &Kind) -> &'static str {
         Kind::EndPlate(_) => "ui.end_plate_title",
         Kind::Weld(_) => "cmd.weld.create",
         Kind::Dogbone(_) => "ui.dogbone_title",
+        Kind::DeformBody(k) => k.op.title(),
+        Kind::LatticeBody(_) => "ui.lattice.title",
         Kind::TabSlot(_) => "ui.tab_slot_title",
         Kind::CellGrid(_) => "ui.cell_grid_title",
         Kind::LivingHinge(_) => "ui.living_hinge_title",
@@ -6680,6 +6693,9 @@ fn stored_input_reference_key(d: &Dialog, index: usize) -> Option<&'static str> 
     if matches!(d.kind, Kind::Section { .. }) && index == 0 {
         return Some("plane");
     }
+    if matches!(d.kind, Kind::DeformBody(_)) {
+        return crate::dialogs_deform_body::kept_key(d.inputs.get(index)?.label);
+    }
     if matches!(d.kind, Kind::PatternRect { .. }) {
         return match index {
             1 => Some("dir1"),
@@ -6854,6 +6870,7 @@ fn pick_text(
             tr!("ui.viewport_status_section_plane").into()
         } else if stored_reference.is_some()
             && (matches!(d.kind, Kind::OffsetPlane { .. } | Kind::PartingDraft { .. })
+                || (matches!(d.kind, Kind::DeformBody(_)) && inp.label == crate::dialogs_deform_body::NEUTRAL)
                 || (matches!(d.kind, Kind::AnglePlane { .. }) && i == 0)
                 || stored_reference.is_some_and(|v| v.get("origin").is_some() && v.get("x_dir").is_some())
                     && matches!(d.kind, Kind::Draft { .. } | Kind::ReplaceFace | Kind::Surface(_)))
@@ -6882,6 +6899,8 @@ fn pick_text(
         } else if matches!(d.kind, Kind::Primitive { cmd: "solid.coil", .. }) && reference.is_object() {
             // A Coil's saved line or lost model edge, in the words Revolve uses (#29824).
             custom_axis_help(s, reference)
+        } else if matches!(d.kind, Kind::DeformBody(_)) {
+            input_hint()
         } else {
             reference.to_string()
         }
@@ -7373,6 +7392,16 @@ impl PickSlots {
             }
         }
         result
+    }
+
+    /// Present the box `label` with `show`, where it is; `None` where there is none.
+    pub(crate) fn present_as<R>(&mut self, label: &str, shown: &str, show: impl FnOnce(crate::tool_form::Field<'_>) -> R) -> Option<R> {
+        let slot = self.take(label)?;
+        let mut outcome = solidcraft_ui_intent::form::PickOutcome::default();
+        let pick = solidcraft_ui_intent::form::GeometryPick { label: shown, ..slot.pick() };
+        let result = show(slot.field(&pick, &mut outcome));
+        self.put(slot, &outcome);
+        Some(result)
     }
 
     /// The controls keep these boxes out of sight for now.
@@ -8547,7 +8576,7 @@ pub(crate) fn plane_of_pick(s: &Session, name: &str, feature: Option<u64>) -> Op
 
 /// The point a construction point pick stands for: the picked feature's by its id when the pick
 /// carries one (#28984), else by name.
-fn point_of_pick(s: &Session, name: &str, feature: Option<u64>) -> Option<Vec3> {
+pub(crate) fn point_of_pick(s: &Session, name: &str, feature: Option<u64>) -> Option<Vec3> {
     let Some(id) = feature else { return point_by_name(s, name) };
     crate::open_meshing::session_world(s).construct.iter().find(|c| c.feature == id).and_then(|c| match &c.geom {
         solidcraft_engine::doc::construct::ConstructGeom::Point(p) => Some(*p),
@@ -10426,7 +10455,10 @@ fn saved_rows(d: &Dialog, key: &str) -> Vec<(Sel, Value)> {
 /// input's key), so a reference that no selection chip can show does not ask for one (#28024).
 fn input_needs_pick(d: &Dialog, index: usize) -> bool {
     let Some(input) = d.inputs.get(index) else { return false };
-    if !input.items.is_empty() || crate::dialogs_move::optional_pivot(&d.kind, index) {
+    if !input.items.is_empty()
+        || crate::dialogs_move::optional_pivot(&d.kind, index)
+        || crate::dialogs_deform_body::optional_pick(&d.kind, input.label)
+    {
         return false;
     }
     // A list parameter takes everything picked: `feature_commands` never falls back for it.
@@ -10538,6 +10570,85 @@ pub(crate) struct ModeDrafts {
     coil_height_other: Option<String>,
     pub(crate) surface_directions: [Option<usize>; 2],
     fillet_stations: Vec<crate::tool_form::draft_id::DraftId>,
+}
+
+impl Dialog {
+    /// Twist, Taper and Bend Body: shows the picks its values are set to take now
+    /// (`dialogs_deform_body::rows` presents each in its value's row), with what was picked while each was
+    /// last shown.
+    pub(crate) fn deform_picks(&mut self) {
+        use crate::dialogs_deform_body as deform;
+        let Kind::DeformBody(k) = &mut self.kind else { return };
+        let (bend, picked, direction) = (k.op == deform::Op::Bend, k.picked, k.new_direction.take());
+        let unalign = std::mem::take(&mut k.unalign);
+        let copy = std::mem::take(&mut k.copy_fit);
+        let place = |((label, ..), on): ((&'static str, &str, &str), bool)| (label, deform::PLACE_PICKS, on);
+        let mut rows: Vec<_> = deform::LIMITS.into_iter().zip(k.limits).map(place).collect();
+        rows.push(place((deform::ZERO, k.zero)));
+        // The last one shown takes the next click.
+        rows.extend([deform::SIDE, deform::ALIGN].map(|label| (label, deform::ALIGN_PICKS, k.align)));
+        let fits = [k.fits[0], k.fits[1] && k.unlinked];
+        rows.extend(deform::FITS.into_iter().zip(fits).map(|((label, ..), on)| (label, deform::FIT_PICKS, on)));
+        if bend {
+            rows.extend([(deform::BEND_AXIS, deform::DIRECTION_PICKS, picked), (deform::NEUTRAL, deform::NEUTRAL_PICKS, picked)]);
+        }
+        let labels: Vec<&str> = self.inputs.iter().map(|i| i.label).collect();
+        if let Some(input) = self.inputs.get_mut(1) {
+            let was = input.label;
+            let label = if picked && !bend { deform::BEND_AXIS } else { deform::DIRECTION };
+            self.mode_drafts.replace_pick(input, label, deform::DIRECTION_PICKS);
+            if picked && input.label != was {
+                self.active = 1;
+            }
+            if let Some(name) = direction {
+                input.items = name.map(|name| Sel::Axis { name: name.into(), feature: None }).into_iter().collect();
+                self.extra.remove(deform::RING_DIR);
+            }
+        }
+        if unalign && let Some(input) = self.inputs.get_mut(1) {
+            input.items.clear();
+            self.active = if self.active == 1 { 0 } else { self.active };
+        }
+        for (label, accept, on) in rows {
+            self.mode_drafts.pick(&mut self.inputs, &mut self.active, label, accept, on);
+        }
+        if copy {
+            let [(from, _, kept_from), (to, _, kept_to)] = deform::FITS;
+            let items = self.inputs.iter().find(|i| i.label == from).map(|i| i.items.clone()).unwrap_or_default();
+            if let Some(input) = self.inputs.iter_mut().find(|i| i.label == to) {
+                input.items = items;
+            }
+            for key in [|kept: &str| kept.to_string(), deform::shown_key] {
+                if let Some(stored) = self.extra.get(&key(kept_from)).cloned() {
+                    self.extra.insert(key(kept_to), stored);
+                }
+            }
+        }
+        for input in self.inputs.iter_mut().skip(1) {
+            input.follows_control = true;
+            input.tip = match input.label {
+                deform::BEND_AXIS if bend => Some("ui.deform_body.bend_pick_tip"),
+                deform::NEUTRAL => Some("ui.deform_body.plane_pick_tip"),
+                deform::ALIGN if !bend => Some("ui.deform_body.rate_pick_tip"),
+                deform::DIRECTION if bend => Some("ui.deform_body.align_pick_tip"),
+                _ => input.tip,
+            };
+        }
+        // A pick just asked for takes the next click, unless it came back with what it had.
+        if !self.inputs.iter().map(|i| i.label).eq(labels.iter().copied()) {
+            // Bend's axis comes before its plane.
+            if bend || self.inputs.get(self.active).is_some_and(|i| !i.items.is_empty()) {
+                self.advance();
+            }
+            // With nothing newly asked for, a click goes to the bodies: the placed direction and the
+            // side to align take one only once they are chosen.
+            let asks = |i: &SelInput| i.items.is_empty() && ![deform::DIRECTION, deform::SIDE].contains(&i.label) && !labels.contains(&i.label);
+            if !self.inputs.iter().any(asks) {
+                self.active = 0;
+            }
+            self.awaiting_pick = self.inputs.get(self.active).is_some_and(|i| i.items.is_empty());
+        }
+    }
 }
 
 impl ModeDrafts {
@@ -10799,7 +10910,7 @@ fn curve_point_at(app: &SolveApp, sketch: u64, curve: &str, at: Vec3) -> Option<
 }
 
 /// Where another sketch's point `id` is now, in the world.
-fn sketch_point_of_pick(s: &Session, sketch: u64, id: &str) -> Option<Vec3> {
+pub(crate) fn sketch_point_of_pick(s: &Session, sketch: u64, id: &str) -> Option<Vec3> {
     solidcraft_engine::doc::construct::sketch_point_position(&crate::open_meshing::session_world(s), sketch, id)
 }
 
@@ -14406,6 +14517,12 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
         // with the picks in the view and the weld it replaces: OK places what the preview shows
         Kind::Weld(_) => return crate::dialogs_weld::request(d).map(|p| vec![("weld.create".into(), p)]),
         Kind::Dogbone(k) => return crate::dialogs_dogbone::commands(app, k, &d.inputs, &d.extra),
+        Kind::DeformBody(k) => {
+            // The preview stays as it was while a pick is awaited; OK waits for it.
+            let needed = if preview { None } else { crate::dialogs_deform_body::picks_needed(app, k, &d.inputs, &d.extra) };
+            return needed.map_or_else(|| crate::dialogs_deform_body::commands(app, k, &d.inputs, &d.extra), Err);
+        }
+        Kind::LatticeBody(k) => return crate::dialogs_lattice::commands(app, k, &d.inputs),
         Kind::TabSlot(k) => return crate::dialogs_tab_slot::commands(app, k, &d.inputs, &d.extra),
         Kind::CellGrid(k) => return crate::dialogs_cell_grid::commands(app, k, &d.inputs, &d.extra),
         Kind::LivingHinge(k) => return crate::dialogs_living_hinge::commands(app, k, &d.inputs, &d.extra),
@@ -16028,6 +16145,11 @@ fn geo_sel(s: &Session, g: &solidcraft_engine::doc::construct::GeoRef) -> Option
         solidcraft_engine::doc::construct::GeoRef::Face { at, .. } => face_sel(s, *at),
         _ => None,
     }
+}
+
+/// A stored plane, face, line or point as the pick it stands for, if the view has one.
+pub(crate) fn place_pick(s: &Session, g: &solidcraft_engine::doc::construct::GeoRef) -> Option<Sel> {
+    geo_sel(s, g).or_else(|| saved_pick(s, g))
 }
 
 /// Parting Draft's picked plane (`inputs`' first pick) as its command takes it; `None` with
@@ -18541,6 +18663,8 @@ fn for_feature_filled(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<
                 .or_else(|| crate::dialogs_end_cap::for_feature(app, other))
                 .or_else(|| crate::dialogs_end_plate::for_feature(app, id, other))
                 .or_else(|| crate::dialogs_dogbone::for_feature(app, &f))
+                .or_else(|| crate::dialogs_deform_body::for_feature(app, &f))
+                .or_else(|| crate::dialogs_lattice::for_feature(app, &f))
                 .or_else(|| crate::dialogs_tab_slot::for_feature(app, other))
                 .or_else(|| crate::dialogs_cell_grid::for_feature(app, other))
                 .or_else(|| crate::dialogs_living_hinge::for_feature(app, other))

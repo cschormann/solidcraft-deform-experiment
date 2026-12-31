@@ -805,6 +805,21 @@ impl crate::Feature {
                     checked_geo(&p.b, 0)?;
                 }
             }
+            K::BendBody { first_limit, second_limit, .. } => {
+                for g in [first_limit, second_limit].into_iter().flatten() {
+                    checked_geo(g, 0)?;
+                }
+            }
+            K::TwistBody { zero, first_limit, second_limit, .. } => {
+                for g in [zero, first_limit, second_limit].into_iter().flatten() {
+                    checked_geo(g, 0)?;
+                }
+            }
+            K::TaperBody { first_limit, second_limit, fit, fit_across, .. } => {
+                for g in [first_limit, second_limit, fit, fit_across].into_iter().flatten() {
+                    checked_geo(g, 0)?;
+                }
+            }
             K::Scale { about: Some(crate::ScaleAbout::Pick { at }), .. } => checked_geo(at, 0)?,
             // A Form Revolve about an edge or face, as a Revolve about one.
             K::Form { definition, .. } => {
@@ -992,6 +1007,21 @@ impl crate::Feature {
                 for p in pairs {
                     remap_geo(&mut p.a, ids, bodies, 0, placements, frozen_body_imports, frozen_faces)?;
                     remap_geo(&mut p.b, ids, bodies, 0, placements, frozen_body_imports, frozen_faces)?;
+                }
+            }
+            K::BendBody { first_limit, second_limit, .. } => {
+                for g in [first_limit, second_limit].into_iter().flatten() {
+                    remap_geo(g, ids, bodies, 0, placements, frozen_body_imports, frozen_faces)?;
+                }
+            }
+            K::TwistBody { zero, first_limit, second_limit, .. } => {
+                for g in [zero, first_limit, second_limit].into_iter().flatten() {
+                    remap_geo(g, ids, bodies, 0, placements, frozen_body_imports, frozen_faces)?;
+                }
+            }
+            K::TaperBody { first_limit, second_limit, fit, fit_across, .. } => {
+                for g in [first_limit, second_limit, fit, fit_across].into_iter().flatten() {
+                    remap_geo(g, ids, bodies, 0, placements, frozen_body_imports, frozen_faces)?;
                 }
             }
             K::Scale { about: Some(crate::ScaleAbout::Pick { at }), .. } => {

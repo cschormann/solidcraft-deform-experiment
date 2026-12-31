@@ -153,6 +153,75 @@ impl ToolBody for DesktopToolBody<'_> {
         crate::dialogs::fillet_least_setback(self.ui.ctx(), session, items, corners, radius)
     }
 
+    fn next_top(&self) -> Option<f32> {
+        Some(self.ui.cursor().top())
+    }
+
+    fn clicked_off(&self, top: Option<f32>) -> bool {
+        let Some(p) = self.ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }) else { return false };
+        let fields = top.is_some_and(|top| (top..=self.ui.cursor().top()).contains(&p.y));
+        !fields && self.ui.max_rect().x_range().contains(p.x) && self.ui.ctx().layer_id_at(p) == Some(self.ui.layer_id())
+    }
+
+    fn placed_or_picked<'a>(
+        &mut self,
+        id: &str,
+        picked: bool,
+        tips: [&str; 2],
+        pick: Option<(&'static str, &str)>,
+        fields: impl IntoIterator<Item = Field<'a>>,
+    ) -> (bool, Option<bool>) {
+        use crate::ui_kit as kit;
+        let side = solidcraft_theme::Tokens::get().space_24;
+        let (top, right) = (self.ui.cursor().top(), self.ui.max_rect().right());
+        let picks = &mut self.picks;
+        let enter = kit::with_row_trailing(self.ui, 2.0 * side, |ui| match (pick, picks) {
+            (Some((label, shown)), Some(picks)) => picks.present_as(label, shown, |field| render(ui, [field])).unwrap_or(false),
+            _ => render(ui, fields),
+        });
+        let middle = top + kit::row_height() / 2.0;
+        let mut clicked = None;
+        for (at, ((icon, tip), picks)) in ["gizmo", "link"].into_iter().zip(tips).zip([false, true]).enumerate() {
+            let centre = egui::pos2(right - side * (1.5 - at as f32), middle);
+            let rect = egui::Rect::from_center_size(centre, egui::Vec2::splat(side));
+            // In a child of its own, so the row's height stays that of the others.
+            let mut child = self.ui.new_child(egui::UiBuilder::new().id_salt((id, picks)).max_rect(rect));
+            let button = kit::icon_toggle_at(&mut child, rect, icon, tip, picks == picked);
+            crate::scenario::publish_handle(&format!("dialog:{id}:{}", if picks { "pick" } else { "place" }), rect.center());
+            // The button shows the tip itself.
+            if button.clicked() {
+                clicked = Some(picks);
+            }
+        }
+        (enter, clicked)
+    }
+
+    fn pick_row(&mut self, label: &'static str, shown: &str) -> bool {
+        let Some(picks) = &mut self.picks else { return false };
+        picks.present_as(label, shown, |field| render(self.ui, [field])).unwrap_or(false)
+    }
+
+    fn expanded_with_eye(&mut self, id: &str, label: &str, shown: bool, tip: &str) -> (bool, bool) {
+        use crate::ui_kit as kit;
+        let side = solidcraft_theme::Tokens::get().space_24;
+        let (top, right) = (self.ui.cursor().top(), self.ui.max_rect().right());
+        let key = self.ui.make_persistent_id(id);
+        // The heading ends before the eye.
+        let mut heading = self.ui.available_rect_before_wrap();
+        heading.max.x = right - side;
+        let mut child = self.ui.new_child(egui::UiBuilder::new().id_salt((id, "heading")).max_rect(heading));
+        let open = kit::section_with_key(&mut child, key, label, false, |_| ()).is_some();
+        let heading = child.min_rect();
+        self.ui.advance_cursor_after_rect(heading);
+        let middle = (top + heading.bottom()) / 2.0;
+        let rect = egui::Rect::from_center_size(egui::pos2(right - side / 2.0, middle), egui::Vec2::splat(side));
+        // In a child of its own, so the row's height stays that of the others.
+        let mut child = self.ui.new_child(egui::UiBuilder::new().id_salt((id, "eye")).max_rect(rect));
+        let button = kit::icon_toggle_at(&mut child, rect, "eye", tip, shown);
+        crate::scenario::publish_handle(&format!("dialog:{id}:eye"), rect.center());
+        (open, button.clicked())
+    }
+
     fn separator(&mut self) {
         self.ui.separator();
     }

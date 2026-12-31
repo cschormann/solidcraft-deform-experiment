@@ -11959,7 +11959,30 @@ fn stored_placement_digest(doc: &Document, f: &Feature, st: Option<&ModelState>,
             reads.components.insert(owner);
         }
     }
-    if let Some(axis) = turned_about(&f.kind) {
+    if let FeatureKind::BendBody { neutral: Some(crate::BendNeutral::SketchLine { sketch, .. }), .. } = &f.kind
+        && doc.feature(*sketch).is_some_and(|s| s.component != f.component)
+    {
+        reads.sketch(doc, *sketch);
+    }
+    if let FeatureKind::LatticeBody { curves, .. } = &f.kind {
+        for c in curves.iter().filter(|c| doc.feature(c.sketch.0).is_some_and(|s| s.component != f.component)) {
+            reads.sketch(doc, c.sketch.0);
+        }
+    }
+    let taper_direction = match &f.kind {
+        FeatureKind::TaperBody { direction: Some(d), .. } => Some(d),
+        _ => None,
+    };
+    let picked_axis = match &f.kind {
+        FeatureKind::TwistBody { axis, .. } | FeatureKind::TaperBody { axis, .. } | FeatureKind::BendBody { axis, .. } => Some(axis),
+        kind => turned_about(kind),
+    };
+    let aligned = match &f.kind {
+        FeatureKind::TwistBody { rate: Some(crate::TwistRate { align: Some(align), .. }), .. } => [Some(&align.to), Some(&align.side)],
+        FeatureKind::BendBody { placed: Some(crate::BendPlane { amount: crate::BendAmount::Axis { axis }, .. }), .. } => [Some(axis), None],
+        _ => [None, None],
+    };
+    for axis in picked_axis.into_iter().chain(taper_direction).chain(aligned.into_iter().flatten()) {
         match axis {
             AxisRef::SketchLine { sketch: Some(sketch), .. } => {
                 if doc.feature(*sketch).is_some_and(|s| s.component != f.component) {
@@ -12930,6 +12953,11 @@ fn stored_placement_digest(doc: &Document, f: &Feature, st: Option<&ModelState>,
         }
         FeatureKind::Move { rotate_about: Some(about), .. } => {
             reads.geo_with_anchor(doc, f.component, st, about, &mut h, &mut has_captured_anchor);
+        }
+        FeatureKind::BendBody { .. } | FeatureKind::TwistBody { .. } | FeatureKind::TaperBody { .. } => {
+            for r in deform_refs(&f.kind).into_iter().flatten() {
+                reads.geo_with_anchor(doc, f.component, st, r, &mut h, &mut has_captured_anchor);
+            }
         }
         FeatureKind::CapturePosition { moves, joints } => {
             "capture_position".hash(&mut h);
@@ -23589,6 +23617,19 @@ pub(crate) fn sketch_line_world(ss: &SolvedSketch, curve: &str) -> Result<(Vec3,
             Ok((ss.plane.to_world(pa), ss.plane.dir_to_world(pb - pa)))
         }
         _ => Err(DocError::Invalid(format!("`{curve}` is not a line"))),
+    }
+}
+
+/// The axis of the circle or arc `curve` of a solved sketch: its centre and the sketch's normal,
+/// in the sketch's plane frame. What a bend turns round when a round sketch curve is picked.
+pub(crate) fn sketch_round_axis(ss: &SolvedSketch, curve: &str) -> Result<(Vec3, Vec3)> {
+    let ci = ss.sketch.curve_index(curve).ok_or_else(|| DocError::Unknown(format!("sketch curve `{curve}`")))?;
+    match ss.sketch.curves.get(ci).map(|c| &c.kind) {
+        Some(CurveKind::Circle { c, .. } | CurveKind::Arc { c, .. }) => {
+            let centre = ss.sketch.point(*c).ok_or_else(|| DocError::Invalid(format!("`{curve}` has no centre")))?;
+            Ok((ss.plane.to_world(centre), ss.plane.normal()))
+        }
+        _ => Err(DocError::Invalid(format!("`{curve}` is not a circle or arc"))),
     }
 }
 
@@ -40131,11 +40172,13 @@ pub(crate) mod solid_sweep;
 pub use shaft_spline::{shaft_radius_at, spline_start_at};
 #[path = "eval_surface.rs"]
 mod surface;
-pub use surface::boundary_notice;
-pub use surface::extend_picks_now;
+pub(crate) use surface::deform_refs;
 pub use surface::keep_ruled_side;
-pub use surface::refined_symmetric_uses_half_walls;
-pub use surface::{patch_names_kept, surface_edge_names};
+pub use surface::{
+    BendPlaneAt, BendRingAt, bend_direction, bend_on, bend_placed_radius, bend_plane, bend_radius, bend_ring, bend_ring_box, bend_run,
+    boundary_notice, extend_picks_now, lattice_guides, lattice_options, longest_side, neutral_plane, patch_names_kept, picked_neutral,
+    refined_symmetric_uses_half_walls, surface_edge_names, taper_ends, taper_fit, twist_ends, twist_from_zero, twist_whole,
+};
 #[path = "eval_tab_slot.rs"]
 pub(crate) mod tab_slot;
 
@@ -43622,6 +43665,10 @@ fn eval_feature_kind(
         | FeatureKind::SurfaceMatch { .. }
         | FeatureKind::SurfaceFair { .. }
         | FeatureKind::SurfaceMorph { .. }
+        | FeatureKind::BendBody { .. }
+        | FeatureKind::TwistBody { .. }
+        | FeatureKind::TaperBody { .. }
+        | FeatureKind::LatticeBody { .. }
         | FeatureKind::SurfaceOffset { .. }
         | FeatureKind::SurfaceMidsurface { .. }
         | FeatureKind::SurfaceRuled { .. }

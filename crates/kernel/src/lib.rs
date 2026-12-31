@@ -65,6 +65,7 @@ mod cylinder_clear;
 pub mod datum;
 #[cfg(test)]
 mod datum_tests;
+mod deform_body;
 mod delete_face;
 mod distance;
 mod draft_corners;
@@ -1255,6 +1256,7 @@ pub use surface_trim::trim_sheet_keep;
 pub use surface_trim::{FurtherSide, OtherThere, ShortSides};
 pub use surface_trim::{extrude_to_next, wall_to_next};
 pub use surface_untrim::untrim;
+pub use deform_body::{bend_body, bend_carry, lattice_body, taper_body, taper_carry, twist_body, twist_carry};
 pub use surfaces::SheetFacings;
 pub use surfaces::SpaceLoftSection;
 pub use surfaces::as_surface;

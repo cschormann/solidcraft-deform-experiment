@@ -76,7 +76,7 @@ fn scx_err(what: &str, e: impl std::fmt::Display) -> KernelError {
 
 /// The body scx made by editing `operands` (operand 0 the body edited), with the history its
 /// `changes` give.
-fn made_body(body: scx_brep::Brep, changes: &Changes, operands: &[&Body]) -> Result<Body> {
+pub(crate) fn made_body(body: scx_brep::Brep, changes: &Changes, operands: &[&Body]) -> Result<Body> {
     let ops = operands.iter().map(|b| b.scx_held()).collect::<Result<Vec<_>>>()?;
     let held = crate::scx::made(body, changes, &ops).map_err(KernelError::from)?;
     Ok(Body::held(held).with_kernel_history(operands))

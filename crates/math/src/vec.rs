@@ -525,6 +525,13 @@ pub fn point_toward(from: Vec2, to: Vec2, length: f64) -> Vec2 {
     }
 }
 
+/// `p` scaled about `centre`, by its own amount along each of X, Y and Z.
+#[must_use]
+pub fn scaled_about(p: Vec3, centre: Vec3, [x, y, z]: [f64; 3]) -> Vec3 {
+    let q = p - centre;
+    centre + Vec3::new(q.x * x, q.y * y, q.z * z)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

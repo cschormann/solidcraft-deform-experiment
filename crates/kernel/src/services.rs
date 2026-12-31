@@ -8,6 +8,8 @@ pub mod form_affine;
 /// The midsurface helpers' error.
 pub use scx_bodyq::BodyqError as Error;
 pub use scx_deform::morph;
+/// The deform features' options and maps.
+pub use solidcraft_kernel_services::deform::{bend, lattice, taper, twist};
 pub use scx_forms::guide_curves as form_guide_curves;
 /// The Forms gestures' point transforms and readouts (`scx_forms::transform`), and main's stepped
 /// scale factors.

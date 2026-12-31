@@ -33,6 +33,43 @@ pub fn projected_turn(axis: Vec3, from: Vec3, to: Vec3, reverse_target: bool) ->
     crate::vector::signed_unit_angle(plane.normal().into(), start.into(), end.into())
 }
 
+/// Whether directions `a` and `b` are square to each other: their dot product is within `slack`
+/// of zero. For unit directions the dot product is the cosine of the angle between them, so
+/// `slack` is about how far from square, in radians, they may be.
+#[must_use]
+pub fn is_square_to(a: Vec3, b: Vec3, slack: f64) -> bool {
+    a.dot(b).abs() <= slack
+}
+
+/// How far the points `points` reach along the axis through `on_axis` along `axis` (any length
+/// but zero, taken as its unit direction): the least and the most of `(p - on_axis) · unit`.
+/// `None` for no points, or an `axis` with no direction ([`Vec3Geom::normalized`]).
+#[must_use]
+pub fn span_along_axis(points: &[Vec3], on_axis: Vec3, axis: Vec3) -> Option<[f64; 2]> {
+    let unit = axis.normalized()?;
+    let mut along = points.iter().map(|p| (*p - on_axis).dot(unit));
+    let first = along.next()?;
+    Some(along.fold([first, first], |[lo, hi], t| [lo.min(t), hi.max(t)]))
+}
+
+/// The angle (radians) of `point` round `centre` from the direction `from` towards `quarter` (unit,
+/// square to each other), of its turns the one nearest `near`.
+#[must_use]
+pub fn turn_near(point: Vec3, centre: Vec3, (from, quarter): (Vec3, Vec3), near: f64) -> f64 {
+    use std::f64::consts::TAU;
+    let q = point - centre;
+    let raw = crate::det::atan2(q.dot(quarter), q.dot(from));
+    raw + ((near - raw) / TAU).round() * TAU
+}
+
+/// Whether the directions `a` and `b`, square to each other, run much the same way as they are seen
+/// along `look`: their shadows square to it make less than a right angle.
+#[must_use]
+pub fn seen_alike(a: Vec3, b: Vec3, look: Vec3) -> bool {
+    // The shadows' product is `a · b`, which is 0, less the product of the parts along `look`.
+    a.dot(look) * b.dot(look) < 0.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

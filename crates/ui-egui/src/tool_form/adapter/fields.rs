@@ -301,6 +301,16 @@ impl Panel {
                     .filter_map(|(target, label, _, _)| Some(Node { id: child(&id, target)?, kind: action(label), hints: Default::default() }))
                     .collect(),
             ),
+            E::Control(K::List { rows, .. }) => group(
+                None,
+                rows.iter()
+                    .enumerate()
+                    .filter_map(|(i, row)| {
+                        let kind = NodeKind::Readout { label: Text::User(row.label.clone()), value: Text::User(row.detail.clone()) };
+                        Some(Node { id: child(&id, &i.to_string())?, kind, hints: Default::default() })
+                    })
+                    .collect(),
+            ),
             E::Action { label, .. } => action(label),
             E::Hint(s)
             | E::Status(s, _)

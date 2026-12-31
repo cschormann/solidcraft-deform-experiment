@@ -117,6 +117,8 @@ pub(super) fn command(kind: &Kind) -> Option<&'static str> {
         Kind::EndCap(_) => Some("frame.end_cap"),
         Kind::EndPlate(_) => Some("frame.end_plate"),
         Kind::Dogbone(_) => Some("solid.dogbone"),
+        Kind::DeformBody(k) => Some(k.op.command()),
+        Kind::LatticeBody(_) => Some(crate::dialogs_lattice::COMMAND),
         Kind::TabSlot(_) => Some("solid.tab_slot"),
         Kind::CellGrid(_) => Some("solid.cell_grid"),
         Kind::LivingHinge(_) => Some("solid.living_hinge"),
@@ -1356,6 +1358,10 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         for rows in crate::dialogs_shaft_spline::shown_picks(&d.inputs) {
             picks_range(host, d, &app.session, rows, PickLayout::Inline);
         }
+    } else if matches!(d.kind, Kind::DeformBody(_)) {
+        // Each value's own row says whether it is placed or picked.
+        d.deform_picks();
+        picks_range(host, d, &app.session, 0..1, PickLayout::Inline);
     } else if let Kind::CellGrid(c) = &d.kind {
         // The cell's profile shows with the Sketch shape only.
         let shown = crate::dialogs_cell_grid::shown_picks(c);
@@ -3168,6 +3174,8 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
         Kind::EndCap(k) => enter |= crate::dialogs_end_cap::rows(app, host, k, &d.inputs),
         Kind::EndPlate(k) => enter |= crate::dialogs_end_plate::rows(app, host, k, &mut d.inputs, &mut d.extra, &mut d.drag_undo),
         Kind::Dogbone(k) => enter |= crate::dialogs_dogbone::rows(app, host, k, &mut d.extra),
+        Kind::DeformBody(k) => enter |= crate::dialogs_deform_body::rows(app, host, k, &d.inputs, &d.extra),
+        Kind::LatticeBody(k) => enter |= crate::dialogs_lattice::rows(app, host, k, &mut d.inputs, &mut d.active),
         Kind::Pulley(k) => enter |= crate::dialogs_pulley::rows(app, host, k),
         Kind::Tspline(k) => enter |= crate::dialogs_tspline::rows(app, host, k, &mut d.inputs),
         Kind::Generator(k) => enter |= crate::dialogs_generator::rows(app, host, k),

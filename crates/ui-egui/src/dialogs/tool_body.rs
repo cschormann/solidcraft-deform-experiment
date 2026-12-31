@@ -51,6 +51,12 @@ pub trait ToolBody {
         expanded
     }
 
+    /// [`ToolBody::expanded`] with an eye at the right of its heading, lit while `shown`, for what
+    /// the group places in the view, with `tip` as its tooltip. Also whether the eye was clicked.
+    fn expanded_with_eye(&mut self, id: &str, label: &str, _shown: bool, _tip: &str) -> (bool, bool) {
+        (self.expanded(id, label, false), false)
+    }
+
     fn request_repaint(&self) {
         self.request_frame_after(Duration::ZERO);
     }
@@ -107,7 +113,37 @@ pub trait ToolBody {
         None
     }
 
+    /// Where the next field goes down the dialog, for [`ToolBody::clicked_off`].
+    fn next_top(&self) -> Option<f32> {
+        None
+    }
+
+    /// Whether this frame's click is on the dialog, but not on the fields from `top` to here.
+    fn clicked_off(&self, _top: Option<f32>) -> bool {
+        false
+    }
+
     fn separator(&mut self) {}
+
+    /// The row of a value that is either placed or picked, with the button for each at its end
+    /// (`tips` names them), the one in use (`picked`) lit: the pick box labelled `pick` (its
+    /// label, and the name shown), else `fields`. Returns the keyboard commit intent and the button clicked, `true` for the pick's.
+    fn placed_or_picked<'a>(
+        &mut self,
+        _id: &str,
+        _picked: bool,
+        _tips: [&str; 2],
+        _pick: Option<(&'static str, &str)>,
+        fields: impl IntoIterator<Item = Field<'a>>,
+    ) -> (bool, Option<bool>) {
+        (self.show(fields), None)
+    }
+
+    /// The held pick box `label` in a row of its own, here, called `shown`.
+    fn pick_row(&mut self, _label: &'static str, _shown: &str) -> bool {
+        false
+    }
+
     fn highlighted<'a>(&mut self, _name: &str, _lit: bool, fields: impl IntoIterator<Item = Field<'a>>) -> bool {
         self.show(fields)
     }

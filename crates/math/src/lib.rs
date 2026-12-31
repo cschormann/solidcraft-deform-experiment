@@ -29,6 +29,7 @@ pub mod conic_segment;
 pub mod cover;
 pub mod curve_joins;
 pub mod cylinder;
+pub mod deform_place;
 pub mod det;
 pub mod dimension;
 pub mod edge_ends;
@@ -40,6 +41,7 @@ pub mod facing;
 pub mod frame;
 pub mod interval;
 pub mod label_place;
+pub mod lattice_mesh;
 pub mod lay_against;
 pub mod least_width;
 pub mod line_pair;
@@ -69,6 +71,7 @@ pub mod sheet_crossing;
 pub mod sheet_tear;
 pub mod simplify;
 pub mod sketch;
+pub mod slice_map;
 pub mod space_section;
 pub mod split_curve;
 pub mod spread;
@@ -113,7 +116,7 @@ pub use unit_vec3::UnitVec3;
 pub use vec::UNIT_ZERO_SQ;
 pub use vec::Vec2Geom;
 pub use vec::Vec3Geom;
-pub use vec::{line_point_distance, nearest_on_polylines, span_along};
+pub use vec::{line_point_distance, nearest_on_polylines, scaled_about, span_along};
 
 /// A computation refused for its input (numbers that are not finite, a map that cannot be
 /// formed): main's `cad_geom::Refused`, for the maths moved here from it.

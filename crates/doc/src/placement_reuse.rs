@@ -1316,6 +1316,10 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
         | FeatureKind::SurfaceConvertToNurbs { .. }
         | FeatureKind::EditFace { .. }
         | FeatureKind::SurfaceMorph { .. }
+        | FeatureKind::BendBody { .. }
+        | FeatureKind::TwistBody { .. }
+        | FeatureKind::TaperBody { .. }
+        | FeatureKind::LatticeBody { .. }
         | FeatureKind::SurfaceTrim { .. }
         | FeatureKind::SurfaceInset { .. }
         | FeatureKind::SurfaceFillet { .. }

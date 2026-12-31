@@ -51,6 +51,7 @@ scx-profile = { workspace = true }
 scx-repair = { workspace = true }
 scx-sheetmetal = { workspace = true }
 scx-sketch = { workspace = true }
+scx-space = { workspace = true }
 scx-ssi = { workspace = true }
 scx-stitch = { workspace = true }
 scx-surfacing = { workspace = true }

@@ -430,6 +430,10 @@ pub use eval::world_state;
 pub use eval::world_state_as_designed;
 pub use eval::world_state_moved_reusing;
 pub use eval::world_state_reusing;
+pub use eval::{
+    BendPlaneAt, BendRingAt, bend_direction, bend_on, bend_placed_radius, bend_plane, bend_radius, bend_ring, bend_ring_box, bend_run,
+    lattice_guides, lattice_options, longest_side, neutral_plane, picked_neutral, taper_ends, taper_fit, twist_ends, twist_from_zero, twist_whole,
+};
 pub use eval::{BlendPick, blend_picks};
 pub use eval::{HOLE_ALLOWANCE_MODELLED, HoleDrilled, hole_bolt_follows, hole_recess_text};
 pub use eval::{KeptEvaluation, STEP_EVALUATION_BYTES, StepEvaluationLedger, UpgradeEvaluation, features_built_here, step_evaluation_bytes};

@@ -34,3 +34,5 @@ pub use scx_num::ordered_solve;
 pub use scx_nurbs_surface::parameter_line;
 /// Continuous bounds on paired rational rims (scx-nurbs-surface `rim_coincidence`).
 pub use scx_nurbs_surface::rim_coincidence as rational_rim;
+/// The deform features' options and maps (scx-space).
+pub mod deform;
