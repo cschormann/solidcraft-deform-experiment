@@ -1,5 +1,36 @@
-> [!IMPORTANT]
-> **This is an experimental fork, not the official SolidCraft.** It holds work-in-progress deform tools (Bend, Twist, Taper) for testing and discussion. For the app, releases and support, use the official project: https://github.com/tangency-labs/solidcraft
+> [!WARNING]
+> **Unofficial experimental fork, not for any serious use.**
+>
+> This is a personal fork of [SolidCraft](https://github.com/tangency-labs/solidcraft) that tries its
+> deform features (Bend, Twist, Taper and Curve/Lattice Deform, with handles in the view) on the new
+> [scx](https://github.com/tangency-labs/scx) kernel. It is **not** SolidCraft, is not made, reviewed,
+> endorsed or supported by the SolidCraft or scx maintainers, and will never be released. It may be
+> broken, out of date, rewritten or deleted at any time, and it can damage or lose designs.
+>
+> **Branches**
+>
+> - `scx-port` (this one): the deforms on scx. It starts from brett19's
+>   [`scx-prototype`](https://github.com/brett19/solidcraft/tree/scx-prototype) and takes the features
+>   from [`deform` in jamnut/solidcraft](https://github.com/jamnut/solidcraft/tree/deform), where the
+>   version for today's kernel is developed.
+> - `deform`: the older experiment on solidcore, no longer developed here.
+>
+> **Build.** The app expects the kernel in a folder named `scx` right beside its own, on the branch
+> `space-maps` of [cschormann/scx](https://github.com/cschormann/scx/tree/space-maps):
+>
+> ```bash
+> git clone -b scx-port https://github.com/cschormann/solidcraft-scx-deform.git
+> git clone -b space-maps https://github.com/cschormann/scx.git
+> cd solidcraft-scx-deform
+> cargo run --profile profiling -p solidcraft
+> ```
+>
+> No builds or releases are published from this fork. Build it only for development, testing and
+> learning, and do not distribute builds of it: the SolidCraft name, logo and icons are covered by
+> [LICENSE-BRAND](LICENSE-BRAND). Report problems with this fork here, never to the SolidCraft or scx
+> projects.
+>
+> Everything below is SolidCraft's own README, unchanged.
 
 <p align="center">
   <img src="assets/icons/app/linux/exports/hicolor/256x256/apps/io.tangencylabs.solidcraft.png" width="96" height="96" alt="SolidCraft" />
