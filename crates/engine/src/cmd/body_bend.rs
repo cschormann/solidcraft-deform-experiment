@@ -542,6 +542,39 @@ mod tests {
         assert!((m.volume - exact).abs() < 1e-3 * exact, "volume {} vs {exact} (flat {volume}, centroid y {centroid_y})", m.volume);
     }
 
+    /// A sheet is deformed as a solid is, whole or between limits, and stays a sheet: a band 60 x 20
+    /// bent on its neutral plane keeps its area, and every deform gives an open body.
+    #[test]
+    fn every_deform_takes_a_sheet() {
+        let across = json!({"origin": [-15, 0, 0], "dir": [1, 0, 0]});
+        let bend =
+            json!({"bodies": ["Band"], "axis": {"origin": [0, 40, 0], "dir": [0, 0, 1]}, "neutral": {"origin": [0, 0, 0], "normal": [0, 1, 0]}});
+        // The band has no thickness, so the points through it move together.
+        let through: Vec<Value> = (0..4).map(|j| json!({"at": [1, j, 2], "by": [0, 4, 0]})).collect();
+        let deforms = [
+            ("body.bend", bend),
+            ("body.twist", json!({"bodies": ["Band"], "axis": across, "start": 0, "length": 30, "angle": "40 deg"})),
+            ("body.taper", json!({"bodies": ["Band"], "axis": across, "start": 0, "length": 30, "scale": 0.5})),
+            ("body.lattice", json!({"bodies": ["Band"], "counts": [4, 4, 4], "moves": through})),
+        ];
+        for (command, params) in deforms {
+            let mut s = Session::new(solidcraft_doc::Document::new("test"));
+            let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Line"}))["sketch"].clone();
+            let line = run(&mut s, "sketch.line", json!({"points": [[-30, 0], [30, 0]]}))["created"]["curves"][0].clone();
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "surface.extrude", json!({"sketch": sketch, "curves": [line], "distance": 20, "body_name": "Band"}));
+            run(&mut s, command, params);
+            let m = run(&mut s, "inspect.measure", json!({}))["bodies"][0].clone();
+            assert_eq!(m["closed"], json!(false), "{command}");
+            let area = m["area_mm2"].as_f64().unwrap();
+            match command {
+                "body.bend" => assert!((area - 1200.0).abs() < 1e-3, "{area}"),
+                "body.taper" => assert!(area < 1100.0, "{area}"),
+                _ => assert!(area > 1200.0 && area < 1400.0, "{command} {area}"),
+            }
+        }
+    }
+
     #[test]
     fn body_bend_refuses_bad_params() {
         let mut s = Session::new(solidcraft_doc::Document::new("test"));

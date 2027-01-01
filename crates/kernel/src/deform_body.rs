@@ -3,6 +3,7 @@
 //! `lattice` hold their options). scx-warp makes the body: a face the deformation starts or ends in
 //! is split there, every other face is the face it was, so names and picks carry over.
 
+use scx_brep::op::Outcome;
 use scx_deform::{MapFault, SpaceMap};
 use scx_num::units::Length;
 
@@ -36,7 +37,9 @@ fn deformed<M: SpaceMap>(
     let failed = |e: String| KernelError::Failed(format!("{what}: {e}"));
     let map = make([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]).map_err(|e| failed(e.to_string()))?;
     let done = with_cx(|cx| scx_warp::warp(body, &map, Length::from_mm(tolerance), cx)).map_err(|e| failed(e.to_string()))?;
-    Ok(made_body(done.body.into_body(), &done.changes, &[target])?.inherit_regularization_protection(target))
+    // A solid or a sheet, as the body was.
+    let changes = done.changes().into_owned();
+    Ok(made_body(done.into_body(), &changes, &[target])?.inherit_regularization_protection(target))
 }
 
 /// `target` bent round an axis as `options` say.
