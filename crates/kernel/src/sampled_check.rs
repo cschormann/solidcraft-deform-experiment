@@ -247,8 +247,8 @@ impl SampledCheck {
             | Owed::BlendFaceFold
             | Owed::MovedRoundBeside
             | Owed::BendRolled
-            | Owed::PassedCorner => Self::RoundShape,
-            Owed::FitSize | Owed::FitFoot | Owed::FitSheet | Owed::CrossingUndecided | Owed::BandCutSections | Owed::BandSectionSolve | Owed::RoomCross | Owed::RimsApart | Owed::StallFit | Owed::RoundWidth | Owed::SetsTouch => {
+            | Owed::RoundWidth => Self::RoundShape,
+            Owed::FitSize | Owed::FitFoot | Owed::FitSheet | Owed::CrossingUndecided | Owed::BandCutSections | Owed::BandSectionSolve | Owed::RoomCross | Owed::RimsApart | Owed::StallFit => {
                 Self::RoundSize
             }
             Owed::SetbackNotPlanar
@@ -291,6 +291,7 @@ impl SampledCheck {
             | Owed::NodeArmRead
             | Owed::SphereEdgeMeetings
             | Owed::CornerPass
+            | Owed::PassedCorner
             | Owed::StartUnheld
             | Owed::NodeArmUnread
             | Owed::LineBesideTouch
@@ -305,7 +306,8 @@ impl SampledCheck {
             | Owed::RimParting
             | Owed::OneTouchHeld
             | Owed::RingRodSide
-            | Owed::RingRodNet => Self::FacesTouch,
+            | Owed::RingRodNet
+            | Owed::SetsTouch => Self::FacesTouch,
             Owed::SurfaceCover
             | Owed::CoincidentRange
             | Owed::CoincidentPatches
