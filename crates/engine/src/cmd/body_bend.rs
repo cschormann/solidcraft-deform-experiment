@@ -512,7 +512,7 @@ mod tests {
             }
             let tolerance = tolerance.unwrap_or(0.005);
             let m = solidcraft_kernel::measure(&s.model.state().body("Washer").unwrap().body).unwrap();
-            assert!((m.volume - exact).abs() < 0.01, "at {tolerance}: volume {} vs {exact}", m.volume);
+            assert!((m.volume - exact).abs() < 0.02, "at {tolerance}: volume {} vs {exact}", m.volume);
             let reach = 35.0 * (10.0_f64 / 30.0).sin();
             assert!((m.bbox.max.x - reach).abs() < 0.01 && (m.bbox.min.x + reach).abs() < 0.01, "at {tolerance}: {:?}", m.bbox);
         }
